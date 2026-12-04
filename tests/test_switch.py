@@ -1474,7 +1474,12 @@ async def test_unapplied_color_command(hass, cleanup, manual_before_recovery):
     """Only an observed color change should pause the next regular adaptation."""
     switch, lights = await setup_lights_and_switch(
         hass,
-        {CONF_MIN_COLOR_TEMP: 4500, CONF_MAX_COLOR_TEMP: 4500},
+        {
+            CONF_MIN_COLOR_TEMP: 4500,
+            CONF_MAX_COLOR_TEMP: 4500,
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+        },
     )
     light = lights[0]
     turn_on = light.async_turn_on
@@ -1498,7 +1503,7 @@ async def test_unapplied_color_command(hass, cleanup, manual_before_recovery):
         )
         await hass.async_block_till_done()
     assert light.color_temp_kelvin == startup_color
-    assert light.brightness != 80
+    assert light.brightness == 255
 
     if manual_before_recovery:
         await turn_on(color_temp_kelvin=3300)
