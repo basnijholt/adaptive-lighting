@@ -1469,6 +1469,56 @@ async def test_unchanged_non_ha_change_preserves_manual_control_timeout(
         )
 
 
+@pytest.mark.parametrize("manual_before_recovery", [False, True])
+async def test_unapplied_color_command(hass, cleanup, manual_before_recovery):
+    """Only an observed color change should pause the next regular adaptation."""
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {CONF_MIN_COLOR_TEMP: 4500, CONF_MAX_COLOR_TEMP: 4500},
+    )
+    light = lights[0]
+    turn_on = light.async_turn_on
+    await turn_on(color_temp_kelvin=2800, brightness=80)
+    light.async_write_ha_state()
+    await hass.async_block_till_done()
+    startup_color = light.color_temp_kelvin
+    assert startup_color == pytest.approx(2800, abs=25)
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+    async def apply_only_brightness(**kwargs):
+        await turn_on(brightness=kwargs[ATTR_BRIGHTNESS])
+
+    with patch.object(light, "async_turn_on", side_effect=apply_only_brightness):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_APPLY,
+            {ATTR_ENTITY_ID: switch.entity_id, CONF_LIGHTS: [light.entity_id]},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+    assert light.color_temp_kelvin == startup_color
+    assert light.brightness != 80
+
+    if manual_before_recovery:
+        await turn_on(color_temp_kelvin=3300)
+    else:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        assert not events
+        assert light.color_temp_kelvin == pytest.approx(4500, abs=25)
+        # Returning to the exact startup color after a successful command is manual.
+        await turn_on(color_temp_kelvin=2800)
+    light.async_write_ha_state()
+    await hass.async_block_till_done()
+    manual_color = light.color_temp_kelvin
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes["manual_control_color"] == [light.entity_id]
+    assert light.color_temp_kelvin == manual_color
+    assert len(events) == 1
+
+
 @pytest.mark.parametrize("intercept", [False, True])
 @pytest.mark.parametrize("mode", list(TakeOverControlMode))
 @pytest.mark.parametrize(
