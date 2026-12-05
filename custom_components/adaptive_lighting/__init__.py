@@ -32,7 +32,7 @@ from .switch import (
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["switch"]
+PLATFORMS = ["number", "switch"]
 
 # HA 2026.11 expects config entry methods to return None on success; older
 # releases treat anything but a boolean as a failure.
@@ -124,7 +124,9 @@ async def async_setup_entry(
 
     undo_listener = config_entry.add_update_listener(async_update_options)
     data[config_entry.entry_id] = {UNDO_UPDATE_LISTENER: undo_listener}
-    await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+    # Restore the number before the switch can send its first adaptation.
+    for platform in PLATFORMS:
+        await hass.config_entries.async_forward_entry_setups(config_entry, [platform])
 
     return _entry_result(ok=True)
 
@@ -139,9 +141,11 @@ async def async_unload_entry(
     config_entry: ConfigEntry,
 ) -> bool | None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_forward_entry_unload(
+    # Unload every platform: leaving the number entity loaded here would
+    # strand it when the entry is removed or reloaded.
+    unload_ok = await hass.config_entries.async_unload_platforms(
         config_entry,
-        "switch",
+        PLATFORMS,
     )
     data = hass.data[DOMAIN]
     data[config_entry.entry_id][UNDO_UPDATE_LISTENER]()
