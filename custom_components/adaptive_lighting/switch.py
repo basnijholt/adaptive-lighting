@@ -60,6 +60,7 @@ from homeassistant.const import (
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
+    CoreState,
     Event,
     HassJob,
     HomeAssistant,
@@ -174,10 +175,19 @@ from .helpers import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterable
+    from typing import TypedDict
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
     from homeassistant.helpers.typing import NoEventData
+
+    class EventCallServiceData(TypedDict):
+        """Payload of Home Assistant's service call event."""
+
+        domain: str
+        service: str
+        service_data: ServiceData
+
 
 try:
     from homeassistant.helpers.sun import get_astral_observer
@@ -636,7 +646,7 @@ def _is_state_event(
     )
 
 
-def _turn_off_transition(turn_off_event: Event) -> float | None:
+def _turn_off_transition(turn_off_event: Event[EventCallServiceData]) -> float | None:
     """Normalize the raw event transition using the light service's validator.
 
     Service-call events retain raw data after validation, so repeat the
@@ -1713,7 +1723,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         recovered = event.data["new_state"]
         return (
             not self.manager._recovery_stopping
-            and not self.hass.is_stopping
+            and self.hass.state is CoreState.running
             and not self._removed
             and self.is_on
             and not self._only_once
@@ -1964,7 +1974,7 @@ class AdaptiveLightingManager:
         self.lights: set[str] = set()
 
         # Tracks 'light.turn_off' service calls
-        self.turn_off_event: dict[str, Event] = {}
+        self.turn_off_event: dict[str, Event[EventCallServiceData]] = {}
         # Tracks 'light.turn_on' service calls
         self.turn_on_event: dict[str, Event] = {}
         # Tracks 'light.toggle' service calls
@@ -2795,7 +2805,10 @@ class AdaptiveLightingManager:
             if entity_id.startswith(f"{LIGHT_DOMAIN}.")
         )
 
-    async def turn_on_off_event_listener(self, event: Event) -> None:
+    async def turn_on_off_event_listener(
+        self,
+        event: Event[EventCallServiceData],
+    ) -> None:
         """Track 'light.turn_off' and 'light.turn_on' service calls."""
         domain = event.data.get(ATTR_DOMAIN)
         if domain != LIGHT_DOMAIN:
@@ -2808,7 +2821,7 @@ class AdaptiveLightingManager:
         if not any(eid in self.lights for eid in entity_ids):
             return
 
-        def off(eid: str, event: Event) -> None:
+        def off(eid: str, event: Event[EventCallServiceData]) -> None:
             self.turn_off_event[eid] = event
             self.reset(eid)
 
@@ -3038,7 +3051,7 @@ class AdaptiveLightingManager:
     ) -> None:
         if (
             self._recovery_stopping
-            or self.hass.is_stopping
+            or self.hass.state is not CoreState.running
             or self.is_proactively_adapting(event.context.id)
         ):
             return
@@ -3060,19 +3073,6 @@ class AdaptiveLightingManager:
             )
             self._recovery_tasks.add(task)
             task.add_done_callback(self._recovery_tasks.discard)
-
-    def recovery_is_during_turn_off(self, entity_id: str) -> bool:
-        """Respect an active fade, regardless of the reconnect's context."""
-        turn_off = self.turn_off_event.get(entity_id)
-        if turn_off is None:
-            return False
-        transition = _turn_off_transition(turn_off)
-        elapsed = (dt_util.utcnow() - turn_off.time_fired).total_seconds()
-        if not 0 <= elapsed <= max(transition or 0, TURNING_OFF_DELAY):
-            return False
-        # A member's turn-on cannot authorize a command to its whole group.
-        turn_on = self.turn_on_event.get(entity_id)
-        return turn_on is None or turn_on.time_fired <= turn_off.time_fired
 
     async def update_manually_controlled_from_event(
         self,
@@ -3305,13 +3305,27 @@ class AdaptiveLightingManager:
                 return True
         return False
 
+    def _active_turn_off_event(
+        self,
+        entity_id: str,
+    ) -> Event[EventCallServiceData] | None:
+        """Return the last 'light.turn_off' if its fade window is still open."""
+        turn_off_event = self.turn_off_event.get(entity_id)
+        if turn_off_event is None:
+            return None
+        transition = _turn_off_transition(turn_off_event)
+        elapsed = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
+        if 0 <= elapsed <= max(transition or 0, TURNING_OFF_DELAY):
+            return turn_off_event
+        return None
+
     def turn_off_in_progress(self, entity_id: str) -> bool:
         """Check if a 'light.turn_off' was sent but the light still reports 'on'.
 
         Some lights report 'off' only seconds after the command, so for that
         time the state still shows 'on' from before the 'light.turn_off'.
         """
-        turn_off_event = self.turn_off_event.get(entity_id)
+        turn_off_event = self._active_turn_off_event(entity_id)
         if turn_off_event is None:
             return False
 
@@ -3323,16 +3337,20 @@ class AdaptiveLightingManager:
             return False
 
         state = self.hass.states.get(entity_id)
-        if state is None or state.state != STATE_ON:
-            return False
-        if state.last_changed >= turn_off_event.time_fired:
-            # The light reported a new state after the 'light.turn_off'.
-            return False
+        return (
+            state is not None
+            and state.state == STATE_ON
+            and state.last_changed < turn_off_event.time_fired
+        )
 
-        transition = _turn_off_transition(turn_off_event)
-        delay: float = max(transition or 0, TURNING_OFF_DELAY)
-        elapsed: float = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
-        return 0 <= elapsed <= delay
+    def recovery_is_during_turn_off(self, entity_id: str) -> bool:
+        """Respect an active fade even when the light reports a newer 'on' state."""
+        turn_off = self._active_turn_off_event(entity_id)
+        if turn_off is None:
+            return False
+        # A member's turn-on cannot authorize a command to its whole group.
+        turn_on = self.turn_on_event.get(entity_id)
+        return turn_on is None or turn_on.time_fired <= turn_off.time_fired
 
     def _off_to_on_event_is_during_turn_off(
         self,
@@ -3340,7 +3358,7 @@ class AdaptiveLightingManager:
         off_to_on_event: Event[EventStateChangedData],
     ) -> bool:
         """Check if a reported turn-on belongs to a recent turn-off window."""
-        turn_off_event = self.turn_off_event.get(entity_id)
+        turn_off_event = self._active_turn_off_event(entity_id)
         if (
             turn_off_event is None
             or off_to_on_event.context.id != turn_off_event.context.id
@@ -3362,18 +3380,10 @@ class AdaptiveLightingManager:
         ):
             return False
 
-        transition = _turn_off_transition(turn_off_event)
-        delay = max(transition or 0, TURNING_OFF_DELAY)
-        elapsed = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
-        if not 0 <= elapsed <= delay:
-            return False
-
         _LOGGER.debug(
             "just_turned_off: Fresh 'light.turn_off' for '%s' shares the"
-            " 'off' → 'on' context; ignoring the state during its %s second"
-            " transition window.",
+            " 'off' → 'on' context; ignoring the state during its transition window.",
             entity_id,
-            delay,
         )
         return True
 

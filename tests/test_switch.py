@@ -6926,6 +6926,80 @@ def recovery_delays(monkeypatch):
     return delays
 
 
+@pytest.mark.parametrize("state", [CoreState.not_running, CoreState.starting])
+async def test_recovery_waits_until_core_running(hass, state):
+    """Startup reconnects do not queue jobs, but later reconnects adapt."""
+    switch, _ = await _setup_recovery(hass, detect_non_ha_changes=False)
+    calls = _track_adaptive_light_calls(hass)
+    hass.set_state(state)
+    try:
+        with patch.object(
+            switch,
+            "_recover_light",
+            wraps=switch._recover_light,
+        ) as recover:
+            _report_light_available(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            recover.assert_not_called()
+        assert not calls
+    finally:
+        hass.set_state(CoreState.running)
+
+    _report_light_available(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
+
+
+async def test_recovery_adapts_light_skipped_by_interception(hass):
+    """A mixed turn-on adapts the available target and leaves recovery to the other."""
+    _, (_, unavailable, _) = await _setup_recovery(
+        hass,
+        intercept=True,
+        multi_light_intercept=False,
+        detect_non_ha_changes=False,
+    )
+    await _call_light(hass, SERVICE_TURN_OFF, ENTITY_LIGHT_1)
+    unavailable._attr_available = False
+    unavailable.async_write_ha_state()
+    await hass.async_block_till_done()
+
+    calls = _track_adaptive_light_calls(hass)
+    await _call_light(hass, SERVICE_TURN_ON, [ENTITY_LIGHT_1, ENTITY_LIGHT_2])
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
+    assert hass.states.is_state(ENTITY_LIGHT_2, STATE_UNAVAILABLE)
+    assert _calls_for(calls, ENTITY_LIGHT_2) == [{ATTR_ENTITY_ID: [ENTITY_LIGHT_2]}]
+
+    set_light_brightness(unavailable, 200)
+    unavailable._attr_available = True
+    unavailable.async_write_ha_state()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == 128
+
+
+async def test_forced_adaptation_and_recovery_respect_turn_off(hass, freezer):
+    """Neither path reverses an active fade without newer turn-on intent."""
+    switch, (light, _, _) = await _setup_recovery(hass, detect_non_ha_changes=False)
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, light, transition=10)
+
+    calls = _track_adaptive_light_calls(hass)
+    await _force_adapt(hass, switch, "change_switch_settings")
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    freezer.tick(1)
+    _report_light_available(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    freezer.tick(1)
+    await _call_light(hass, SERVICE_TURN_ON, ENTITY_LIGHT_1)
+    await hass.async_block_till_done()
+    _report_light_available(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
+
+
 @pytest.mark.parametrize(
     ("policy", "brightness", "adapts"),
     [
