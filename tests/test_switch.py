@@ -3365,6 +3365,62 @@ async def test_mixed_toggle_denies_all_targets_if_one_is_unauthorized(
     assert not switch.manager.is_proactively_adapting(context.id)
 
 
+@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TOGGLE])
+async def test_intercept_area_ignores_non_light_permissions(
+    hass,
+    hass_read_only_user,
+    test_area,
+    service,
+):
+    """An area light call doesn't require permission to control its switches."""
+    await setup_lights(hass)
+    registry = entity_registry.async_get(hass)
+    fan = registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        "test",
+        "room_fan",
+        suggested_object_id="room_fan",
+    )
+    for entity_id in (ENTITY_LIGHT_1, fan.entity_id):
+        registry.async_update_entity(entity_id, area_id=test_area.id)
+    hass.states.async_set(fan.entity_id, STATE_OFF)
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    assert hass.states.is_state(ENTITY_LIGHT_1, STATE_OFF)
+    hass_read_only_user.mock_policy(
+        {"entities": {"entity_ids": {ENTITY_LIGHT_1: True}}},
+    )
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        service,
+        {ATTR_AREA_ID: test_area.id},
+        blocking=True,
+        context=Context(user_id=hass_read_only_user.id),
+    )
+    await hass.async_block_till_done()
+
+    adapted = hass.states.get(ENTITY_LIGHT_1)
+    assert adapted.state == STATE_ON
+    assert adapted.attributes[ATTR_BRIGHTNESS] == 128
+    assert hass.states.is_state(fan.entity_id, STATE_OFF)
+
+
 async def test_non_bare_turn_on_does_not_mark_unavailable_light_manual(hass):
     """An explicit brightness and color request doesn't mark an unavailable light."""
     switch, (_, unavailable, _) = await setup_lights_and_switch(

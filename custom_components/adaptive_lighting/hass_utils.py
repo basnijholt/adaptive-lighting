@@ -37,7 +37,10 @@ async def async_check_target_permissions(
     hass: HomeAssistant,
     call: ServiceCall,
 ) -> None:
-    """Mirror HA's control check for explicit targets before splitting a call."""
+    """Check control permissions for all targeted lights before splitting a call.
+
+    Covers explicit light IDs and lights resolved via area, device, floor, or label.
+    """
     if not call.context.user_id:
         return
     user = await hass.auth.async_get_user(call.context.user_id)
@@ -46,6 +49,8 @@ async def async_check_target_permissions(
     if user.is_admin:
         return
     for entity_id in target_entities(hass, call.data, expand_group=True):
+        if not entity_id.startswith("light."):
+            continue
         if not user.permissions.check_entity(entity_id, POLICY_CONTROL):
             raise Unauthorized(
                 context=call.context,
