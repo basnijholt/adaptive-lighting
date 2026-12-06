@@ -35,6 +35,12 @@ class SunEvent(str, Enum):
 _ORDER = (SunEvent.SUNRISE, SunEvent.NOON, SunEvent.SUNSET, SunEvent.MIDNIGHT)
 _ALLOWED_ORDERS = {_ORDER[i:] + _ORDER[:i] for i in range(len(_ORDER))}
 
+# On polar days without a sunrise/sunset, synthetic sun events are placed this
+# far from solar noon (polar night) or solar midnight (midnight sun), giving a
+# 1-hour synthetic "day" or "night" so the adaptation cycle keeps working.
+_POLAR_SUN_EVENT_OFFSET = timedelta(minutes=30)
+_POLAR_SUN_EVENT_EPSILON = timedelta(seconds=1)
+
 utcnow: partial[datetime.datetime] = partial(datetime.datetime.now, UTC)
 utcnow.__doc__ = "Get now in UTC time."
 
@@ -57,13 +63,73 @@ class SunEvents:
     sunset_offset: datetime.timedelta = datetime.timedelta()
     timezone: datetime.tzinfo = UTC
 
+    def _astral_sunrise_or_sunset(
+        self,
+        dt: datetime.date,
+        event: Literal[SunEvent.SUNRISE, SunEvent.SUNSET],
+        offset: datetime.timedelta,
+    ) -> datetime.datetime:
+        """Return the astral sunrise/sunset, with a fallback for polar regions.
+
+        Above the polar circle the sun never crosses the horizon during polar
+        night and midnight sun, and `astral` raises a `ValueError` (see #1485).
+        On such days, synthesize a 1-hour "day" around solar noon (polar night)
+        or a 1-hour "night" around solar midnight (midnight sun), so the
+        adaptation cycle keeps working. The `(min/max)_(sunrise/sunset)_time`
+        options are applied on top of these synthetic times and can be used to
+        shape the resulting schedule. Configured offsets are limited to the
+        surrounding solar midnight/noon interval so they cannot invert the
+        required event order.
+        """
+        astral_event = (
+            astral.sun.sunrise if event == SunEvent.SUNRISE else astral.sun.sunset
+        )
+        try:
+            return astral_event(self.astral_observer, dt) + offset
+        except ValueError:
+            noon = astral.sun.noon(self.astral_observer, dt)
+            midnight = astral.sun.midnight(self.astral_observer, dt)
+            next_midnight = astral.sun.midnight(
+                self.astral_observer,
+                dt + timedelta(days=1),
+            )
+            noon_elevation = astral.sun.elevation(self.astral_observer, noon)
+            midnight_elevation = astral.sun.elevation(self.astral_observer, midnight)
+            # The sum of the sun's highest and lowest elevation of the day is
+            # ≈2x the solar declination, so its sign robustly distinguishes
+            # midnight sun from polar night, even on the boundary days where
+            # one elevation hovers around the horizon.
+            if noon_elevation + midnight_elevation > 0:
+                # Midnight sun: the sun stays above the horizon all day.
+                synthetic = (
+                    midnight + _POLAR_SUN_EVENT_OFFSET
+                    if event == SunEvent.SUNRISE
+                    else next_midnight - _POLAR_SUN_EVENT_OFFSET
+                )
+            else:
+                # Polar night: the sun stays below the horizon all day.
+                sign = -1 if event == SunEvent.SUNRISE else 1
+                synthetic = noon + sign * _POLAR_SUN_EVENT_OFFSET
+
+            lower, upper = (
+                (midnight, noon) if event == SunEvent.SUNRISE else (noon, next_midnight)
+            )
+            return min(
+                max(synthetic + offset, lower + _POLAR_SUN_EVENT_EPSILON),
+                upper - _POLAR_SUN_EVENT_EPSILON,
+            )
+
     def sunrise(self, dt: datetime.date) -> datetime.datetime:
         """Return the (adjusted) sunrise time for the given datetime."""
         sunrise = (
-            astral.sun.sunrise(self.astral_observer, dt)
+            self._astral_sunrise_or_sunset(
+                dt,
+                SunEvent.SUNRISE,
+                self.sunrise_offset,
+            )
             if self.sunrise_time is None
-            else self._replace_time(dt, self.sunrise_time)
-        ) + self.sunrise_offset
+            else self._replace_time(dt, self.sunrise_time) + self.sunrise_offset
+        )
         if self.min_sunrise_time is not None:
             min_sunrise = self._replace_time(dt, self.min_sunrise_time)
             sunrise = max(min_sunrise, sunrise)
@@ -75,10 +141,14 @@ class SunEvents:
     def sunset(self, dt: datetime.date) -> datetime.datetime:
         """Return the (adjusted) sunset time for the given datetime."""
         sunset = (
-            astral.sun.sunset(self.astral_observer, dt)
+            self._astral_sunrise_or_sunset(
+                dt,
+                SunEvent.SUNSET,
+                self.sunset_offset,
+            )
             if self.sunset_time is None
-            else self._replace_time(dt, self.sunset_time)
-        ) + self.sunset_offset
+            else self._replace_time(dt, self.sunset_time) + self.sunset_offset
+        )
         if self.min_sunset_time is not None:
             min_sunset = self._replace_time(dt, self.min_sunset_time)
             sunset = max(min_sunset, sunset)
@@ -123,10 +193,12 @@ class SunEvents:
         middle = abs(sunset - sunrise) / 2
         if sunset > sunrise:
             noon = sunrise + middle
-            midnight = noon + timedelta(hours=12) * (1 if noon.hour < 12 else -1)
+            next_sunrise = self.sunrise(dt + timedelta(days=1))
+            midnight = sunset + (next_sunrise - sunset) / 2
         else:
             midnight = sunset + middle
-            noon = midnight + timedelta(hours=12) * (1 if midnight.hour < 12 else -1)
+            next_sunset = self.sunset(dt + timedelta(days=1))
+            noon = sunrise + (next_sunset - sunrise) / 2
         return noon, midnight
 
     def sun_events(self, dt: datetime.datetime) -> list[tuple[SunEvent, float]]:
@@ -228,6 +300,10 @@ class SunLightSettings:
     sunrise_offset: datetime.timedelta = datetime.timedelta()
     sunset_offset: datetime.timedelta = datetime.timedelta()
     timezone: datetime.tzinfo = UTC
+    # 0-100. 100 is the normal adaptive behaviour; 0 is the intensity floor.
+    intensity: float = 100.0
+    # What the dial's 0% end is. See `intensity_floor_is_sleep`.
+    intensity_floor: Literal["sleep", "minimum"] = "sleep"
 
     @cached_property
     def sun(self) -> SunEvents:
@@ -253,6 +329,19 @@ class SunLightSettings:
             return self.max_brightness
         delta_brightness = self.max_brightness - self.min_brightness
         return (delta_brightness * (1 + sun_position)) + self.min_brightness
+
+    def _brightness_ramp_seconds(self) -> float:
+        return (
+            self.brightness_mode_time_dark.total_seconds()
+            + self.brightness_mode_time_light.total_seconds()
+        )
+
+    def _brightness_pct_step(self, dt: datetime.datetime) -> float:
+        event, ts_event = self.sun.closest_event(dt)
+        after_event = dt.timestamp() >= ts_event
+        if event == SunEvent.SUNRISE:
+            return self.max_brightness if after_event else self.min_brightness
+        return self.min_brightness if after_event else self.max_brightness
 
     def _brightness_pct_tanh(self, dt: datetime.datetime) -> float:
         event, ts_event = self.sun.closest_event(dt)
@@ -315,6 +404,10 @@ class SunLightSettings:
         if is_sleep:
             return self.sleep_brightness
         assert self.brightness_mode in ("default", "linear", "tanh")
+        if self.brightness_mode != "default" and self._brightness_ramp_seconds() <= 0:
+            # A zero-length (or negative) ramp leaves nothing to interpolate
+            # over, so switch instantly at sunrise/sunset instead.
+            return self._brightness_pct_step(dt)
         if self.brightness_mode == "default":
             return self._brightness_pct_default(dt)
         if self.brightness_mode == "linear":
@@ -332,11 +425,83 @@ class SunLightSettings:
         if sun_position == 0 or not self.adapt_until_sleep:
             return self.min_color_temp
         if self.adapt_until_sleep and sun_position < 0:
-            delta = abs(self.min_color_temp - self.sleep_color_temp)
-            ct = (delta * abs(1 + sun_position)) + self.sleep_color_temp
+            delta = self.min_color_temp - self.sleep_color_temp
+            ct = (delta * (1 + sun_position)) + self.sleep_color_temp
             return 5 * round(ct / 5)  # round to nearest 5
         msg = "Should not happen"
         raise ValueError(msg)
+
+    @property
+    def intensity_floor_is_sleep(self) -> bool:
+        """Whether the dial's 0% end is the sleep settings.
+
+        `adapt_until_sleep` forces it, whatever `intensity_floor` says. When
+        sleep is warmer than the minimum, the adaptive colour after sunset
+        goes below `min_color_temp`. Using the minimum endpoint could then
+        make dial-down cool the light during that period.
+        """
+        return self.intensity_floor == "sleep" or self.adapt_until_sleep
+
+    def _apply_intensity(
+        self,
+        brightness_pct: float | None,
+        color_temp_kelvin: int,
+        rgb_color: tuple[int, int, int],
+        *,
+        is_sleep: bool,
+    ) -> tuple[float | None, int, tuple[int, int, int]]:
+        """Scale the adaptive result towards this switch's floor settings.
+
+        ``intensity`` is an interpolation factor, not a multiplier:
+
+            out = floor_value + (adaptive_value - floor_value) * intensity / 100
+
+        so 100 returns the adaptive value untouched and 0 returns the floor value.
+        Unlike multiplication towards zero, this retains the configured endpoint.
+
+        The floor is the sleep settings by default. ``intensity_floor:
+        minimum`` anchors it to ``min_brightness``/``min_color_temp`` instead --
+        a shallower dial that never goes below what the adaptive curve itself
+        reaches after dark, at the cost of doing nothing at those hours.
+
+        Skipped while sleep mode is on -- the value already IS the sleep value
+        there, so this would be a no-op, and short-circuiting keeps sleep mode
+        unchanged for anyone not using the dial.
+        """
+        if is_sleep or self.intensity >= 100 or brightness_pct is None:
+            return brightness_pct, color_temp_kelvin, rgb_color
+
+        factor = clamp(self.intensity, 0.0, 100.0) / 100.0
+
+        if self.intensity_floor_is_sleep:
+            floor_brightness = self.sleep_brightness
+            floor_color_temp = self.sleep_color_temp
+        else:
+            floor_brightness = self.min_brightness
+            floor_color_temp = self.min_color_temp
+
+        brightness_pct = floor_brightness + (brightness_pct - floor_brightness) * factor
+
+        color_temp_kelvin = round(
+            floor_color_temp + (color_temp_kelvin - floor_color_temp) * factor,
+        )
+        color_temp_kelvin = 5 * round(color_temp_kelvin / 5)  # round to nearest 5
+
+        if (
+            self.intensity_floor_is_sleep
+            and self.sleep_rgb_or_color_temp == "rgb_color"
+        ):
+            # This switch expresses its sleep colour as RGB, so walk the RGB value
+            # towards `sleep_rgb_color` rather than re-deriving it from the
+            # interpolated colour temperature. Deriving it would land 0% on
+            # `color_temperature_to_rgb(sleep_color_temp)`, which is not the
+            # colour sleep mode actually uses.
+            rgb_color = lerp_color_hsv(self.sleep_rgb_color, rgb_color, factor)
+        else:
+            r, g, b = color_temperature_to_rgb(color_temp_kelvin)
+            rgb_color = (round(r), round(g), round(b))
+
+        return brightness_pct, color_temp_kelvin, rgb_color
 
     def brightness_and_color(
         self,
@@ -373,6 +538,21 @@ class SunLightSettings:
             color_temp_kelvin = self.color_temp_kelvin(sun_position)
             r, g, b = color_temperature_to_rgb(color_temp_kelvin)
             rgb_color = (round(r), round(g), round(b))
+        brightness_pct, color_temp_kelvin, rgb_color = self._apply_intensity(
+            brightness_pct,
+            color_temp_kelvin,
+            rgb_color,
+            is_sleep=is_sleep,
+        )
+        if (
+            not is_sleep
+            and self.intensity < 100
+            and self.intensity_floor_is_sleep
+            and self.sleep_rgb_or_color_temp == "rgb_color"
+        ):
+            # Select the blended RGB target even on lights that also support CT.
+            force_rgb_color = True
+
         # backwards compatibility for versions < 1.3.1 - see #403
         color_temp_mired: float = math.floor(1000000 / color_temp_kelvin)
         xy_color: tuple[float, float] = color_RGB_to_xy(*rgb_color)
@@ -509,9 +689,15 @@ def lerp_color_hsv(
     hsv1 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb1])
     hsv2 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb2])
 
-    # Linear interpolation in HSV space
+    # Achromatic colors borrow the other endpoint's hue.
+    hue1 = hsv2[0] if hsv1[1] == 0 else hsv1[0]
+    hue2 = hsv1[0] if hsv2[1] == 0 else hsv2[0]
+    # Keep exact half-turns reversible by retaining the sign of the difference.
+    hue_delta = hue2 - hue1
+    if abs(hue_delta) > 0.5:
+        hue_delta -= math.copysign(1.0, hue_delta)
     hsv = (
-        hsv1[0] + t * (hsv2[0] - hsv1[0]),
+        (hue1 + t * hue_delta) % 1.0,
         hsv1[1] + t * (hsv2[1] - hsv1[1]),
         hsv1[2] + t * (hsv2[2] - hsv1[2]),
     )
@@ -528,5 +714,13 @@ def lerp(x: float, x1: float, x2: float, y1: float, y2: float) -> float:
 
 
 def clamp(value: float, minimum: float, maximum: float) -> float:
-    """Clamp value between minimum and maximum."""
-    return max(minimum, min(value, maximum))
+    """Clamp value between minimum and maximum.
+
+    `minimum` is not assumed to be <= `maximum`: a user may intentionally
+    configure `min_brightness > max_brightness` (or the equivalent for color
+    temperature) for an inverted timescale (#1421). Sort the bounds first so
+    that case clamps against the real lower/upper bound instead of
+    collapsing to `minimum` for every input.
+    """
+    low, high = (minimum, maximum) if minimum <= maximum else (maximum, minimum)
+    return max(low, min(value, high))
