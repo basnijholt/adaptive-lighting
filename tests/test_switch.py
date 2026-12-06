@@ -53,6 +53,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SEND_SPLIT_DELAY,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SKIP_REDUNDANT_COMMANDS,
+    CONF_SLEEP_RGB_COLOR,
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
     CONF_SLEEP_TRANSITION,
     CONF_SUNRISE_OFFSET,
@@ -73,6 +74,7 @@ from homeassistant.components.adaptive_lighting.const import (
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SERVICE_SET_MANUAL_CONTROL,
     SLEEP_MODE_SWITCH,
+    TURNING_OFF_DELAY,
     UNDO_UPDATE_LISTENER,
     TakeOverControlMode,
 )
@@ -97,6 +99,7 @@ from homeassistant.components.adaptive_lighting.switch import (
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_TRANSITION,
@@ -4571,6 +4574,136 @@ def _turn_off_service_event(
     )
 
 
+async def _turn_off_but_still_report_on(hass, light, **service_data):
+    """Send 'light.turn_off' while the light keeps reporting 'on'.
+
+    Some devices (e.g. Matter lights) report 'off' only seconds after the command.
+    """
+    with patch.object(light, "async_turn_off", new=AsyncMock()):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: light.entity_id, **service_data},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    assert hass.states.get(light.entity_id).state == STATE_ON
+
+
+def _calls_for(calls, entity_id):
+    return [call for call in calls if entity_id in str(call.get(ATTR_ENTITY_ID))]
+
+
+async def _force_adapt(hass, switch, trigger):
+    if trigger == "change_switch_settings":
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CHANGE_SWITCH_SETTINGS,
+            {ATTR_ENTITY_ID: switch.entity_id, CONF_MAX_BRIGHTNESS: 50},
+            blocking=True,
+        )
+    else:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    await asyncio.gather(*switch.manager.adaptation_tasks)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("trigger", ["change_switch_settings", "sleep_mode"])
+async def test_forced_adaptation_skips_light_still_turning_off(
+    hass,
+    freezer,
+    trigger,
+):
+    """A forced adaptation must not turn on a light that is turning off (#1654)."""
+    switch, lights = await setup_lights_and_switch(hass)
+    light = lights[0]
+    assert light.entity_id == ENTITY_LIGHT_1
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+    freezer.tick(1)  # the 'on' state must be older than the 'light.turn_off'
+    await _turn_off_but_still_report_on(hass, light, **{ATTR_TRANSITION: 2})
+
+    calls = _track_adaptive_light_calls(hass)
+    await _force_adapt(hass, switch, trigger)
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    # The protection ends with the turn-off window, max(transition, delay).
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    if trigger == "sleep_mode":
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        calls.clear()
+    await _force_adapt(hass, switch, trigger)
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+
+
+async def test_forced_adaptation_adapts_light_turned_on_after_turn_off(hass):
+    """A 'light.turn_on' after the 'light.turn_off' ends the protection (#1654)."""
+    switch, lights = await setup_lights_and_switch(hass)
+    await _turn_off_but_still_report_on(hass, lights[0])
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert not switch.manager.turn_off_in_progress(ENTITY_LIGHT_1)
+
+    calls = _track_adaptive_light_calls(hass)
+    await _force_adapt(hass, switch, "change_switch_settings")
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+
+
+async def test_turn_off_in_progress_ends_when_light_reports_new_state(hass, freezer):
+    """The protection only covers the state from before the 'light.turn_off'."""
+    switch, lights = await setup_lights_and_switch(hass)
+    manager = switch.manager
+    entity_id = lights[0].entity_id
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, lights[0])
+    assert manager.turn_off_in_progress(entity_id)
+
+    freezer.tick(1)  # Still inside the turn-off window.
+    attributes = hass.states.get(entity_id).attributes
+    # Block reactive adaptation and its polling delay, not the state changes.
+    with patch.object(manager, "just_turned_off", return_value=True):
+        hass.states.async_set(entity_id, STATE_OFF, attributes)
+        hass.states.async_set(entity_id, STATE_ON, attributes)
+        await hass.async_block_till_done()
+
+    assert (
+        manager.turn_on_event[entity_id].time_fired
+        < manager.turn_off_event[entity_id].time_fired
+    )
+    assert not manager.turn_off_in_progress(entity_id)
+
+
+async def test_turn_off_in_progress_uses_longer_transition(hass, freezer):
+    """A longer turn-off transition extends the protection past the default delay."""
+    switch, lights = await setup_lights_and_switch(hass)
+    light = lights[0]
+    transition = 10
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, light, **{ATTR_TRANSITION: transition})
+
+    freezer.tick(transition)
+    assert switch.manager.turn_off_in_progress(light.entity_id)
+
+    freezer.tick(1)
+    assert not switch.manager.turn_off_in_progress(light.entity_id)
+
+
 async def test_just_turned_off_group_context_reuse(hass, cleanup):
     """Group 'off' → 'on' with a reused 'turn_off' context must still adapt.
 
@@ -6728,3 +6861,50 @@ async def test_unloaded_polling_profile_preserves_other_split_adaptation(
     await hass.async_block_till_done()
     assert len(calls) == 2
     assert ATTR_COLOR_TEMP_KELVIN in calls[-1]
+
+
+async def test_skip_redundant_commands_sleep_rgb_color(hass):
+    """A sleep RGB color the light already shows is not re-sent every interval."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_DETECT_NON_HA_CHANGES: False,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: "rgb_color",
+            # The config entry stores the color as a list; the state holds tuples.
+            CONF_SLEEP_RGB_COLOR: [255, 38, 0],
+        },
+    )
+    await switch.sleep_mode_switch.async_turn_on()
+
+    async def adapt_and_track_calls() -> list[Event]:
+        calls: list[Event] = []
+        remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
+        await switch._update_attrs_and_maybe_adapt_lights(
+            context=switch.create_context("interval"),
+        )
+        await asyncio.gather(*switch.manager.adaptation_tasks)
+        await hass.async_block_till_done()
+        remove_listener()
+        return [event for event in calls if event.data["domain"] == LIGHT_DOMAIN]
+
+    assert await adapt_and_track_calls()
+
+    # What an xy light (e.g., IKEA TRADFRI via ZHA) reports after receiving the
+    # sleep color: its native xy matches, the derived RGB is a few units off.
+    for light in switch.lights:
+        state = hass.states.get(light)
+        hass.states.async_set(
+            light,
+            STATE_ON,
+            {
+                **state.attributes,
+                ATTR_COLOR_MODE: ColorMode.XY,
+                ATTR_BRIGHTNESS: 3,
+                ATTR_RGB_COLOR: (255, 42, 3),
+                ATTR_XY_COLOR: (0.691, 0.307),
+            },
+        )
+    await hass.async_block_till_done()
+
+    assert not await adapt_and_track_calls()
