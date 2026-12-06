@@ -1,16 +1,17 @@
 """Utility functions for HA core."""
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.target import async_extract_referenced_entity_ids
+from homeassistant.exceptions import Unauthorized, UnknownUser
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_referenced_entity_ids,
+)
 from homeassistant.util.read_only_dict import ReadOnlyDict
-
-try:
-    from homeassistant.helpers.target import TargetSelection
-except ImportError:  # Compatibility with older Home Assistant releases
-    from homeassistant.helpers.target import TargetSelectorData as TargetSelection
 
 from .adaptation_utils import ServiceData
 
@@ -20,14 +21,42 @@ _LOGGER = logging.getLogger(__name__)
 def target_entities(
     hass: HomeAssistant,
     service_data: ServiceData,
+    *,
+    expand_group: bool = False,
 ) -> set[str]:
-    """Resolve all directly and indirectly targeted entities without groups."""
+    """Resolve all directly and indirectly targeted entities."""
     selected = async_extract_referenced_entity_ids(
         hass,
         TargetSelection(service_data),
-        expand_group=False,
+        expand_group=expand_group,
     )
     return selected.referenced | selected.indirectly_referenced
+
+
+async def async_check_target_permissions(
+    hass: HomeAssistant,
+    call: ServiceCall,
+) -> None:
+    """Check control permissions for all targeted lights before splitting a call.
+
+    Covers explicit light IDs and lights resolved via area, device, floor, or label.
+    """
+    if not call.context.user_id:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if user.is_admin:
+        return
+    for entity_id in target_entities(hass, call.data, expand_group=True):
+        if not entity_id.startswith("light."):
+            continue
+        if not user.permissions.check_entity(entity_id, POLICY_CONTROL):
+            raise Unauthorized(
+                context=call.context,
+                entity_id=entity_id,
+                permission=POLICY_CONTROL,
+            )
 
 
 def setup_service_call_interceptor(
@@ -73,6 +102,9 @@ def setup_service_call_interceptor(
 
             # Convert data back to read-only
             call.data = ReadOnlyDict(data)
+        except Unauthorized:
+            # An authorization failure must never fall through to dispatch.
+            raise
         except Exception:
             # Blindly catch all exceptions to avoid breaking light.turn_on
             _LOGGER.exception(
@@ -80,10 +112,9 @@ def setup_service_call_interceptor(
                 call.data,
             )
         # Call original service handler with processed data
-        import asyncio
 
         target = existing_service.job.target
-        if asyncio.iscoroutinefunction(target):
+        if inspect.iscoroutinefunction(target):
             await target(call)
         else:
             target(call)
