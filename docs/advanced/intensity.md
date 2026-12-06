@@ -14,7 +14,9 @@ Each Adaptive Lighting configuration creates a number entity:
 number.adaptive_lighting_<name>_intensity
 ```
 
-Set it like any other number:
+The entity is **disabled by default**. To enable it for a profile, go to **Settings → Devices & Services → Adaptive Lighting**, open that profile's device, and enable **Intensity** under disabled entities. While the entity is disabled, the profile uses 100% intensity and follows the original adaptive curve.
+
+Once enabled, set it like any other number:
 
 ```yaml
 service: number.set_value

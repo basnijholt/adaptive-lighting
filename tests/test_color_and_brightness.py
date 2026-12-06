@@ -12,7 +12,9 @@ from homeassistant.components.adaptive_lighting.color_and_brightness import (
     SunEvents,
     SunLightSettings,
     clamp,
+    lerp_color_hsv,
 )
+from homeassistant.util.color import color_temperature_to_rgb
 
 # Create a mock astral location object (its `.observer` is passed to `SunEvents`)
 location = Location(LocationInfo())
@@ -766,6 +768,71 @@ def test_color_temp_mode_rgb_follows_ramp_after_sunset():
     assert not during["force_rgb_color"]
     after = settings.brightness_and_color(_DAY + dt.timedelta(hours=20), is_sleep=False)
     assert after["force_rgb_color"]
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+@pytest.mark.parametrize("adapt_until_sleep", [False, True])
+@pytest.mark.parametrize("floor", ["minimum", "sleep"])
+@pytest.mark.parametrize("rgb", [False, True])
+def test_color_temp_ramps_blend_toward_the_intensity_floor(
+    mode,
+    adapt_until_sleep,
+    floor,
+    rgb,
+):
+    """Scale the ramp's output, and use sleep RGB only when applicable."""
+    base = dataclasses.replace(
+        _fixed_day_settings(mode, 3600, 3600, rgb=rgb),
+        adapt_until_sleep=adapt_until_sleep,
+        min_brightness=20,
+        sleep_brightness=4,
+        sleep_color_temp=1003,
+    )
+    sleep_floor = adapt_until_sleep or floor == "sleep"
+    floor_kelvin = base.sleep_color_temp if sleep_floor else base.min_color_temp
+    floor_brightness = base.sleep_brightness if sleep_floor else base.min_brightness
+    for night, when in (
+        (False, _DAY + dt.timedelta(hours=17, minutes=30)),
+        (False, _DAY + dt.timedelta(hours=18, minutes=30)),
+        (True, _DAY + dt.timedelta(hours=20)),
+    ):
+        adaptive = base.brightness_and_color(when, is_sleep=False)
+        assert adaptive["force_rgb_color"] == (rgb and night and adapt_until_sleep)
+        for intensity in (100, 50, 0):
+            dialled = dataclasses.replace(
+                base,
+                intensity=intensity,
+                intensity_floor=floor,
+            )
+            result = dialled.brightness_and_color(when, is_sleep=False)
+            assert dialled.brightness_and_color(when, is_sleep=True) == (
+                base.brightness_and_color(when, is_sleep=True)
+            )
+            if intensity == 100:
+                assert result == adaptive
+                continue
+            factor = intensity / 100
+            expected_kelvin = round(
+                floor_kelvin + (adaptive["color_temp_kelvin"] - floor_kelvin) * factor,
+            )
+            assert result["color_temp_kelvin"] == expected_kelvin
+            assert result["brightness_pct"] == pytest.approx(
+                floor_brightness
+                + (adaptive["brightness_pct"] - floor_brightness) * factor,
+            )
+            assert result["force_rgb_color"] == (rgb and sleep_floor)
+            if rgb and sleep_floor:
+                expected_rgb = lerp_color_hsv(
+                    base.sleep_rgb_color,
+                    adaptive["rgb_color"],
+                    factor,
+                )
+            else:
+                expected_rgb = tuple(
+                    round(channel)
+                    for channel in color_temperature_to_rgb(expected_kelvin)
+                )
+            assert result["rgb_color"] == expected_rgb
 
 
 @pytest.mark.parametrize("mode", ["linear", "tanh"])

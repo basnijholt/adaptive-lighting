@@ -18,9 +18,9 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME, STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import service
+from homeassistant.helpers import entity_registry, service
 from homeassistant.setup import async_setup_component
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
@@ -124,18 +124,21 @@ async def test_last_unload_disables_manager_after_yaml_import(hass):
     (entry,) = hass.config_entries.async_entries(domain)
     manager = hass.data[domain][ATTR_ADAPTIVE_LIGHTING_MANAGER]
     number_id = "number.adaptive_lighting_default_intensity"
-    assert hass.states.get(number_id) is not None
+    registry = entity_registry.async_get(hass)
+    assert registry.async_get(number_id).disabled
+    assert hass.states.get(number_id) is None
     with patch.object(manager, "disable", wraps=manager.disable) as disable:
         assert await hass.config_entries.async_unload(entry.entry_id)
     disable.assert_called_once()
-    assert hass.states.get(number_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(number_id) is None
     assert hass.data[domain] == {"__yaml__": {DEFAULT_NAME}}
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state == ConfigEntryState.LOADED
     assert hass.data[domain][ATTR_ADAPTIVE_LIGHTING_MANAGER] is not manager
-    assert hass.states.get(number_id).state == "100.0"
+    assert registry.async_get(number_id).disabled
+    assert hass.states.get(number_id) is None
 
 
 async def test_deleted_yaml_entry_does_not_create_entities(hass):

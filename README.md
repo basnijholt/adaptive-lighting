@@ -73,7 +73,9 @@ The attributes are absent when the Adaptive Lighting switch is off. Use a fallba
 <!-- SECTION:intensity:START -->
 ### :level_slider: Intensity
 
-Every configuration provides a number entity, `number.adaptive_lighting_living_room_intensity`, that scales how far the adaptive settings travel from their floor 🎚️:
+Each profile has an optional number entity, such as `number.adaptive_lighting_living_room_intensity`. It is **disabled by default**. To enable it for a profile, go to **Settings → Devices & Services → Adaptive Lighting**, open that profile's device, and enable **Intensity** under disabled entities.
+
+The dial scales how far the adaptive settings travel from their floor:
 
 ```
 output = floor_value + (adaptive_value - floor_value) × intensity / 100

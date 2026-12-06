@@ -127,7 +127,8 @@ async def async_setup_entry(
 
     undo_listener = config_entry.add_update_listener(async_update_options)
     data[config_entry.entry_id] = {UNDO_UPDATE_LISTENER: undo_listener}
-    # Restore the number before the switch can send its first adaptation.
+    # HA awaits each platform's entity additions. Forward one at a time so an
+    # enabled number restores before the switch can send its first adaptation.
     for platform in PLATFORMS:
         await hass.config_entries.async_forward_entry_setups(config_entry, [platform])
 

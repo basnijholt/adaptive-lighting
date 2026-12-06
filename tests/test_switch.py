@@ -213,6 +213,7 @@ ENTITY_SWITCH = f"{_SWITCH_FMT}_{DEFAULT_NAME}"
 ENTITY_SLEEP_MODE_SWITCH = f"{_SWITCH_FMT}_{DEFAULT_NAME}_sleep_mode"
 ENTITY_ADAPT_BRIGHTNESS_SWITCH = f"{_SWITCH_FMT}_{DEFAULT_NAME}_adapt_brightness"
 ENTITY_ADAPT_COLOR_SWITCH = f"{_SWITCH_FMT}_{DEFAULT_NAME}_adapt_color"
+ENTITY_INTENSITY_NUMBER = f"{NUMBER_DOMAIN}.{DOMAIN}_{DEFAULT_NAME}_intensity"
 
 ORIG_TIMEZONE = dt_util.DEFAULT_TIME_ZONE
 
@@ -240,7 +241,27 @@ async def cleanup(hass):
         task.cancel()
 
 
-async def setup_switch(hass, extra_data) -> tuple[MockConfigEntry, AdaptiveSwitch]:
+def enable_intensity_entity(hass, entry: MockConfigEntry) -> None:
+    """Enable the number in the registry before setting up or reloading a profile."""
+    registry = entity_registry.async_get(hass)
+    name = entry.data[CONF_NAME]
+    number = registry.async_get_or_create(
+        NUMBER_DOMAIN,
+        DOMAIN,
+        f"{name}_intensity",
+        config_entry=entry,
+        suggested_object_id=f"{DOMAIN}_{name}_intensity",
+    )
+    if number.disabled:
+        registry.async_update_entity(number.entity_id, disabled_by=None)
+
+
+async def setup_switch(
+    hass,
+    extra_data,
+    *,
+    intensity_enabled: bool = False,
+) -> tuple[MockConfigEntry, AdaptiveSwitch]:
     """Create the switch entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -251,6 +272,8 @@ async def setup_switch(hass, extra_data) -> tuple[MockConfigEntry, AdaptiveSwitc
         },
     )
     entry.add_to_hass(hass)
+    if intensity_enabled:
+        enable_intensity_entity(hass, entry)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
@@ -460,9 +483,6 @@ async def test_adaptive_lighting_switches(hass):
         switch.adapt_color_switch.entity_id,
         switch.adapt_brightness_switch.entity_id,
     }
-    assert hass.states.async_entity_ids(NUMBER_DOMAIN) == [
-        "number.adaptive_lighting_default_intensity",
-    ]
     assert ATTR_ADAPTIVE_LIGHTING_MANAGER in hass.data[DOMAIN]
     assert entry.entry_id in hass.data[DOMAIN]
     assert len(hass.data[DOMAIN].keys()) == 2
@@ -473,9 +493,8 @@ async def test_adaptive_lighting_switches(hass):
     assert ADAPT_COLOR_SWITCH in data
     assert ADAPT_BRIGHTNESS_SWITCH in data
     assert UNDO_UPDATE_LISTENER in data
-    assert INTENSITY_NUMBER in data
-
-    assert len(data.keys()) == 6
+    assert INTENSITY_NUMBER not in data
+    assert len(data) == 5
 
 
 def async_process_ha_core_config(hass, config):
@@ -8658,13 +8677,125 @@ async def test_skip_redundant_commands_sleep_rgb_color(hass):
     assert not await adapt_and_track_calls()
 
 
+async def test_intensity_is_disabled_by_default(hass, caplog):
+    """A disabled, registered dial does not restore or alter startup adaptation."""
+    await setup_lights(hass)
+    mock_restore_cache(hass, [State(ENTITY_INTENSITY_NUMBER, "40")])
+    calls = _track_adaptive_light_calls(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+            CONF_MULTI_LIGHT_INTERCEPT: False,
+        },
+    )
+    registry = entity_registry.async_get(hass)
+    number = registry.async_get(ENTITY_INTENSITY_NUMBER)
+    assert number.disabled_by == entity_registry.RegistryEntryDisabler.INTEGRATION
+    assert number.device_id == registry.async_get(switch.entity_id).device_id
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER) is None
+    assert INTENSITY_NUMBER not in hass.data[DOMAIN][entry.entry_id]
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 100.0
+    assert [call[ATTR_BRIGHTNESS] for call in calls] == [255]
+    assert not [
+        record
+        for record in caplog.records
+        if DOMAIN in record.name and record.levelno >= logging.WARNING
+    ]
+
+
+async def test_intensity_can_be_enabled_and_restores_on_setup(hass):
+    """An enabled dial accepts commands and restores before a new startup."""
+    await setup_lights(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            "sleep_brightness": 4,
+        },
+    )
+    enable_intensity_entity(hass, entry)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER).state == "100.0"
+
+    calls = _track_adaptive_light_calls(hass)
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: ENTITY_INTENSITY_NUMBER, "value": 40},
+        blocking=True,
+    )
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER).state == "40.0"
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 40
+    assert [call[ATTR_BRIGHTNESS] for call in calls] == [108]
+
+    # Use the state from the prior session as HA's restore data at startup.
+    stored = hass.states.get(ENTITY_INTENSITY_NUMBER)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    mock_restore_cache(hass, [stored])
+    calls.clear()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER).state == "40.0"
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 40
+    assert [call[ATTR_BRIGHTNESS] for call in calls] == [108]
+
+
+async def test_disabling_intensity_returns_to_the_unmodified_curve(hass):
+    """Disabling the entity must clear the live value and ignore saved intensity."""
+    await setup_lights(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+            CONF_INITIAL_TRANSITION: 0,
+            "sleep_brightness": 4,
+        },
+        intensity_enabled=True,
+    )
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: ENTITY_INTENSITY_NUMBER, "value": 40},
+        blocking=True,
+    )
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 40
+    calls = _track_adaptive_light_calls(hass)
+    registry = entity_registry.async_get(hass)
+    registry.async_update_entity(
+        ENTITY_INTENSITY_NUMBER,
+        disabled_by=entity_registry.RegistryEntryDisabler.USER,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 100.0
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER) is None
+    assert INTENSITY_NUMBER not in hass.data[DOMAIN][entry.entry_id]
+    assert not calls
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 100.0
+    assert hass.states.get(ENTITY_INTENSITY_NUMBER) is None
+    assert INTENSITY_NUMBER not in hass.data[DOMAIN][entry.entry_id]
+    assert [call[ATTR_BRIGHTNESS] for call in calls] == [255]
+
+
 @pytest.mark.parametrize("only_once", [False, True])
 async def test_intensity_restore_before_adaptation(hass, only_once):
     """Restoration never emits a full-intensity command or overrides only_once."""
     await setup_lights(hass)
     mock_restore_cache(
         hass,
-        [State("number.adaptive_lighting_default_intensity", "25")],
+        [State(ENTITY_INTENSITY_NUMBER, "25")],
     )
     calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     _, switch = await setup_switch(
@@ -8676,6 +8807,7 @@ async def test_intensity_restore_before_adaptation(hass, only_once):
             "sleep_brightness": 4,
             CONF_ONLY_ONCE: only_once,
         },
+        intensity_enabled=True,
     )
     assert switch.extra_state_attributes["intensity"] == 25
     assert [call.data[ATTR_BRIGHTNESS] for call in calls] == ([] if only_once else [71])
@@ -8698,11 +8830,12 @@ async def test_intensity_with_disabled_main_switch(hass):
     )
     mock_restore_cache(
         hass,
-        [State("number.adaptive_lighting_default_intensity", "25")],
+        [State(ENTITY_INTENSITY_NUMBER, "25")],
     )
+    enable_intensity_entity(hass, entry)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    number_id = "number.adaptive_lighting_default_intensity"
+    number_id = ENTITY_INTENSITY_NUMBER
     assert hass.states.get(number_id).state == "25.0"
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -8741,6 +8874,7 @@ async def test_intensity_uses_sleep_rgb_in_light_command(
             "intensity_floor": floor,
             CONF_ADAPT_UNTIL_SLEEP: False,
         },
+        intensity_enabled=True,
     )
     hass.states.async_set(
         ENTITY_LIGHT_1,
@@ -8801,6 +8935,7 @@ async def test_intensity_color_mode_round_trip_keeps_adapting(hass, split):
             CONF_SEND_SPLIT_DELAY: 0,
             CONF_SKIP_REDUNDANT_COMMANDS: False,
         },
+        intensity_enabled=True,
     )
 
     number = hass.data[DOMAIN][entry.entry_id][INTENSITY_NUMBER]
@@ -8847,10 +8982,11 @@ async def test_intensity_set_preserves_control_and_runtime_settings(hass):
             "sleep_brightness": 4,
             CONF_ONLY_ONCE: True,
         },
+        intensity_enabled=True,
     )
     switch.manager.set_manual_control_attributes(ENTITY_LIGHT_2)
     calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    number_id = "number.adaptive_lighting_default_intensity"
+    number_id = ENTITY_INTENSITY_NUMBER
     await hass.services.async_call(
         NUMBER_DOMAIN,
         "set_value",
@@ -8902,6 +9038,7 @@ async def test_intensity_honors_untracked_manual_changes_per_light(hass):
             CONF_DETECT_NON_HA_CHANGES: True,
             CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
         },
+        intensity_enabled=True,
     )
     set_light_brightness(lights[0], 180)
     lights[0].async_write_ha_state()
@@ -8931,7 +9068,11 @@ async def test_intensity_honors_untracked_manual_changes_per_light(hass):
 async def test_intensity_change_in_sleep_mode_only_stores_value(hass):
     """Moving an ignored dial must not restart a light's sleep transition."""
     await setup_lights(hass)
-    entry, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    entry, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1]},
+        intensity_enabled=True,
+    )
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SERVICE_TURN_ON,
@@ -8957,16 +9098,20 @@ async def test_intensity_change_in_sleep_mode_only_stores_value(hass):
 )
 async def test_intensity_restores_a_bounded_finite_value(hass, stored, expected):
     """Bad restore data must never expose an invalid state or break adaptation."""
-    number_id = "number.adaptive_lighting_default_intensity"
+    number_id = ENTITY_INTENSITY_NUMBER
     mock_restore_cache(hass, [State(number_id, stored)])
-    _, switch = await setup_switch(hass, {})
+    _, switch = await setup_switch(hass, {}, intensity_enabled=True)
     assert float(hass.states.get(number_id).state) == expected
     assert switch.extra_state_attributes["intensity"] == expected
 
 
 async def test_intensity_follows_its_entry_across_switch_platform_reload(hass):
     """Recreating and renaming the switch must not lose or cross-wire its live dial."""
-    first, switch = await setup_switch(hass, {CONF_ONLY_ONCE: True})
+    first, switch = await setup_switch(
+        hass,
+        {CONF_ONLY_ONCE: True},
+        intensity_enabled=True,
+    )
     second, other = await setup_switch(hass, {CONF_NAME: "other"})
     number = hass.data[DOMAIN][first.entry_id][INTENSITY_NUMBER]
     registry = entity_registry.async_get(hass)

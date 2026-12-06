@@ -11,9 +11,9 @@ Adapt Brightness / Adapt Color switches on the same device:
 Anything in between blends the two, recomputed continuously so the sun still
 moves the light through a smaller range. At 0%, the target stays at the endpoint.
 
-The value survives restarts via RestoreEntity, and is re-applied to the switch
-whenever it changes so the lights follow immediately instead of waiting for the
-next adaptation interval.
+The entity is disabled by default, which leaves the profile at 100%. When
+enabled, the value survives restarts via RestoreEntity. Changes are applied to
+the switch immediately instead of waiting for the next adaptation interval.
 """
 
 from __future__ import annotations
@@ -47,15 +47,12 @@ if TYPE_CHECKING:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,
+    _hass: HomeAssistant,
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the intensity number for one Adaptive Lighting configuration."""
-    data = hass.data[DOMAIN]
-    number = AdaptiveIntensityNumber(config_entry)
-    data[config_entry.entry_id][INTENSITY_NUMBER] = number
-    async_add_entities([number])
+    """Register the intensity number for one Adaptive Lighting configuration."""
+    async_add_entities([AdaptiveIntensityNumber(config_entry)])
 
 
 class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
@@ -68,6 +65,7 @@ class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_mode = NumberMode.SLIDER
     _attr_should_poll = False
+    _attr_entity_registry_enabled_default = False
     # Matches the sibling switches: the device supplies "Adaptive Lighting:
     # <name>" and this entity contributes only "Intensity".
     _attr_has_entity_name = True
@@ -101,13 +99,24 @@ class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
         if (last_state := await self.async_get_last_state()) is not None:
             with suppress(ValueError):  # Ignore non-numeric states (e.g. unavailable).
                 self._attr_native_value = self._bounded_value(float(last_state.state))
-        await self._push(adapt=False)
+        # HA does not call this hook for disabled entities. Publish only the
+        # live dial, after it has restored the value the switch should start at.
+        self.hass.data[DOMAIN][self._config_entry_id][INTENSITY_NUMBER] = self
+        await self._push(self._attr_native_value, adapt=False)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Forget the live dial and leave the profile at its default intensity."""
+        await super().async_will_remove_from_hass()
+        entry = self.hass.data.get(DOMAIN, {}).get(self._config_entry_id, {})
+        if entry.get(INTENSITY_NUMBER) is self:
+            del entry[INTENSITY_NUMBER]
+            await self._push(DEFAULT_INTENSITY, adapt=False)
 
     async def async_set_native_value(self, value: float) -> None:
         """Set a new intensity and re-adapt the lights straight away."""
         self._attr_native_value = self._bounded_value(value)
         self.async_write_ha_state()
-        await self._push(adapt=True)
+        await self._push(self._attr_native_value, adapt=True)
 
     def _bounded_value(self, value: float) -> float:
         if not isfinite(value):
@@ -118,11 +127,11 @@ class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
             self._attr_native_max_value,
         )
 
-    async def _push(self, *, adapt: bool) -> None:
+    async def _push(self, value: float, *, adapt: bool) -> None:
         if (
             (switch := self._switch) is not None
             and switch.hass is not None
             and switch.is_on is not None
             and not switch._removed
         ):
-            await switch.async_set_intensity(self._attr_native_value, adapt=adapt)
+            await switch.async_set_intensity(value, adapt=adapt)
