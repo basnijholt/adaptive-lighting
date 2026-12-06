@@ -5515,16 +5515,19 @@ async def test_forced_adaptation_skips_light_still_turning_off(
 
 
 async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer):
-    """Saving options must not turn a fading light back on."""
+    """Startup and the first interval after reload respect a pending fade."""
     lights = await setup_lights(hass)
-    entry, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    entry, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_INTERVAL: 10},
+    )
     _, other = await setup_switch(
         hass,
         {CONF_NAME: "other", CONF_LIGHTS: [ENTITY_LIGHT_2]},
     )
     assert other.manager is switch.manager
     freezer.tick(1)
-    await _turn_off_but_still_report_on(hass, lights[0], **{ATTR_TRANSITION: 30})
+    await _turn_off_but_still_report_on(hass, lights[0], **{ATTR_TRANSITION: 60})
     calls = _track_adaptive_light_calls(hass)
     hass.config_entries.async_update_entry(entry, options={CONF_MAX_BRIGHTNESS: 50})
     await hass.async_block_till_done()
@@ -5534,10 +5537,43 @@ async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer)
     assert reloaded.manager is other.manager
     assert not _calls_for(calls, ENTITY_LIGHT_1)
 
-    freezer.tick(31)
+    freezer.tick(10)
+    await reloaded._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    freezer.tick(51)
     hass.config_entries.async_update_entry(entry, options={CONF_MAX_BRIGHTNESS: 60})
     await hass.async_block_till_done()
     assert _calls_for(calls, ENTITY_LIGHT_1)
+
+
+async def test_profile_reload_filters_a_fade_polling_artifact(hass, freezer):
+    """A reloaded profile still recognizes a false off/on report during a fade."""
+    lights = await setup_lights(hass)
+    entry, _ = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_DETECT_NON_HA_CHANGES: True},
+    )
+    await setup_switch(hass, {CONF_NAME: "other", CONF_LIGHTS: [ENTITY_LIGHT_2]})
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, lights[0], **{ATTR_TRANSITION: 60})
+
+    # Some integrations reuse their cached context for both state reports
+    # instead of propagating the turn-off service context.
+    cached_context = Context()
+    attrs = hass.states.get(ENTITY_LIGHT_1).attributes
+    freezer.tick(1)
+    hass.states.async_set(ENTITY_LIGHT_1, STATE_OFF, attrs, context=cached_context)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    calls = _track_adaptive_light_calls(hass)
+    freezer.tick(10)
+    hass.states.async_set(ENTITY_LIGHT_1, STATE_ON, attrs, context=cached_context)
+    await hass.async_block_till_done()
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
 
 
 async def test_forced_adaptation_adapts_light_turned_on_after_turn_off(hass):

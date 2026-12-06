@@ -2178,8 +2178,7 @@ class AdaptiveLightingManager:
         self._stop_recovery()
         for remove in self.listener_removers:
             remove()
-        self.remove_lights(*self.lights)
-        self.turn_off_event.clear()
+        self.remove_lights(*self.lights, preserve_fades=False)
         for timer in self.auto_reset_manual_control_timers.values():
             timer.cancel()
         self.auto_reset_manual_control_timers.clear()
@@ -2918,13 +2917,17 @@ class AdaptiveLightingManager:
             unowned.difference_update(switch._resolve_lights())
         self.remove_lights(*unowned)
 
-    def remove_lights(self, *lights: str) -> None:
+    def remove_lights(self, *lights: str, preserve_fades: bool = True) -> None:
         """Retire tracking and pending work for targets no profile owns anymore."""
-        # Off intent belongs to the light, not the profile. A reload can reclaim
-        # a light before its fade ends, but expired records need not survive.
-        for light in self.turn_off_event.keys() - self.lights.difference(lights):
-            if not self.recovery_is_during_turn_off(light):
-                self.turn_off_event.pop(light, None)
+        # Keep active off intent across reload alongside the history used to
+        # recognize it during periodic updates and when polling reports off/on.
+        unowned_fades = self.turn_off_event.keys() - self.lights.difference(lights)
+        for light in unowned_fades.union(lights):
+            if preserve_fades and self.recovery_is_during_turn_off(light):
+                continue
+            self.turn_off_event.pop(light, None)
+            self.turn_on_event.pop(light, None)
+            self.on_to_off_event.pop(light, None)
         self.reset(*lights)
         for light in lights:
             self.lights.discard(light)
@@ -2935,9 +2938,7 @@ class AdaptiveLightingManager:
             for records in (
                 self.manual_control,
                 self.auto_reset_manual_control_times,
-                self.turn_on_event,
                 self.toggle_event,
-                self.on_to_off_event,
                 self.off_to_on_event,
                 self.turn_off_locks,
                 self.adaptation_tasks_brightness,
