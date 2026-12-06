@@ -1676,6 +1676,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 intensity_changed=True,
             )
         else:
+            if self.is_on:
+                self._settings = self._sun_light_settings.get_settings(
+                    self.sleep_mode_switch.is_on,
+                    transition=None,
+                )
             self.async_write_ha_state()
 
     def _without_lights_turning_off(

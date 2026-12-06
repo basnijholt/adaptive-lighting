@@ -8,13 +8,13 @@ Intensity blends the adaptive settings toward a configured endpoint, without lea
 
 ## The Dial
 
-Each Adaptive Lighting configuration creates a number entity:
+Each Adaptive Lighting profile has an optional, disabled-by-default number entity:
 
 ```
 number.adaptive_lighting_<name>_intensity
 ```
 
-The entity is **disabled by default**. To enable it for a profile, go to **Settings → Devices & Services → Adaptive Lighting**, open that profile's device, and enable **Intensity** under disabled entities. While the entity is disabled, the profile uses 100% intensity and follows the original adaptive curve.
+To enable it for a profile, go to **Settings → Devices & Services → Adaptive Lighting**, open that profile's device, and enable **Intensity** under disabled entities. Disabling the dial immediately restores the switch’s 100% target; eligible lights that are already on pick it up on the next adaptation, normally at the next interval or reload.
 
 Once enabled, set it like any other number:
 
@@ -51,7 +51,7 @@ The floor is set per configuration with `intensity_floor`:
 | `sleep` (default) | `sleep_brightness` and the configured sleep color | You want 0% to match [sleep mode](sleep-mode.md). RGB sleep colors are used on color-capable lights; CT-only lights use `sleep_color_temp`. |
 | `minimum` | `min_brightness` / `min_color_temp` | You want the dial to stay inside the range the adaptive curve already uses. |
 
-The `minimum` endpoints are within the adaptive range. If the brightness curve is inverted (`min_brightness > max_brightness`), turning the dial down can increase brightness. Without `transition_until_sleep`, the adaptive color temperature is already `min_color_temp` after sunset, so turning the dial does not change color then.
+The `minimum` endpoints are within the adaptive range. If the brightness curve is inverted (`min_brightness > max_brightness`), turning the dial down can increase brightness. With `color_temp_mode: default` and `transition_until_sleep` disabled, the adaptive color temperature is already `min_color_temp` after sunset, so turning the dial does not change color then.
 
 The `sleep` endpoint can go below `min_brightness`. It dims and warms the light only when the sleep settings are dimmer and warmer than the current adaptive target. If you configured a brighter or cooler sleep setting, lowering intensity instead moves toward that setting. Intensity 0 means the configured endpoint, not off.
 

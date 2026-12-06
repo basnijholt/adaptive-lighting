@@ -8757,6 +8757,8 @@ async def test_disabling_intensity_returns_to_the_unmodified_curve(hass):
             CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_MIN_BRIGHTNESS: 100,
             CONF_MAX_BRIGHTNESS: 100,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
             CONF_INITIAL_TRANSITION: 0,
             "sleep_brightness": 4,
         },
@@ -8768,7 +8770,10 @@ async def test_disabling_intensity_returns_to_the_unmodified_curve(hass):
         {ATTR_ENTITY_ID: ENTITY_INTENSITY_NUMBER, "value": 40},
         blocking=True,
     )
-    assert hass.states.get(switch.entity_id).attributes["intensity"] == 40
+    before_disable = hass.states.get(switch.entity_id).attributes
+    assert before_disable["intensity"] == 40
+    assert before_disable["brightness_pct"] == pytest.approx(42.4)
+    assert before_disable[ATTR_COLOR_TEMP_KELVIN] == 2200
     calls = _track_adaptive_light_calls(hass)
     registry = entity_registry.async_get(hass)
     registry.async_update_entity(
@@ -8776,7 +8781,10 @@ async def test_disabling_intensity_returns_to_the_unmodified_curve(hass):
         disabled_by=entity_registry.RegistryEntryDisabler.USER,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(switch.entity_id).attributes["intensity"] == 100.0
+    after_disable = hass.states.get(switch.entity_id).attributes
+    assert after_disable["intensity"] == 100.0
+    assert after_disable["brightness_pct"] == 100.0
+    assert after_disable[ATTR_COLOR_TEMP_KELVIN] == 4000
     assert hass.states.get(ENTITY_INTENSITY_NUMBER) is None
     assert INTENSITY_NUMBER not in hass.data[DOMAIN][entry.entry_id]
     assert not calls

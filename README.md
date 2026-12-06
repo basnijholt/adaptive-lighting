@@ -88,7 +88,7 @@ In between they remain adaptive: the sun keeps moving them through a smaller ran
 The floor is set per configuration with `intensity_floor`:
 
 - `sleep` (the default) interpolates towards `sleep_brightness` and the configured sleep color, so 0% matches what sleep mode would do. Color-capable lights use `sleep_rgb_color` when configured; CT-only lights use `sleep_color_temp`.
-- `minimum` interpolates towards `min_brightness` and `min_color_temp`. Both endpoints stay within the adaptive range. If you use an inverted brightness curve (`min_brightness > max_brightness`), lowering intensity can increase brightness. Without `transition_until_sleep`, the color temperature is already `min_color_temp` after sunset, so the dial leaves color alone then.
+- `minimum` interpolates towards `min_brightness` and `min_color_temp`. Both endpoints stay within the adaptive range. If you use an inverted brightness curve (`min_brightness > max_brightness`), lowering intensity can increase brightness. With `color_temp_mode: default` and `transition_until_sleep` disabled, the color temperature is already `min_color_temp` after sunset, so the dial leaves color alone then.
 
 Enabling `transition_until_sleep` forces the `sleep` floor whatever `intensity_floor` says.
 With warmer sleep settings, the adaptive color after sunset goes below `min_color_temp`; using the minimum endpoint could then make dial-down cool the light.
@@ -98,7 +98,7 @@ Sleep mode ignores the dial entirely — its output already *is* the sleep value
 
 The sleep endpoint can go below `min_brightness`. Lowering intensity dims and warms only when the endpoint is dimmer and warmer than the current adaptive target. Intensity 0 means the endpoint, not off.
 
-Changes affect eligible, already-on lights and preserve manual control. Restarts restore intensity before adaptation and respect `only_once`; moving the dial explicitly adapts immediately. Runtime settings resets preserve intensity. See [Intensity](https://basnijholt.github.io/adaptive-lighting/advanced/intensity/) for interactions and the existing helper-automation alternative.
+Changes affect eligible, already-on lights and preserve manual control. Restarts restore intensity before adaptation and respect `only_once`; moving the dial explicitly adapts immediately. Runtime settings resets preserve intensity. Disabling the dial immediately restores the switch’s 100% target; eligible lights that are already on pick it up on the next adaptation, normally at the next interval or reload. See [Intensity](https://basnijholt.github.io/adaptive-lighting/advanced/intensity/) for interactions and the existing helper-automation alternative.
 <!-- SECTION:intensity:END -->
 
 ## :books: Table of Contents
