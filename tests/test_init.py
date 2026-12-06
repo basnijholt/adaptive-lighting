@@ -192,7 +192,7 @@ async def test_change_switch_settings_requires_entity_target(hass):
 
     with pytest.raises(
         INVALID_ERRORS,
-        match=r"at least one of \[?'?entity_id.*area_id",
+        match=r"at least one of .*entity_id.*area_id",
     ):
         await hass.services.async_call(
             adaptive_lighting.DOMAIN,
