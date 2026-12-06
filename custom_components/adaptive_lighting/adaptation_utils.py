@@ -11,19 +11,30 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS_PCT,
     ATTR_BRIGHTNESS_STEP,
     ATTR_BRIGHTNESS_STEP_PCT,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_NAME,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_FLASH,
     ATTR_HS_COLOR,
+    ATTR_MAX_COLOR_TEMP_KELVIN,
+    ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     ATTR_RGBWW_COLOR,
+    ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
+    ColorMode,
 )
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.util.color import (
+    color_RGB_to_hs,
+    color_rgb_to_rgbw,
+    color_rgb_to_rgbww,
+    color_RGB_to_xy,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +64,22 @@ BRIGHTNESS_ATTRS = {
 # far below the manual-control-detection threshold (BRIGHTNESS_CHANGE = 25), so
 # it cannot mask a genuine user change.
 BRIGHTNESS_TOLERANCE = 2
+
+# Home Assistant converts RGB targets to native XY with color_RGB_to_xy, rounded
+# to 3 decimals. The RGB derived from XY can drift by a few units per channel (e.g.,
+# (255, 38, 0) -> xy (0.691, 0.307) -> (255, 42, 3)). This tolerance per xy
+# coordinate absorbs rounding and device quantization (e.g., 1/65535 for Zigbee
+# xy), well below the manual-control-detection threshold (RGB_REDMEAN_CHANGE = 80).
+XY_COLOR_TOLERANCE = 0.002
+
+# Home Assistant's precedence for sending an rgb_color request.
+_RGB_TARGET_MODE_PRECEDENCE = (
+    ColorMode.RGB,
+    ColorMode.RGBW,
+    ColorMode.RGBWW,
+    ColorMode.HS,
+    ColorMode.XY,
+)
 
 ServiceData = dict[str, Any]
 
@@ -122,8 +149,104 @@ def _split_service_call_data(service_data: ServiceData) -> list[ServiceData]:
     return service_datas
 
 
+def _is_valid_rgb_color(color: Any) -> bool:
+    """Check for an RGB triplet with valid channel values."""
+    return (
+        isinstance(color, (list, tuple))
+        and len(color) == 3
+        and all(isinstance(channel, int) and 0 <= channel <= 255 for channel in color)
+    )
+
+
+def _is_rgb_white_color_satisfied(
+    value: Any,
+    attributes: dict[str, Any],
+    color_mode: ColorMode,
+    rgb_matches: bool,
+) -> bool:
+    """Compare the native emitters when Home Assistant exposes the conversion data."""
+    target: tuple[int, ...]
+    if color_mode == ColorMode.RGBW:
+        target = color_rgb_to_rgbw(*value)
+        current = attributes.get(ATTR_RGBW_COLOR)
+    else:
+        # HA only publishes Kelvin limits when the light also supports color temperature.
+        if (
+            ATTR_MIN_COLOR_TEMP_KELVIN not in attributes
+            and ATTR_MAX_COLOR_TEMP_KELVIN not in attributes
+        ):
+            return rgb_matches
+        min_kelvin = attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN)
+        max_kelvin = attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN)
+        # Home Assistant floors the conversion to whole mireds; require nonzero bounds.
+        if not (
+            type(min_kelvin) is int
+            and type(max_kelvin) is int
+            and 0 < min_kelvin <= max_kelvin <= 1_000_000
+        ):
+            return False
+        target = color_rgb_to_rgbww(*value, min_kelvin, max_kelvin)
+        current = attributes.get(ATTR_RGBWW_COLOR)
+    return (
+        isinstance(current, (list, tuple))
+        and tuple(current) == target
+        and all(type(channel) is int for channel in current)
+    )
+
+
+def _is_rgb_color_satisfied(value: Any, attributes: dict[str, Any]) -> bool:
+    """Whether the light's reported color already matches an RGB target."""
+    active_mode = attributes.get(ATTR_COLOR_MODE)
+    # Matching synthesized RGB can hide a switch out of color temperature mode.
+    if active_mode == ColorMode.COLOR_TEMP or not _is_valid_rgb_color(value):
+        return False
+
+    # Config entries may store colors as lists, while the state uses tuples.
+    current = attributes.get(ATTR_RGB_COLOR)
+    current_rgb = tuple(current) if _is_valid_rgb_color(current) else None
+    rgb_matches = tuple(value) == current_rgb
+
+    target_mode = active_mode
+    supported_modes = attributes.get(ATTR_SUPPORTED_COLOR_MODES)
+    if isinstance(supported_modes, (list, tuple, set, frozenset)):
+        target_mode = next(
+            (mode for mode in _RGB_TARGET_MODE_PRECEDENCE if mode in supported_modes),
+            active_mode,
+        )
+    if target_mode in (ColorMode.RGBW, ColorMode.RGBWW):
+        # Keep mode switches to native white channels the light isn't reporting.
+        return (
+            active_mode is None or target_mode == active_mode
+        ) and _is_rgb_white_color_satisfied(value, attributes, target_mode, rgb_matches)
+
+    if target_mode == ColorMode.HS:
+        current_hs = attributes.get(ATTR_HS_COLOR)
+        return rgb_matches or (
+            isinstance(current_hs, (list, tuple))
+            and tuple(current_hs) == color_RGB_to_hs(*value)
+        )
+    if rgb_matches or current_rgb is None or target_mode not in (ColorMode.XY, None):
+        return rgb_matches
+
+    # Prefer reported XY coordinates over ones derived from RGB.
+    current_xy = attributes.get(ATTR_XY_COLOR)
+    if current_xy is None:
+        current_xy = color_RGB_to_xy(*current_rgb)
+    elif not isinstance(current_xy, (list, tuple)) or len(current_xy) != 2:
+        return False
+    target_xy = color_RGB_to_xy(*value)
+    return all(
+        isinstance(reported, (int, float))
+        and 0 <= reported <= 1
+        and abs(target - reported) <= XY_COLOR_TOLERANCE
+        for target, reported in zip(target_xy, current_xy, strict=True)
+    )
+
+
 def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) -> bool:
     """Whether the light's current state already satisfies this target value."""
+    if key == ATTR_RGB_COLOR:
+        return _is_rgb_color_satisfied(value, attributes)
     if key not in attributes:
         return False
     current = attributes[key]
@@ -155,7 +278,9 @@ def _remove_redundant_attributes(
     in the target entity's state. Quantized attributes (brightness, color temp) are
     compared with a small tolerance: a light whose resolution is coarser than Home
     Assistant's cannot report back the exact value it was given, so exact equality
-    would never hold and the attribute would never be filtered.
+    would never hold and the attribute would never be filtered. RGB targets use
+    exact channel matches when RGB is supported, with native color comparisons
+    where needed for other modes.
     """
     attributes: dict[str, Any] = dict(state.attributes)
     return {

@@ -356,9 +356,10 @@ class SunLightSettings:
         else:
             msg = "Unsupported sun event"
             raise ValueError(msg)
-        if x2 <= x1:  # both durations zero: switch at the event itself
-            value = at_x2 if x >= x2 else at_x1
-        elif mode == "linear":
+        if x2 <= x1:
+            # A nonpositive ramp length means an instant switch at the event.
+            return at_x2 if x >= 0 else at_x1
+        if mode == "linear":
             value = lerp(x, x1=x1, x2=x2, y1=at_x1, y2=at_x2)
         else:
             rising = event == SunEvent.SUNRISE
@@ -474,8 +475,8 @@ class SunLightSettings:
         if sun_position == 0 or not self.adapt_until_sleep:
             return self.min_color_temp
         if self.adapt_until_sleep and sun_position < 0:
-            delta = abs(self.min_color_temp - self.sleep_color_temp)
-            ct = (delta * abs(1 + sun_position)) + self.sleep_color_temp
+            delta = self.min_color_temp - self.sleep_color_temp
+            ct = (delta * (1 + sun_position)) + self.sleep_color_temp
             return 5 * round(ct / 5)  # round to nearest 5
         msg = "Should not happen"
         raise ValueError(msg)
@@ -671,9 +672,15 @@ def lerp_color_hsv(
     hsv1 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb1])
     hsv2 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb2])
 
-    # Linear interpolation in HSV space
+    # Achromatic colors borrow the other endpoint's hue.
+    hue1 = hsv2[0] if hsv1[1] == 0 else hsv1[0]
+    hue2 = hsv1[0] if hsv2[1] == 0 else hsv2[0]
+    # Keep exact half-turns reversible by retaining the sign of the difference.
+    hue_delta = hue2 - hue1
+    if abs(hue_delta) > 0.5:
+        hue_delta -= math.copysign(1.0, hue_delta)
     hsv = (
-        hsv1[0] + t * (hsv2[0] - hsv1[0]),
+        (hue1 + t * hue_delta) % 1.0,
         hsv1[1] + t * (hsv2[1] - hsv1[1]),
         hsv1[2] + t * (hsv2[2] - hsv1[2]),
     )

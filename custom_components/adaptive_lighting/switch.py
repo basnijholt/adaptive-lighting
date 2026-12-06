@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import datetime
 import hashlib
+import inspect
 import logging
 import zoneinfo
 from copy import deepcopy
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import homeassistant.util.dt as dt_util
 import ulid_transform
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
@@ -42,19 +45,24 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     CONF_PARAMS,
+    ENTITY_MATCH_ALL,
     EVENT_CALL_SERVICE,
     EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
     SERVICE_TOGGLE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
+    CoreState,
     Event,
+    HassJob,
     HomeAssistant,
     ServiceCall,
     State,
@@ -81,6 +89,7 @@ from .adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
     ServiceData,
+    _remove_redundant_attributes,
     get_light_control_attributes,
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
@@ -155,7 +164,11 @@ from .const import (
     change_switch_settings_schema,
     replace_none_str,
 )
-from .hass_utils import setup_service_call_interceptor, target_entities
+from .hass_utils import (
+    async_check_target_permissions,
+    setup_service_call_interceptor,
+    target_entities,
+)
 from .helpers import (
     clamp,
     color_difference_redmean,
@@ -166,10 +179,19 @@ from .helpers import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterable
+    from typing import TypedDict
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
     from homeassistant.helpers.typing import NoEventData
+
+    class EventCallServiceData(TypedDict):
+        """Payload of Home Assistant's service call event."""
+
+        domain: str
+        service: str
+        service_data: ServiceData
+
 
 try:
     from homeassistant.helpers.sun import get_astral_observer
@@ -194,6 +216,11 @@ BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
+# Extra seconds the transition timer lasts when an adaptation is sent, because
+# lights can report the new state later than the transition itself takes, see
+# #1655 (a Hue light took up to ~1.4 s to report a 1 s transition).
+SEND_TRANSITION_GRACE = 1
+
 
 # Keep a short domain version for the context instances (which can only be 36 chars)
 _DOMAIN_SHORT = "al"
@@ -204,6 +231,8 @@ def create_context(
     which: str,
     index: int,
     parent: Context | None = None,
+    *,
+    user_id: str | None = None,
 ) -> Context:
     """Create a context that can identify this integration."""
     # Use a hash for the name because otherwise the context might become
@@ -218,7 +247,7 @@ def create_context(
     index_packed = int_to_base36(index).zfill(chars_left)[-chars_left:]
     context_id = context_id_start + index_packed
     parent_id = parent.id if parent else None
-    return Context(id=context_id, parent_id=parent_id)
+    return Context(id=context_id, parent_id=parent_id, user_id=user_id)
 
 
 def is_our_context_id(context_id: str | None, which: str | None = None) -> bool:
@@ -241,26 +270,29 @@ def is_our_context(context: Context | None, which: str | None = None) -> bool:
     return is_our_context_id(context.id, which)
 
 
+def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
+    data = hass.data.get(DOMAIN, {})
+    for config in hass.config_entries.async_entries(DOMAIN):
+        entry = data.get(config.entry_id)
+        if (
+            isinstance(entry, dict)
+            and (switch := entry.get(SWITCH_DOMAIN)) is not None
+            and switch.entity_id is not None
+            and switch.hass is not None
+            and switch.enabled
+            and not switch._removed
+        ):
+            yield switch
+
+
 def _switches_with_lights(
     hass: HomeAssistant,
     lights: list[str],
     expand_light_groups: bool = True,
 ) -> AdaptiveSwitches:
     """Get all switches that control at least one of the lights passed."""
-    config_entries = hass.config_entries.async_entries(DOMAIN)
-    data = hass.data.get(DOMAIN, {})
-    loaded_switches: AdaptiveSwitches = []
-    for config in config_entries:
-        entry = data.get(config.entry_id)
-        if not isinstance(entry, dict) or SWITCH_DOMAIN not in entry:
-            continue
-        loaded_switches.append(entry[SWITCH_DOMAIN])
-
-    if not loaded_switches:
-        return []
-
     switches: AdaptiveSwitches = []
-    for switch in loaded_switches:
+    for switch in _loaded_switches(hass):
         switch._expand_light_groups()
         check_lights = switch._resolve_lights(lights) if expand_light_groups else lights
         if set(switch.lights) & set(check_lights):
@@ -396,8 +428,9 @@ async def handle_change_switch_settings(
     else:
         defaults = None
 
-    # deep copy the defaults so we don't modify the original dicts
+    # Copy the defaults before updating settings.
     switch._set_changeable_settings(data=data, defaults=deepcopy(defaults))
+    switch._expand_light_groups()
     if switch.is_on:
         switch._update_time_interval_listener()
 
@@ -626,7 +659,7 @@ def _is_state_event(
     )
 
 
-def _turn_off_transition(turn_off_event: Event) -> float | None:
+def _turn_off_transition(turn_off_event: Event[EventCallServiceData]) -> float | None:
     """Normalize the raw event transition using the light service's validator.
 
     Service-call events retain raw data after validation, so repeat the
@@ -800,6 +833,19 @@ def _has_color_mode_changed(
     return False
 
 
+def _same_reported_color(before: State, after: State) -> bool:
+    """Compare two reports from the same light, ignoring brightness and metadata."""
+    return all(
+        before.attributes.get(key) == after.attributes.get(key)
+        for key in (
+            ATTR_COLOR_MODE,
+            ATTR_COLOR_TEMP_KELVIN,
+            ATTR_RGB_COLOR,
+            ATTR_XY_COLOR,
+        )
+    )
+
+
 def _attributes_have_changed(
     light: str,
     old_attributes: dict[str, Any],
@@ -902,6 +948,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         assert hass is not None
         self.hass = hass
         self.manager = manager
+        self._config_entry = config_entry
         self._removed = False
         self.sleep_mode_switch = sleep_mode_switch
         self.adapt_color_switch = adapt_color_switch
@@ -1014,7 +1061,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
             self._multi_light_intercept = False
         self._expand_light_groups_flag = data[CONF_EXPAND_LIGHT_GROUPS]
-        self._expand_light_groups()  # updates manual control timers
         observer = get_astral_observer(self.hass)
 
         self._sun_light_settings = SunLightSettings(
@@ -1081,6 +1127,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         """Call when entity about to be added to hass."""
+        self._removed = False
+        self._expand_light_groups()
         if self.hass.is_running:
             await self._setup_listeners()
         else:
@@ -1115,15 +1163,38 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self.lights = all_lights
         if removed:
             # Other profiles may still own a retired member or group, even when off.
-            for entry in self.hass.data[DOMAIN].values():
-                if isinstance(entry, dict) and (switch := entry.get(SWITCH_DOMAIN)):
-                    removed.difference_update(switch._resolve_lights())
-            self.manager.remove_lights(*removed)
+            unowned = removed.copy()
+            for switch in _loaded_switches(self.hass):
+                if switch is not self:
+                    unowned.difference_update(switch._resolve_lights())
+            self.manager.remove_lights(*unowned)
         self.manager.lights.update(all_lights)
         self.manager.set_auto_reset_manual_control_times(
             all_lights,
             self._auto_reset_manual_control_time,
         )
+        if not self._auto_reset_manual_control_time:
+            times = self.manager.auto_reset_manual_control_times
+            timers = self.manager.auto_reset_manual_control_timers
+            tracked = times.keys() | timers.keys()
+            candidates = (set(all_lights) | removed) & tracked
+            if not candidates:
+                return
+
+            still_reset = {
+                light
+                for switch in _loaded_switches(self.hass)
+                if switch is not self and switch._auto_reset_manual_control_time
+                for light in switch._resolve_lights()
+            }
+            canceled_lights = []
+            for light in candidates - still_reset:
+                times.pop(light, None)
+                if timer := timers.pop(light, None):
+                    timer.cancel()
+                    canceled_lights.append(light)
+            if canceled_lights:
+                self.manager._schedule_manual_control_state_update(*canceled_lights)
 
     async def _setup_listeners(self, _: Event[NoEventData] | None = None) -> None:
         _LOGGER.debug("%s: Called '_setup_listeners'", self._name)
@@ -1454,13 +1525,13 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if not is_first_call or data.initial_sleep:
                 await asyncio.sleep(data.sleep_time)
 
-            if self._removed:
-                return
-
             # Instead of directly iterating the generator in the while-loop, we get
             # the next item here after the sleep to make sure it incorporates state
             # changes which happened during the sleep.
             service_data = await data.next_service_call_data()
+
+            if self._removed or self.hass.is_stopping:
+                return
 
             if not service_data:
                 # All service datas processed
@@ -1469,8 +1540,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if (
                 not data.force
                 and not is_on(self.hass, data.entity_id)
-                # if proactively adapting, we are sure that it came from a `light.turn_on`
-                and not self.manager.is_proactively_adapting(data.context.id)
+                # Proactive adaptations come from `light.turn_on`.
+                and not self.manager.is_proactively_adapting(
+                    data.context.id,
+                    data.entity_id,
+                )
             ):
                 # Do a last-minute check if the entity is still on.
                 _LOGGER.debug(
@@ -1488,20 +1562,55 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
-            self.manager.invalidate_manual_control_state(
-                light,
-                get_light_control_attributes(service_data),
-            )
+            attributes = get_light_control_attributes(service_data)
+            self.manager.invalidate_manual_control_state(light, attributes)
+            if LightControlAttributes.COLOR in attributes:
+                state = self.hass.states.get(light)
+                if state is not None and state.state == STATE_ON:
+                    self.manager.state_before_color_command[light] = state
             self.manager.last_service_data[light] = {
                 **self.manager.last_service_data.get(light, {}),
                 **service_data,
             }
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
-                service_data,
-                context=data.context,
-            )
+            # Start the transition timer now instead of only when the light
+            # reports the new state, so an interval update in between doesn't
+            # compare the new target with the old state, see #1655. Lights can
+            # report late; later split calls get no grace to avoid skipping a tick.
+            # The first report for this context restarts the timer without grace.
+            # Only start a timer for commands with a transition; `last_service_data`
+            # may still hold the transition of an earlier command.
+            # Send redundant commands as configured, but don't block other
+            # profiles waiting for a state change that won't come.
+            started_timer_task = None
+            if ATTR_TRANSITION in service_data and (
+                (current_state := self.hass.states.get(light)) is None
+                or current_state.state == STATE_OFF
+                or get_light_control_attributes(
+                    _remove_redundant_attributes(service_data, current_state),
+                ).has_any()
+            ):
+                grace = SEND_TRANSITION_GRACE if is_first_call else 0
+                started_timer_task = self.manager.start_transition_timer(
+                    light,
+                    grace,
+                    pending_context_id=data.context.id,
+                )
+            try:
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN,
+                    SERVICE_TURN_ON,
+                    service_data,
+                    blocking=False,
+                    context=data.context,
+                )
+            except BaseException:
+                if (
+                    started_timer_task is not None
+                    and (timer := self.manager.transition_timers.get(light)) is not None
+                    and timer.task is started_timer_task
+                ):
+                    self.manager._cancel_transition_timer(light)
+                raise
 
     async def execute_cancellable_adaptation_calls(
         self,
@@ -1538,13 +1647,37 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data,
             )
 
-    async def _update_attrs_and_maybe_adapt_lights(
+    def _without_lights_turning_off(
+        self,
+        lights: list[str],
+        context: Context,
+    ) -> list[str]:
+        """Remove lights that still report 'on' while a 'light.turn_off' is in flight.
+
+        A forced adaptation must not turn such a light back on, see #1654.
+        """
+        filtered_lights = []
+        for light in lights:
+            if self.manager.turn_off_in_progress(light):
+                _LOGGER.debug(
+                    "%s: Light '%s' is still turning off, skip forced"
+                    " adaptation, context.id='%s'",
+                    self._name,
+                    light,
+                    context.id,
+                )
+            else:
+                filtered_lights.append(light)
+        return filtered_lights
+
+    async def _update_attrs_and_maybe_adapt_lights(  # noqa: PLR0912
         self,
         *,
         context: Context,
         lights: list[str] | None = None,
         transition: int | None = None,
         force: bool = False,
+        recovery_is_current: Callable[[], bool] | None = None,
     ) -> None:
         assert context is not None
         _LOGGER.debug(
@@ -1575,13 +1708,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         on_lights = [light for light in lights if is_on(self.hass, light)]
 
         if force:
-            filtered_lights = on_lights
+            filtered_lights = self._without_lights_turning_off(on_lights, context)
         else:
             filtered_lights: list[str] = []
             for light in on_lights:
                 # Don't adapt lights that haven't finished prior transitions.
-                timer = self.manager.transition_timers.get(light)
-                if timer is not None and timer.is_running():
+                if self.manager.is_transition_timer_running(light):
                     _LOGGER.debug(
                         "%s: Light '%s' is still transitioning, context.id='%s'",
                         self._name,
@@ -1617,7 +1749,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 light,
                 force,
                 context,
+                is_current=recovery_is_current,
             )
+
+            # Polling may yield before a cancellable adaptation task exists.
+            if recovery_is_current is not None and not recovery_is_current():
+                continue
 
             # Performance optimization: Skip adaptation task if all attributes are
             # manually controlled and the task wouldn't actually do anything.
@@ -1639,19 +1776,66 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 context.id,
             )
             coro = self._adapt_light(light, context, transition, force=force)
-            task = self.hass.async_create_task(
-                coro,
-            )
-            tasks.append(task)
+            if recovery_is_current is not None:
+                turn_off = self.manager.turn_off_event.get(light)
+                state = self.hass.states.get(light)
+                if turn_off and state and turn_off.time_fired < state.last_changed:
+                    self.manager.turn_off_event.pop(light, None)
+                # Keep reconnect work (including split delays) in its background task.
+                await coro
+            else:
+                tasks.append(self.hass.async_create_task(coro))
         if tasks:
             await asyncio.gather(*tasks)
+
+    def _recovery_is_current(
+        self,
+        entity_id: str,
+        event: Event[EventStateChangedData],
+    ) -> bool:
+        """Reject superseded reconnects and current off intent."""
+        current = self.hass.states.get(entity_id)
+        recovered = event.data["new_state"]
+        return (
+            not self.manager._recovery_stopping
+            and self.hass.state is CoreState.running
+            and not self._removed
+            and self.is_on
+            and not self._only_once
+            and entity_id in self.lights
+            and current is not None
+            and current.state == STATE_ON
+            and recovered is not None
+            and current.last_changed == recovered.last_changed
+            and not self.manager.recovery_is_during_turn_off(entity_id)
+        )
+
+    async def _recover_light(
+        self,
+        entity_id: str,
+        event: Event[EventStateChangedData],
+        lock: asyncio.Lock,
+    ) -> None:
+        """Resume eligible adaptation without starting a new turn-on cycle."""
+        async with lock:
+            if self._adapt_delay > 0:
+                await asyncio.sleep(self._adapt_delay)
+            is_current = partial(self._recovery_is_current, entity_id, event)
+            if not is_current():
+                return
+            await self._update_attrs_and_maybe_adapt_lights(
+                context=self.create_context("recovery", parent=event.context),
+                lights=[entity_id],
+                transition=self.initial_transition,
+                recovery_is_current=is_current,
+            )
 
     async def _respond_to_off_to_on_event(
         self,
         entity_id: str,
         event: Event[EventStateChangedData],
     ) -> None:
-        assert not self.manager.is_proactively_adapting(event.context.id)
+        assert not self.manager.is_proactively_adapting(event.context.id, entity_id)
         from_turn_on = self.manager._off_to_on_state_event_is_from_turn_on(
             entity_id,
             event,
@@ -1717,8 +1901,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if self._adapt_delay > 0:
             await asyncio.sleep(self._adapt_delay)
 
-        # Runtime settings may retire this profile's target while the event waits.
-        if self._removed or entity_id not in self.lights:
+        # Runtime settings may disable the profile or retire its target while waiting.
+        if self._removed or not self.is_on or entity_id not in self.lights:
             return
 
         await self._update_attrs_and_maybe_adapt_lights(
@@ -1865,7 +2049,7 @@ class AdaptiveLightingManager:
         self.lights: set[str] = set()
 
         # Tracks 'light.turn_off' service calls
-        self.turn_off_event: dict[str, Event] = {}
+        self.turn_off_event: dict[str, Event[EventCallServiceData]] = {}
         # Tracks 'light.turn_on' service calls
         self.turn_on_event: dict[str, Event] = {}
         # Tracks 'light.toggle' service calls
@@ -1884,6 +2068,8 @@ class AdaptiveLightingManager:
         self.our_last_state_on_change: dict[str, list[State]] = {}
         # Track last 'service_data' to 'light.turn_on' resulting from this integration
         self.last_service_data: dict[str, dict[str, Any]] = {}
+        # Kept only until the light reports a different color or goes offline.
+        self.state_before_color_command: dict[str, State] = {}
         # Track reported states that established manual control of each axis
         self.last_manual_control_state: dict[
             str,
@@ -1903,9 +2089,13 @@ class AdaptiveLightingManager:
 
         # Track light transitions
         self.transition_timers: dict[str, _AsyncSingleShotTimer] = {}
+        self.pending_transition_context_ids: dict[str, str] = {}
 
         # Track _execute_cancellable_adaptation_calls tasks
         self.adaptation_tasks: set[asyncio.Task[None]] = set()
+
+        self._recovery_tasks: set[asyncio.Task[None]] = set()
+        self._recovery_stopping = False
 
         # Setup listeners and its callbacks to remove them later
         self.listener_removers = [
@@ -1917,9 +2107,12 @@ class AdaptiveLightingManager:
                 EVENT_STATE_CHANGED,
                 self.state_changed_event_listener,
             ),
+            # HA runs shutdown jobs before firing the stop event.
+            self.hass.async_add_shutdown_job(HassJob(self._stop_recovery)),
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._stop_recovery),
         ]
 
-        self._proactively_adapting_contexts: dict[str, str] = {}
+        self._proactively_adapting_contexts: dict[str, set[str]] = {}
         self._context_cnt: int = 0
 
         try:
@@ -1948,55 +2141,66 @@ class AdaptiveLightingManager:
             )
 
     def disable(self) -> None:
-        """Disable listeners and pending manual-reset and transition timers."""
+        """Disable listeners and cancel pending recovery and timers."""
+        self._stop_recovery()
         for remove in self.listener_removers:
             remove()
         for timer in self.auto_reset_manual_control_timers.values():
             timer.cancel()
         self.auto_reset_manual_control_timers.clear()
-        for timer in self.transition_timers.values():
-            timer.cancel()
-        self.transition_timers.clear()
+        for light in tuple(self.transition_timers):
+            self._cancel_transition_timer(light)
+
+    @callback
+    def _stop_recovery(self, _event: Event[NoEventData] | None = None) -> None:
+        if self._recovery_stopping:
+            return
+        self._recovery_stopping = True
+        for task in self._recovery_tasks:
+            task.cancel()
 
     def set_proactively_adapting(self, context_id: str, entity_id: str) -> None:
-        """Declare the adaptation with context_id as proactively adapting,
-        and associate it to an entity_id.
-        """  # noqa: D205
-        self._proactively_adapting_contexts[context_id] = entity_id
+        """Track a proactive adaptation for a light and context."""
+        self._proactively_adapting_contexts.setdefault(entity_id, set()).add(context_id)
 
-    def is_proactively_adapting(self, context_id: str) -> bool:
-        """Determine whether an adaptation with the given context_id is proactive."""
-        is_proactively_adapting_context = (
-            context_id in self._proactively_adapting_contexts
+    def is_proactively_adapting(self, context_id: str, entity_id: str) -> bool:
+        """Check whether this light is proactively adapting under this context.
+
+        Scoped per entity: one automation run shares a context across calls, and
+        a proactive turn-on of one light must not hide manual changes to another.
+        """
+        is_proactively_adapting_context = context_id in (
+            self._proactively_adapting_contexts.get(entity_id, ())
         )
 
         _LOGGER.debug(
-            "is_proactively_adapting_context='%s', context_id='%s'",
+            "is_proactively_adapting_context='%s', context_id='%s', entity_id='%s'",
             is_proactively_adapting_context,
             context_id,
+            entity_id,
         )
 
         return is_proactively_adapting_context
 
-    def clear_proactively_adapting(self, entity_id: str) -> None:
-        """Clear all context IDs associated with the given entity ID.
-
-        Call this method to clear past context IDs and avoid a memory leak.
-        """
-        # First get the keys to avoid modifying the dict while iterating it
-        keys = [
-            k for k, v in self._proactively_adapting_contexts.items() if v == entity_id
-        ]
-        for key in keys:
-            self._proactively_adapting_contexts.pop(key)
+    def clear_proactively_adapting_for_light(self, entity_id: str) -> None:
+        """Clear all stale proactive contexts for one light."""
+        self._proactively_adapting_contexts.pop(entity_id, None)
 
     def create_context(
         self,
         which: str = "default",
         parent: Context | None = None,
+        *,
+        user_id: str | None = None,
     ) -> Context:
         """Create a context that identifies this integration."""
-        context = create_context("manager", which, self._context_cnt, parent=parent)
+        context = create_context(
+            "manager",
+            which,
+            self._context_cnt,
+            parent=parent,
+            user_id=user_id,
+        )
         self._context_cnt += 1
         return context
 
@@ -2027,18 +2231,16 @@ class AdaptiveLightingManager:
                     skipped,
                 )
             else:
+                state = self.hass.states.get(entity_id)
                 if (
                     not switch.is_on
                     or not switch._intercept
+                    # Unknown lights can still turn on. Skip missing, unavailable,
+                    # or already-on lights (including when toggling off).
+                    or state is None
+                    or state.state in (STATE_ON, STATE_UNAVAILABLE)
                     # Never adapt on light groups when expanding, because HA will make a separate light.turn_on
-                    or (
-                        switch._expand_light_groups_flag
-                        and (e := self.hass.states.get(entity_id))
-                        and _is_light_group(e)
-                    )
-                    # Prevent adaptation of TURN_ON calls when light is already on,
-                    # and of TOGGLE calls when toggling off.
-                    or self.hass.states.is_state(entity_id, STATE_ON)
+                    or (switch._expand_light_groups_flag and _is_light_group(state))
                     or self.manual_control.get(entity_id, False)
                     or (
                         switch._take_over_control
@@ -2050,12 +2252,12 @@ class AdaptiveLightingManager:
                     )
                 ):
                     _LOGGER.debug(
-                        "Switch is off or light is already on for entity_id='%s', skipped='%s'"
-                        " (is_on='%s', is_state='%s', manual_control='%s', switch._intercept='%s')",
+                        "Skipping interception for entity_id='%s', skipped='%s'"
+                        " (switch_on='%s', light_state='%s', manual_control='%s', switch._intercept='%s')",
                         entity_id,
                         skipped,
                         switch.is_on,
-                        self.hass.states.is_state(entity_id, STATE_ON),
+                        state.state if state is not None else None,
                         self.manual_control.get(entity_id, False),
                         switch._intercept,
                     )
@@ -2108,15 +2310,9 @@ class AdaptiveLightingManager:
 
         It is possible that the calls are made for multiple lights at once,
         which in turn might be in different switches or no switches at all.
-        If there are lights that are not all in a single switch, we need to
-        make multiple calls to `light.turn_on` with the correct entity IDs.
-        One of these calls can be intercepted and adapted, the others need to
-        be adapted by calling `_adapt_light` with the correct entity IDs or
-        by calling `light.turn_on` directly.
-
-        We create a mapping from switch to entity IDs and keep a list
-        of skipped lights which are lights in no switches or in switches that
-        are off or lights that are already on.
+        We create a mapping from switch to entity IDs and keep a list of
+        skipped lights. These include lights without an active switch, lights
+        that are already on, and lights with unavailable or missing states.
 
         If there is only one switch and 0 skipped lights, we just intercept the
         call directly.
@@ -2124,8 +2320,8 @@ class AdaptiveLightingManager:
         If there are multiple switches and skipped lights, we can adapt the call
         for one of the switches to include only the lights in that switch and
         need to call `_adapt_light` for the other switches with their
-        entity_ids. For skipped lights, we call light.turn_on directly with the
-        entity_ids and original service data.
+        entity_ids. For skipped lights, we call the original service with the
+        skipped entity IDs and unmodified light parameters.
 
         If there are only skipped lights, we can use the intercepted call
         directly.
@@ -2143,6 +2339,13 @@ class AdaptiveLightingManager:
 
         if has_effect_attribute(service_data[CONF_PARAMS]):
             return
+
+        if service_data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL:
+            return  # Let HA select only the entities the caller can control.
+
+        # HA checks permissions in the original handler, after this interceptor.
+        # Check the whole target set before adapting or dispatching any subset.
+        await async_check_target_permissions(self.hass, call)
 
         _LOGGER.debug(
             "(1) _service_interceptor_turn_on_handler: call='%s', service_data='%s'",
@@ -2219,7 +2422,7 @@ class AdaptiveLightingManager:
             for eid in _entity_ids:
                 # Must add a new context otherwise _adapt_light will bail out
                 context = switch.create_context("intercept", parent=call.context)
-                self.clear_proactively_adapting(eid)
+                self.clear_proactively_adapting_for_light(eid)
                 self.set_proactively_adapting(context.id, eid)
                 _LOGGER.debug(
                     "(4) _service_interceptor_turn_on_handler: calling `_adapt_light` with eid='%s', context='%s', transition='%s'",
@@ -2233,15 +2436,18 @@ class AdaptiveLightingManager:
                     transition=transition,
                 )
 
-        # Call light.turn_on service for skipped entities
         if skipped:
             if not has_intercepted:
                 assert set(skipped) == set(entity_ids)
-                return  # The call will be intercepted with the original data
-            # Call light turn_on service for skipped entities
-            context = self.create_context("skipped", parent=call.context)
+                return  # Keep the original call and its targets
+            context = self.create_context(
+                "skipped",
+                parent=call.context,
+                user_id=call.context.user_id,
+            )
             _LOGGER.debug(
-                "(5) _service_interceptor_turn_on_handler: calling `light.turn_on` with skipped='%s', service_data: '%s', context='%s'",
+                "(5) _service_interceptor_turn_on_handler: calling `light.%s` with skipped='%s', service_data: '%s', context='%s'",
+                call.service,
                 skipped,
                 service_data_copy,  # This is the original service data
                 context.id,
@@ -2249,7 +2455,7 @@ class AdaptiveLightingManager:
             service_data = {ATTR_ENTITY_ID: skipped, **service_data_copy[CONF_PARAMS]}
             await self.hass.services.async_call(
                 LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
+                call.service,
                 service_data,
                 blocking=True,
                 context=context,
@@ -2274,7 +2480,7 @@ class AdaptiveLightingManager:
         # before that one.
         self.reset(*entity_ids, reset_manual_control=False)
         for eid in entity_ids:
-            self.clear_proactively_adapting(eid)
+            self.clear_proactively_adapting_for_light(eid)
 
         adaptation_data = await switch.prepare_adaptation_data(
             entity_ids[0],
@@ -2350,23 +2556,33 @@ class AdaptiveLightingManager:
             if delay is None:  # Timer object exists, but should not anymore
                 timer.cancel()
                 timers_dict.pop(light)
-            else:  # Timer object already exists, just update the delay and restart it
+            else:  # Reuse the timer object with the latest delay and callback
                 timer.delay = delay
+                timer.callback = reset_coroutine
                 timer.start()
         elif delay is not None:  # Timer object does not exist, create it
             timer = _AsyncSingleShotTimer(delay, reset_coroutine)
             timers_dict[light] = timer
             timer.start()
 
-    def start_transition_timer(self, light: str) -> None:
-        """Mark a light as manually controlled."""
+    def start_transition_timer(
+        self,
+        light: str,
+        extra_delay: float = 0,
+        pending_context_id: str | None = None,
+    ) -> asyncio.Task[None] | None:
+        """Start the transition timer for a light and return its task.
+
+        The timer lasts the transition of the last adaptation plus `extra_delay`.
+        A context ID marks a send-time timer that the light has not confirmed.
+        """
         last_service_data = self.last_service_data.get(light)
         if last_service_data is None:
             _LOGGER.debug(
                 "No last service data for light %s, not starting timer.",
                 light,
             )
-            return
+            return None
 
         last_transition = last_service_data.get(ATTR_TRANSITION)
         if not last_transition:
@@ -2374,22 +2590,46 @@ class AdaptiveLightingManager:
                 "No transition in last adapt for light %s, not starting timer.",
                 light,
             )
-            return
+            return None
 
         _LOGGER.debug(
             "Start transition timer of %s seconds for light %s",
-            last_transition,
+            last_transition + extra_delay,
             light,
         )
 
         async def reset() -> None:
-            # Called when the timer expires, doesn't need to do anything
+            if (
+                pending_context_id is not None
+                and self.pending_transition_context_ids.get(light) == pending_context_id
+            ):
+                self.pending_transition_context_ids.pop(light, None)
             _LOGGER.debug(
                 "Transition finished for light %s",
                 light,
             )
 
-        self._handle_timer(light, self.transition_timers, last_transition, reset)
+        self._handle_timer(
+            light,
+            self.transition_timers,
+            last_transition + extra_delay,
+            reset,
+        )
+        if pending_context_id is not None:
+            self.pending_transition_context_ids[light] = pending_context_id
+        else:
+            self.pending_transition_context_ids.pop(light, None)
+        return self.transition_timers[light].task
+
+    def is_transition_timer_running(self, light: str) -> bool:
+        """Return whether the light has an active transition timer."""
+        timer = self.transition_timers.get(light)
+        return timer is not None and timer.is_running()
+
+    def _cancel_transition_timer(self, light: str) -> None:
+        self.pending_transition_context_ids.pop(light, None)
+        if timer := self.transition_timers.pop(light, None):
+            timer.cancel()
 
     def set_auto_reset_manual_control_times(
         self,
@@ -2404,7 +2644,7 @@ class AdaptiveLightingManager:
             if (old_time is not None) and (old_time != time):
                 _LOGGER.info(
                     "Setting auto_reset_manual_control for '%s' from %s seconds to %s seconds."
-                    " This might happen because the light is in multiple swiches"
+                    " This might happen because the light is in multiple switches"
                     " or because of a config change.",
                     light,
                     old_time,
@@ -2463,12 +2703,8 @@ class AdaptiveLightingManager:
     def _schedule_manual_control_state_update(self, *lights: str) -> None:
         """Publish shared manual-control state on every affected switch."""
         # State publication must not expand groups or change tracked lights.
-        for entry in self.hass.config_entries.async_entries(DOMAIN):
-            entry_data = self.hass.data[DOMAIN].get(entry.entry_id)
-            if entry_data is None:
-                continue
-            switch = entry_data.get(SWITCH_DOMAIN)
-            if switch is not None and set(lights).intersection(switch.lights):
+        for switch in _loaded_switches(self.hass):
+            if set(lights).intersection(switch.lights):
                 switch.async_schedule_update_ha_state()
 
     def add_manual_control_attributes(
@@ -2621,6 +2857,8 @@ class AdaptiveLightingManager:
     def reset(self, *lights: str, reset_manual_control: bool = True) -> None:
         """Reset the 'manual_control' status of the lights."""
         for light in lights:
+            if light in self.pending_transition_context_ids:
+                self._cancel_transition_timer(light)
             if reset_manual_control:
                 _LOGGER.debug(
                     "Light %s: Clearing manual control attributes.",
@@ -2633,6 +2871,7 @@ class AdaptiveLightingManager:
                     timer.cancel()
             self.our_last_state_on_change.pop(light, None)
             self.last_service_data.pop(light, None)
+            self.state_before_color_command.pop(light, None)
             self.cancel_ongoing_adaptation_calls(light)
         if reset_manual_control:
             self._schedule_manual_control_state_update(*lights)
@@ -2642,9 +2881,8 @@ class AdaptiveLightingManager:
         self.reset(*lights)
         for light in lights:
             self.lights.discard(light)
-            self.clear_proactively_adapting(light)
-            if timer := self.transition_timers.pop(light, None):
-                timer.cancel()
+            self.clear_proactively_adapting_for_light(light)
+            self._cancel_transition_timer(light)
             if task := self.sleep_tasks.pop(light, None):
                 task.cancel()
             for records in (
@@ -2668,7 +2906,10 @@ class AdaptiveLightingManager:
             if entity_id.startswith(f"{LIGHT_DOMAIN}.")
         )
 
-    async def turn_on_off_event_listener(self, event: Event) -> None:
+    async def turn_on_off_event_listener(
+        self,
+        event: Event[EventCallServiceData],
+    ) -> None:
         """Track 'light.turn_off' and 'light.turn_on' service calls."""
         domain = event.data.get(ATTR_DOMAIN)
         if domain != LIGHT_DOMAIN:
@@ -2681,7 +2922,7 @@ class AdaptiveLightingManager:
         if not any(eid in self.lights for eid in entity_ids):
             return
 
-        def off(eid: str, event: Event) -> None:
+        def off(eid: str, event: Event[EventCallServiceData]) -> None:
             self.turn_off_event[eid] = event
             self.reset(eid)
 
@@ -2717,7 +2958,7 @@ class AdaptiveLightingManager:
                 timer is not None
                 and timer.is_running()
                 and not is_our_context(event.context)
-                and not self.is_proactively_adapting(event.context.id)
+                and not self.is_proactively_adapting(event.context.id, eid)
                 and event.time_fired > timer.start_time  # type: ignore[operator]
             ):
                 # Only external turn-ons extend manual control, not our adaptations.
@@ -2758,6 +2999,28 @@ class AdaptiveLightingManager:
                 elif state.state == STATE_OFF:  # is turning on
                     await on(eid, event)
 
+    def _record_our_state_change(self, entity_id: str, new_on: State) -> None:
+        # Keep repeated reports, such as intermediate fades or corrected settings.
+        last_state = self.our_last_state_on_change.get(entity_id)
+        pending_context_id = self.pending_transition_context_ids.get(entity_id)
+        if last_state is not None and last_state[0].context.id == new_on.context.id:
+            _LOGGER.debug(
+                "AdaptiveLightingManager: State change event of '%s' is already"
+                " in 'self.our_last_state_on_change' (%s)"
+                " adding this state also",
+                entity_id,
+                new_on.context.id,
+            )
+            self.our_last_state_on_change[entity_id].append(new_on)
+            # Confirm a split step without extending its deadline.
+            if pending_context_id == new_on.context.id:
+                self.pending_transition_context_ids.pop(entity_id, None)
+        else:
+            self.our_last_state_on_change[entity_id] = [new_on]
+            # An older report must not replace a newer pending timer.
+            if pending_context_id in (None, new_on.context.id):
+                self.start_transition_timer(entity_id)
+
     async def state_changed_event_listener(  # noqa: PLR0912
         self,
         event: Event[EventStateChangedData],
@@ -2786,6 +3049,17 @@ class AdaptiveLightingManager:
             if old_state is not None and old_state.state == STATE_OFF
             else None
         )
+        old_unavailable = old_state is not None and old_state.state == STATE_UNAVAILABLE
+
+        before = self.state_before_color_command.get(entity_id)
+        if before is not None and (
+            new_on is None
+            or (
+                new_on.last_updated >= before.last_updated
+                and not _same_reported_color(before, new_on)
+            )
+        ):
+            self.state_before_color_command.pop(entity_id)
         if new_on:
             _LOGGER.debug(
                 "Detected a '%s' 'state_changed' event: '%s' with context.id='%s'",
@@ -2793,43 +3067,10 @@ class AdaptiveLightingManager:
                 new_on.attributes,
                 new_on.context.id,
             )
-            # It is possible to have multiple state change events with the same context.
-            # This can happen because a `turn_on.light(brightness_pct=100, transition=30)`
-            # event leads to an instant state change of
-            # `new_state=dict(brightness=100, ...)`. However, after polling the light
-            # could still only be `new_state=dict(brightness=50, ...)`.
-            # We save all events because the first event change might indicate at what
-            # settings the light will be later *or* the second event might indicate a
-            # final state. The latter case happens for example when a light was
-            # called with a color_temp outside of its range (and HA reports the
-            # incorrect 'min_kelvin' and 'max_kelvin', which happens e.g., for
-            # Philips Hue White GU10 Bluetooth lights).
-            last_state: list[State] | None = self.our_last_state_on_change.get(
-                entity_id,
-            )
             if is_our_context(new_on.context):
-                if (
-                    last_state is not None
-                    and last_state[0].context.id == new_on.context.id
-                ):
-                    _LOGGER.debug(
-                        "AdaptiveLightingManager: State change event of '%s' is already"
-                        " in 'self.our_last_state_on_change' (%s)"
-                        " adding this state also",
-                        entity_id,
-                        new_on.context.id,
-                    )
-                    self.our_last_state_on_change[entity_id].append(new_on)
-                else:
-                    _LOGGER.debug(
-                        "AdaptiveLightingManager: New adapt '%s' found for %s",
-                        new_on,
-                        entity_id,
-                    )
-                    self.our_last_state_on_change[entity_id] = [new_on]
-                    self.start_transition_timer(entity_id)
-            elif last_state is not None:
-                self.our_last_state_on_change[entity_id].append(new_on)
+                self._record_our_state_change(entity_id, new_on)
+            elif (states := self.our_last_state_on_change.get(entity_id)) is not None:
+                states.append(new_on)
             self.consume_pending_manual_control_state(
                 entity_id,
                 new_on,
@@ -2840,6 +3081,11 @@ class AdaptiveLightingManager:
             # Availability loss invalidates pending commands, not manual state.
             self.cancel_ongoing_adaptation_calls(entity_id)
 
+        if new_off or (
+            new_on is None and entity_id in self.pending_transition_context_ids
+        ):
+            self._cancel_transition_timer(entity_id)
+
         if old_on and new_off:
             # Tracks 'on' → 'off' state changes
             self.on_to_off_event[entity_id] = event
@@ -2849,8 +3095,9 @@ class AdaptiveLightingManager:
                 entity_id,
                 event.context.id,
             )
+        elif old_unavailable and new_on:
+            self._schedule_recovery(entity_id, event)
         elif old_off and new_on:
-            # Tracks 'off' → 'on' state changes
             self.off_to_on_event[entity_id] = event
             _LOGGER.debug(
                 "Detected an 'off' → 'on' event for '%s' with context.id='%s'",
@@ -2858,7 +3105,7 @@ class AdaptiveLightingManager:
                 event.context.id,
             )
 
-            if self.is_proactively_adapting(event.context.id):
+            if self.is_proactively_adapting(event.context.id, entity_id):
                 _LOGGER.debug(
                     "Skipping responding to 'off' → 'on' event for '%s' with context.id='%s' because"
                     " we are already proactively adapting",
@@ -2891,6 +3138,37 @@ class AdaptiveLightingManager:
                         event,
                     )
 
+    @callback
+    def _schedule_recovery(
+        self,
+        entity_id: str,
+        event: Event[EventStateChangedData],
+    ) -> None:
+        if (
+            self._recovery_stopping
+            or self.hass.state is not CoreState.running
+            or self.is_proactively_adapting(event.context.id, entity_id)
+        ):
+            return
+
+        # Keep profiles sequential for this reconnect, but let each entry own its task.
+        lock = asyncio.Lock()
+        for switch in _switches_with_lights(
+            self.hass,
+            [entity_id],
+            expand_light_groups=False,
+        ):
+            if switch._removed or not switch.is_on or switch._only_once:
+                continue
+            task = switch._config_entry.async_create_background_task(
+                self.hass,
+                switch._recover_light(entity_id, event, lock),
+                f"Adaptive Lighting recovery of {entity_id}",
+                eager_start=False,
+            )
+            self._recovery_tasks.add(task)
+            task.add_done_callback(self._recovery_tasks.discard)
+
     async def update_manually_controlled_from_event(
         self,
         switch: AdaptiveSwitch,
@@ -2905,7 +3183,7 @@ class AdaptiveLightingManager:
 
         if (
             turn_on_event is None
-            or self.is_proactively_adapting(turn_on_event.context.id)
+            or self.is_proactively_adapting(turn_on_event.context.id, light)
             or is_our_context(turn_on_event.context)
             or force
         ):
@@ -2943,6 +3221,8 @@ class AdaptiveLightingManager:
         light: str,
         force: bool,
         context: Context,
+        *,
+        is_current: Callable[[], bool] | None = None,
     ) -> None:
         """Check if the light has been manually controlled from an untracked change.
 
@@ -2958,6 +3238,7 @@ class AdaptiveLightingManager:
             switch,
             light,
             context,
+            is_current=is_current,
         )
 
         if not significantly_changed_attributes:
@@ -2974,6 +3255,8 @@ class AdaptiveLightingManager:
         switch: AdaptiveSwitch,
         light: str,
         context: Context,  # just for logging
+        *,
+        is_current: Callable[[], bool] | None = None,
     ) -> LightControlAttributes:
         """Has the light made a significant change since last update.
 
@@ -2990,6 +3273,14 @@ class AdaptiveLightingManager:
         # light.turn_on calls if any problems arise. This
         # can happen e.g. using zigbee2mqtt with 'report: false' in device settings.
         await async_update_entity(self.hass, light)
+        # The refresh can outlive its owner or supersede the reconnect. Check before
+        # touching comparison state, manual control, or its reset timer.
+        if (
+            switch._removed
+            or self.hass.is_stopping
+            or (is_current is not None and not is_current())
+        ):
+            return LightControlAttributes.NONE
         refreshed_state = self.hass.states.get(light)
         assert refreshed_state is not None
         self.consume_pending_manual_control_state(light, refreshed_state)
@@ -2998,6 +3289,15 @@ class AdaptiveLightingManager:
         manual_control_states = self.last_manual_control_state.get(light, {})
         changed_attributes = LightControlAttributes.NONE
         for attribute in LightControlAttributes:
+            # A command that never changed the reported color is not a manual
+            # adjustment. Leave this axis eligible for the next normal adaptation.
+            if (
+                attribute == LightControlAttributes.COLOR
+                and attribute not in manual_control
+            ):
+                before = self.state_before_color_command.get(light)
+                if before is not None and _same_reported_color(before, refreshed_state):
+                    continue
             old_attributes = (
                 manual_control_states.get(attribute, last_service_data)
                 if attribute in manual_control
@@ -3100,13 +3400,60 @@ class AdaptiveLightingManager:
                 return True
         return False
 
+    def _active_turn_off_event(
+        self,
+        entity_id: str,
+    ) -> Event[EventCallServiceData] | None:
+        """Return the last 'light.turn_off' if its fade window is still open."""
+        turn_off_event = self.turn_off_event.get(entity_id)
+        if turn_off_event is None:
+            return None
+        transition = _turn_off_transition(turn_off_event)
+        elapsed = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
+        if 0 <= elapsed <= max(transition or 0, TURNING_OFF_DELAY):
+            return turn_off_event
+        return None
+
+    def turn_off_in_progress(self, entity_id: str) -> bool:
+        """Check if a 'light.turn_off' was sent but the light still reports 'on'.
+
+        Some lights report 'off' only seconds after the command, so for that
+        time the state still shows 'on' from before the 'light.turn_off'.
+        """
+        turn_off_event = self._active_turn_off_event(entity_id)
+        if turn_off_event is None:
+            return False
+
+        turn_on_event = self.turn_on_event.get(entity_id)
+        if (
+            turn_on_event is not None
+            and turn_on_event.time_fired >= turn_off_event.time_fired
+        ):
+            return False
+
+        state = self.hass.states.get(entity_id)
+        return (
+            state is not None
+            and state.state == STATE_ON
+            and state.last_changed < turn_off_event.time_fired
+        )
+
+    def recovery_is_during_turn_off(self, entity_id: str) -> bool:
+        """Respect an active fade even when the light reports a newer 'on' state."""
+        turn_off = self._active_turn_off_event(entity_id)
+        if turn_off is None:
+            return False
+        # A member's turn-on cannot authorize a command to its whole group.
+        turn_on = self.turn_on_event.get(entity_id)
+        return turn_on is None or turn_on.time_fired <= turn_off.time_fired
+
     def _off_to_on_event_is_during_turn_off(
         self,
         entity_id: str,
         off_to_on_event: Event[EventStateChangedData],
     ) -> bool:
         """Check if a reported turn-on belongs to a recent turn-off window."""
-        turn_off_event = self.turn_off_event.get(entity_id)
+        turn_off_event = self._active_turn_off_event(entity_id)
         if (
             turn_off_event is None
             or off_to_on_event.context.id != turn_off_event.context.id
@@ -3128,18 +3475,10 @@ class AdaptiveLightingManager:
         ):
             return False
 
-        transition = _turn_off_transition(turn_off_event)
-        delay = max(transition or 0, TURNING_OFF_DELAY)
-        elapsed = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
-        if not 0 <= elapsed <= delay:
-            return False
-
         _LOGGER.debug(
             "just_turned_off: Fresh 'light.turn_off' for '%s' shares the"
-            " 'off' → 'on' context; ignoring the state during its %s second"
-            " transition window.",
+            " 'off' → 'on' context; ignoring the state during its transition window.",
             entity_id,
-            delay,
         )
         return True
 
@@ -3335,7 +3674,7 @@ class _AsyncSingleShotTimer:
         """Run the timer. Don't call this directly, use start() instead."""
         await asyncio.sleep(self.delay)
         if self.callback:
-            if asyncio.iscoroutinefunction(self.callback):
+            if inspect.iscoroutinefunction(self.callback):
                 await self.callback()
             else:
                 self.callback()
