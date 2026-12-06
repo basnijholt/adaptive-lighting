@@ -425,13 +425,9 @@ async def handle_change_switch_settings(
     else:
         defaults = None
 
-    old_delay = switch._auto_reset_manual_control_time
     # Copy the defaults before updating settings.
     switch._set_changeable_settings(data=data, defaults=deepcopy(defaults))
-    delay_changed = old_delay != switch._auto_reset_manual_control_time
-    switch._expand_light_groups(update_auto_reset=delay_changed)
-    if delay_changed and not switch._auto_reset_manual_control_time:
-        switch._restore_auto_reset_times(set(switch.lights))
+    switch._expand_light_groups()
     if switch.is_on:
         switch._update_time_interval_listener()
 
@@ -1145,8 +1141,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         """Remove the listeners upon removing the component."""
         self._removed = True
         self._remove_listeners()
-        if self._auto_reset_manual_control_time:
-            self._restore_auto_reset_times(set(self.lights))
 
     def _resolve_lights(self, lights: list[str] | None = None) -> list[str]:
         """Apply this profile's group policy, preserving explicit member targets."""
@@ -1156,10 +1150,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             return _expand_light_groups(self.hass, lights)
         return sorted(set(lights))
 
-    def _expand_light_groups(self, *, update_auto_reset: bool = False) -> None:
+    def _expand_light_groups(self) -> None:
         all_lights = self._resolve_lights()
-        previous_lights = set(self.lights)
-        removed = previous_lights - set(all_lights)
+        removed = set(self.lights) - set(all_lights)
         self.lights = all_lights
         if removed:
             # Other profiles may still own a retired member or group, even when off.
@@ -1168,28 +1161,27 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 if switch is not self:
                     unowned.difference_update(switch._resolve_lights())
             self.manager.remove_lights(*unowned)
-            self._restore_auto_reset_times(removed - unowned)
         self.manager.lights.update(all_lights)
-        if delay := self._auto_reset_manual_control_time:
-            # Routine group refreshes must not overwrite another profile's delay.
-            for light in all_lights:
-                if update_auto_reset or light not in previous_lights:
-                    self.manager.set_auto_reset_manual_control_time(light, delay)
-
-    def _restore_auto_reset_times(self, lights: set[str]) -> None:
-        affected = self.manager.auto_reset_manual_control_times.keys() & lights
-        if not affected:
-            return
-
-        # Use the last remaining nonzero delay in config-entry order.
-        remaining = {
-            light: switch._auto_reset_manual_control_time
-            for switch in _loaded_switches(self.hass)
-            if switch is not self and switch._auto_reset_manual_control_time
-            for light in affected.intersection(switch._resolve_lights())
-        }
-        for light in affected:
-            self.manager.set_auto_reset_manual_control_time(light, remaining.get(light))
+        self.manager.set_auto_reset_manual_control_times(
+            all_lights,
+            self._auto_reset_manual_control_time,
+        )
+        if not self._auto_reset_manual_control_time:
+            still_reset = {
+                light
+                for switch in _loaded_switches(self.hass)
+                if switch is not self and switch._auto_reset_manual_control_time
+                for light in switch._resolve_lights()
+            }
+            timers = self.manager.auto_reset_manual_control_timers
+            canceled_lights = []
+            for light in set(all_lights) - still_reset:
+                self.manager.auto_reset_manual_control_times.pop(light, None)
+                if timer := timers.pop(light, None):
+                    timer.cancel()
+                    canceled_lights.append(light)
+            if canceled_lights:
+                self.manager._schedule_manual_control_state_update(*canceled_lights)
 
     async def _setup_listeners(self, _: Event[NoEventData] | None = None) -> None:
         _LOGGER.debug("%s: Called '_setup_listeners'", self._name)
@@ -2626,40 +2618,26 @@ class AdaptiveLightingManager:
         if timer := self.transition_timers.pop(light, None):
             timer.cancel()
 
-    def set_auto_reset_manual_control_time(
+    def set_auto_reset_manual_control_times(
         self,
-        light: str,
-        delay: float | None,
+        lights: list[str],
+        time: float,
     ) -> None:
-        """Update a light's effective auto-reset delay and reconcile its timer."""
-        times = self.auto_reset_manual_control_times
-        old_delay = times.get(light)
-        if old_delay == delay:
+        """Set the time after which the lights are automatically reset."""
+        if time == 0:
             return
-        if delay is None:
-            times.pop(light, None)
-        else:
-            times[light] = delay
-            if old_delay is not None:
+        for light in lights:
+            old_time = self.auto_reset_manual_control_times.get(light)
+            if (old_time is not None) and (old_time != time):
                 _LOGGER.info(
                     "Setting auto_reset_manual_control for '%s' from %s seconds to %s seconds."
                     " This might happen because the light is in multiple switches"
                     " or because of a config change.",
                     light,
-                    old_delay,
-                    delay,
+                    old_time,
+                    time,
                 )
-
-        timer = self.auto_reset_manual_control_timers.get(light)
-        if delay is None:
-            if timer is None:
-                return
-        elif not self.get_manual_control_attributes(light) or (
-            timer is not None and timer.delay == delay and timer.is_running()
-        ):
-            return
-        self._update_auto_reset_timer(light, delay)
-        self._schedule_manual_control_state_update(light)
+            self.auto_reset_manual_control_times[light] = time
 
     def get_manual_control_attributes(
         self,
@@ -2681,11 +2659,8 @@ class AdaptiveLightingManager:
             self.get_manual_control_attributes(light),
         )
         self.manual_control[light] = attributes
-        delay = self.auto_reset_manual_control_times.get(light) if attributes else None
-        self._update_auto_reset_timer(light, delay)
-        self._schedule_manual_control_state_update(light)
+        delay = self.auto_reset_manual_control_times.get(light)
 
-    def _update_auto_reset_timer(self, light: str, delay: float | None) -> None:
         async def reset() -> None:
             _LOGGER.debug(
                 "Auto resetting 'manual_control' status of '%s' because"
@@ -2710,6 +2685,7 @@ class AdaptiveLightingManager:
                 )
 
         self._handle_timer(light, self.auto_reset_manual_control_timers, delay, reset)
+        self._schedule_manual_control_state_update(light)
 
     def _schedule_manual_control_state_update(self, *lights: str) -> None:
         """Publish shared manual-control state on every affected switch."""
@@ -2892,13 +2868,13 @@ class AdaptiveLightingManager:
         self.reset(*lights)
         for light in lights:
             self.lights.discard(light)
-            self.set_auto_reset_manual_control_time(light, None)
             self.clear_proactively_adapting_for_light(light)
             self._cancel_transition_timer(light)
             if task := self.sleep_tasks.pop(light, None):
                 task.cancel()
             for records in (
                 self.manual_control,
+                self.auto_reset_manual_control_times,
                 self.turn_on_event,
                 self.turn_off_event,
                 self.toggle_event,
