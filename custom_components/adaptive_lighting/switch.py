@@ -45,6 +45,7 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     CONF_PARAMS,
+    ENTITY_MATCH_ALL,
     EVENT_CALL_SERVICE,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
@@ -158,7 +159,11 @@ from .const import (
     change_switch_settings_schema,
     replace_none_str,
 )
-from .hass_utils import setup_service_call_interceptor, target_entities
+from .hass_utils import (
+    async_check_target_permissions,
+    setup_service_call_interceptor,
+    target_entities,
+)
 from .helpers import (
     clamp,
     color_difference_redmean,
@@ -207,6 +212,8 @@ def create_context(
     which: str,
     index: int,
     parent: Context | None = None,
+    *,
+    user_id: str | None = None,
 ) -> Context:
     """Create a context that can identify this integration."""
     # Use a hash for the name because otherwise the context might become
@@ -221,7 +228,7 @@ def create_context(
     index_packed = int_to_base36(index).zfill(chars_left)[-chars_left:]
     context_id = context_id_start + index_packed
     parent_id = parent.id if parent else None
-    return Context(id=context_id, parent_id=parent_id)
+    return Context(id=context_id, parent_id=parent_id, user_id=user_id)
 
 
 def is_our_context_id(context_id: str | None, which: str | None = None) -> bool:
@@ -1554,6 +1561,29 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data,
             )
 
+    def _without_lights_turning_off(
+        self,
+        lights: list[str],
+        context: Context,
+    ) -> list[str]:
+        """Remove lights that still report 'on' while a 'light.turn_off' is in flight.
+
+        A forced adaptation must not turn such a light back on, see #1654.
+        """
+        filtered_lights = []
+        for light in lights:
+            if self.manager.turn_off_in_progress(light):
+                _LOGGER.debug(
+                    "%s: Light '%s' is still turning off, skip forced"
+                    " adaptation, context.id='%s'",
+                    self._name,
+                    light,
+                    context.id,
+                )
+            else:
+                filtered_lights.append(light)
+        return filtered_lights
+
     async def _update_attrs_and_maybe_adapt_lights(  # noqa: PLR0912
         self,
         *,
@@ -1592,7 +1622,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         on_lights = [light for light in lights if is_on(self.hass, light)]
 
         if force:
-            filtered_lights = on_lights
+            filtered_lights = self._without_lights_turning_off(on_lights, context)
         else:
             filtered_lights: list[str] = []
             for light in on_lights:
@@ -2080,9 +2110,17 @@ class AdaptiveLightingManager:
         self,
         which: str = "default",
         parent: Context | None = None,
+        *,
+        user_id: str | None = None,
     ) -> Context:
         """Create a context that identifies this integration."""
-        context = create_context("manager", which, self._context_cnt, parent=parent)
+        context = create_context(
+            "manager",
+            which,
+            self._context_cnt,
+            parent=parent,
+            user_id=user_id,
+        )
         self._context_cnt += 1
         return context
 
@@ -2113,18 +2151,16 @@ class AdaptiveLightingManager:
                     skipped,
                 )
             else:
+                state = self.hass.states.get(entity_id)
                 if (
                     not switch.is_on
                     or not switch._intercept
+                    # Unknown lights can still turn on. Skip missing, unavailable,
+                    # or already-on lights (including when toggling off).
+                    or state is None
+                    or state.state in (STATE_ON, STATE_UNAVAILABLE)
                     # Never adapt on light groups when expanding, because HA will make a separate light.turn_on
-                    or (
-                        switch._expand_light_groups_flag
-                        and (e := self.hass.states.get(entity_id))
-                        and _is_light_group(e)
-                    )
-                    # Prevent adaptation of TURN_ON calls when light is already on,
-                    # and of TOGGLE calls when toggling off.
-                    or self.hass.states.is_state(entity_id, STATE_ON)
+                    or (switch._expand_light_groups_flag and _is_light_group(state))
                     or self.manual_control.get(entity_id, False)
                     or (
                         switch._take_over_control
@@ -2136,12 +2172,12 @@ class AdaptiveLightingManager:
                     )
                 ):
                     _LOGGER.debug(
-                        "Switch is off or light is already on for entity_id='%s', skipped='%s'"
-                        " (is_on='%s', is_state='%s', manual_control='%s', switch._intercept='%s')",
+                        "Skipping interception for entity_id='%s', skipped='%s'"
+                        " (switch_on='%s', light_state='%s', manual_control='%s', switch._intercept='%s')",
                         entity_id,
                         skipped,
                         switch.is_on,
-                        self.hass.states.is_state(entity_id, STATE_ON),
+                        state.state if state is not None else None,
                         self.manual_control.get(entity_id, False),
                         switch._intercept,
                     )
@@ -2194,15 +2230,9 @@ class AdaptiveLightingManager:
 
         It is possible that the calls are made for multiple lights at once,
         which in turn might be in different switches or no switches at all.
-        If there are lights that are not all in a single switch, we need to
-        make multiple calls to `light.turn_on` with the correct entity IDs.
-        One of these calls can be intercepted and adapted, the others need to
-        be adapted by calling `_adapt_light` with the correct entity IDs or
-        by calling `light.turn_on` directly.
-
-        We create a mapping from switch to entity IDs and keep a list
-        of skipped lights which are lights in no switches or in switches that
-        are off or lights that are already on.
+        We create a mapping from switch to entity IDs and keep a list of
+        skipped lights. These include lights without an active switch, lights
+        that are already on, and lights with unavailable or missing states.
 
         If there is only one switch and 0 skipped lights, we just intercept the
         call directly.
@@ -2210,8 +2240,8 @@ class AdaptiveLightingManager:
         If there are multiple switches and skipped lights, we can adapt the call
         for one of the switches to include only the lights in that switch and
         need to call `_adapt_light` for the other switches with their
-        entity_ids. For skipped lights, we call light.turn_on directly with the
-        entity_ids and original service data.
+        entity_ids. For skipped lights, we call the original service with the
+        skipped entity IDs and unmodified light parameters.
 
         If there are only skipped lights, we can use the intercepted call
         directly.
@@ -2229,6 +2259,13 @@ class AdaptiveLightingManager:
 
         if has_effect_attribute(service_data[CONF_PARAMS]):
             return
+
+        if service_data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL:
+            return  # Let HA select only the entities the caller can control.
+
+        # HA checks permissions in the original handler, after this interceptor.
+        # Check the whole target set before adapting or dispatching any subset.
+        await async_check_target_permissions(self.hass, call)
 
         _LOGGER.debug(
             "(1) _service_interceptor_turn_on_handler: call='%s', service_data='%s'",
@@ -2319,15 +2356,18 @@ class AdaptiveLightingManager:
                     transition=transition,
                 )
 
-        # Call light.turn_on service for skipped entities
         if skipped:
             if not has_intercepted:
                 assert set(skipped) == set(entity_ids)
-                return  # The call will be intercepted with the original data
-            # Call light turn_on service for skipped entities
-            context = self.create_context("skipped", parent=call.context)
+                return  # Keep the original call and its targets
+            context = self.create_context(
+                "skipped",
+                parent=call.context,
+                user_id=call.context.user_id,
+            )
             _LOGGER.debug(
-                "(5) _service_interceptor_turn_on_handler: calling `light.turn_on` with skipped='%s', service_data: '%s', context='%s'",
+                "(5) _service_interceptor_turn_on_handler: calling `light.%s` with skipped='%s', service_data: '%s', context='%s'",
+                call.service,
                 skipped,
                 service_data_copy,  # This is the original service data
                 context.id,
@@ -2335,7 +2375,7 @@ class AdaptiveLightingManager:
             service_data = {ATTR_ENTITY_ID: skipped, **service_data_copy[CONF_PARAMS]}
             await self.hass.services.async_call(
                 LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
+                call.service,
                 service_data,
                 blocking=True,
                 context=context,
@@ -3264,6 +3304,35 @@ class AdaptiveLightingManager:
                 )
                 return True
         return False
+
+    def turn_off_in_progress(self, entity_id: str) -> bool:
+        """Check if a 'light.turn_off' was sent but the light still reports 'on'.
+
+        Some lights report 'off' only seconds after the command, so for that
+        time the state still shows 'on' from before the 'light.turn_off'.
+        """
+        turn_off_event = self.turn_off_event.get(entity_id)
+        if turn_off_event is None:
+            return False
+
+        turn_on_event = self.turn_on_event.get(entity_id)
+        if (
+            turn_on_event is not None
+            and turn_on_event.time_fired >= turn_off_event.time_fired
+        ):
+            return False
+
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state != STATE_ON:
+            return False
+        if state.last_changed >= turn_off_event.time_fired:
+            # The light reported a new state after the 'light.turn_off'.
+            return False
+
+        transition = _turn_off_transition(turn_off_event)
+        delay: float = max(transition or 0, TURNING_OFF_DELAY)
+        elapsed: float = (dt_util.utcnow() - turn_off_event.time_fired).total_seconds()
+        return 0 <= elapsed <= delay
 
     def _off_to_on_event_is_during_turn_off(
         self,
