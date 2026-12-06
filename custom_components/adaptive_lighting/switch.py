@@ -1530,6 +1530,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             # still hold the transition of an earlier command.
             # Send redundant commands as configured, but don't block other
             # profiles waiting for a state change that won't come.
+            started_timer_task = None
             if ATTR_TRANSITION in service_data and (
                 (current_state := self.hass.states.get(light)) is None
                 or current_state.state == STATE_OFF
@@ -1538,13 +1539,22 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 ).has_any()
             ):
                 grace = SEND_TRANSITION_GRACE if is_first_call else 0
-                self.manager.start_transition_timer(light, grace)
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
-                service_data,
-                context=data.context,
-            )
+                started_timer_task = self.manager.start_transition_timer(light, grace)
+            try:
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN,
+                    SERVICE_TURN_ON,
+                    service_data,
+                    context=data.context,
+                )
+            except BaseException:
+                if (
+                    started_timer_task is not None
+                    and (timer := self.manager.transition_timers.get(light)) is not None
+                    and timer.task is started_timer_task
+                ):
+                    self.manager._cancel_transition_timer(light)
+                raise
 
     async def execute_cancellable_adaptation_calls(
         self,
@@ -2435,8 +2445,12 @@ class AdaptiveLightingManager:
             timers_dict[light] = timer
             timer.start()
 
-    def start_transition_timer(self, light: str, extra_delay: float = 0) -> None:
-        """Start the transition timer for a light.
+    def start_transition_timer(
+        self,
+        light: str,
+        extra_delay: float = 0,
+    ) -> asyncio.Task[None] | None:
+        """Start the transition timer for a light and return its task.
 
         The timer lasts the transition of the last adaptation plus `extra_delay`.
         """
@@ -2446,7 +2460,7 @@ class AdaptiveLightingManager:
                 "No last service data for light %s, not starting timer.",
                 light,
             )
-            return
+            return None
 
         last_transition = last_service_data.get(ATTR_TRANSITION)
         if not last_transition:
@@ -2454,7 +2468,7 @@ class AdaptiveLightingManager:
                 "No transition in last adapt for light %s, not starting timer.",
                 light,
             )
-            return
+            return None
 
         _LOGGER.debug(
             "Start transition timer of %s seconds for light %s",
@@ -2475,6 +2489,7 @@ class AdaptiveLightingManager:
             last_transition + extra_delay,
             reset,
         )
+        return self.transition_timers[light].task
 
     def _cancel_transition_timer(self, light: str) -> None:
         if timer := self.transition_timers.pop(light, None):

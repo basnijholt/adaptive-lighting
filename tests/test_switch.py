@@ -104,6 +104,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
+    ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
     SERVICE_TURN_OFF,
@@ -145,7 +146,7 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry
@@ -159,9 +160,9 @@ from homeassistant.util.color import (
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
 try:
-    from pytest_homeassistant.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 except ImportError:
-    from tests.common import MockConfigEntry
+    from tests.common import MockConfigEntry, async_mock_service
 
 # HA 2026.6 removed the legacy `light: platform: template` YAML format
 # (home-assistant/core#169615); use the modern `template:` format there.
@@ -2832,6 +2833,110 @@ async def test_transition_timer_lasts_transition_plus_grace_without_report(
     ):
         assert clock.delays == [2]
         assert switch.manager.transition_timers[ENTITY_LIGHT_3].is_running()
+
+
+@pytest.mark.parametrize(
+    "error_type",
+    [HomeAssistantError, asyncio.CancelledError],
+    ids=["failure", "cancellation"],
+)
+@pytest.mark.parametrize("restart_timer", [False, True], ids=["original", "restarted"])
+async def test_unsuccessful_adaptation_only_cancels_its_own_timer(
+    hass,
+    cleanup,
+    error_type,
+    restart_timer,
+):
+    """An unsuccessful service call must not leave its timer or cancel a newer one."""
+    _, switch = await setup_switch(hass, {})
+    light = ENTITY_LIGHT_3
+    hass.states.async_set(light, STATE_ON, {ATTR_BRIGHTNESS: 255})
+    service_data = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 128, ATTR_TRANSITION: 1}
+    data = AdaptationData(
+        light,
+        switch.create_context("test"),
+        0,
+        _create_service_call_data_iterator(hass, [service_data], False),
+        force=False,
+        max_length=1,
+        attributes=LightControlAttributes.BRIGHTNESS,
+    )
+    entered = asyncio.Event()
+    result = asyncio.get_running_loop().create_future()
+
+    async def turn_on(_registry, domain, service, *_args, **_kwargs):
+        assert (domain, service) == (LIGHT_DOMAIN, SERVICE_TURN_ON)
+        entered.set()
+        await result
+
+    async with _control_transition_clock():
+        with patch.object(type(hass.services), "async_call", new=turn_on):
+            task = asyncio.create_task(switch._execute_adaptation_calls(data))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                timer = switch.manager.transition_timers[light]
+                started_task = timer.task
+                assert started_task is not None
+                assert timer.is_running()
+                if restart_timer:
+                    switch.manager.start_transition_timer(light)
+                active_task = timer.task
+
+                if error_type is asyncio.CancelledError:
+                    task.cancel()
+                else:
+                    result.set_exception(HomeAssistantError("Light command failed"))
+                with pytest.raises(error_type):
+                    await task
+
+                assert started_task.cancelled()
+                if restart_timer:
+                    assert active_task is not started_task
+                    assert switch.manager.transition_timers[light].task is active_task
+                    assert timer.is_running()
+                else:
+                    assert light not in switch.manager.transition_timers
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_redundant_xy_color_command_starts_no_transition_timer(hass, cleanup):
+    """Send a redundant RGB command to an XY light without starting a timer."""
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: "rgb_color",
+            CONF_SLEEP_RGB_COLOR: [255, 38, 0],
+        },
+    )
+    await switch.sleep_mode_switch.async_turn_on()
+    light = ENTITY_LIGHT_3
+    hass.states.async_set(
+        light,
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.XY,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.XY],
+            ATTR_SUPPORTED_FEATURES: LightEntityFeature.TRANSITION,
+            ATTR_RGB_COLOR: (255, 42, 3),
+            ATTR_XY_COLOR: (0.691, 0.307),
+        },
+    )
+    calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    async with _control_transition_clock() as clock:
+        await switch._adapt_light(
+            light,
+            switch.create_context("test"),
+            transition=1,
+            adapt_brightness=False,
+        )
+        await hass.async_block_till_done()
+        assert [call.data for call in calls] == [
+            {ATTR_ENTITY_ID: light, ATTR_RGB_COLOR: [255, 38, 0], ATTR_TRANSITION: 1},
+        ]
+        assert not clock.delays
 
 
 async def test_adaptation_without_transition_starts_no_transition_timer(
