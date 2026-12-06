@@ -168,7 +168,7 @@ class SunEvents:
 
     def noon_and_midnight(
         self,
-        dt: datetime.datetime,
+        dt: datetime.date,
         sunset: datetime.datetime | None = None,
         sunrise: datetime.datetime | None = None,
     ) -> tuple[datetime.datetime, datetime.datetime]:
@@ -253,25 +253,56 @@ class SunEvents:
     def horizon_events(
         self,
         dt: datetime.datetime,
-    ) -> tuple[tuple[SunEvent, float], tuple[SunEvent, float], float | None]:
-        """Return the surrounding horizon events and any midnight within the night."""
-        events, i_now = self._events_and_index(dt)
-        horizon = (SunEvent.SUNRISE, SunEvent.SUNSET)
-        previous = next(
-            event for event in reversed(events[:i_now]) if event[0] in horizon
-        )
-        following = next(event for event in events[i_now:] if event[0] in horizon)
-        midnight = None
-        if (previous[0], following[0]) == (SunEvent.SUNSET, SunEvent.SUNRISE):
-            midnight = next(
-                (
-                    ts
-                    for event, ts in events
-                    if event == SunEvent.MIDNIGHT and previous[1] < ts < following[1]
-                ),
-                None,
-            )
-        return previous, following, midnight
+    ) -> tuple[tuple[SunEvent, float], tuple[SunEvent, float], float | None] | None:
+        """Return the ramp endpoints and any midnight within the surrounding night."""
+        # Fixed times use local dates, while Astral's event dates can be a day off
+        # from the local date. Include an extra day on both ends.
+        local_date = dt.astimezone(self.timezone).date()
+        dates = [local_date + timedelta(days=offset) for offset in range(-2, 3)]
+        now = dt.timestamp()
+        last_sunset = None
+        for sunrise, sunset in self._daylight_intervals(dates):
+            if now < sunrise:
+                if last_sunset is None:
+                    break
+                midnights = (
+                    self.noon_and_midnight(day)[1].timestamp() for day in dates
+                )
+                midnight = next(
+                    (ts for ts in midnights if last_sunset < ts < sunrise),
+                    None,
+                )
+                return (
+                    (SunEvent.SUNSET, last_sunset),
+                    (SunEvent.SUNRISE, sunrise),
+                    midnight,
+                )
+            if now < sunset:
+                return (SunEvent.SUNRISE, sunrise), (SunEvent.SUNSET, sunset), None
+            last_sunset = sunset
+        return None
+
+    def _daylight_intervals(
+        self,
+        dates: list[datetime.date],
+    ) -> list[tuple[float, float]]:
+        """Merge overlapping adjusted days so internal crossings do not start a ramp."""
+        intervals = []
+        for day in dates:
+            sunrise, sunset = self.sunrise(day), self.sunset(day)
+            if sunset < sunrise:
+                sunset = self.sunset(day + timedelta(days=1))
+            if sunrise < sunset:
+                intervals.append((sunrise.timestamp(), sunset.timestamp()))
+
+        merged: list[tuple[float, float]] = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1]:
+                first, last = merged[-1]
+                merged[-1] = first, max(last, end)
+            else:
+                merged.append((start, end))
+        return merged
 
     def sun_position(self, dt: datetime.datetime) -> float:
         """Calculate the position of the sun, between [-1, 1]."""
@@ -398,12 +429,15 @@ class SunLightSettings:
     def _color_ramp_and_night_fraction(
         self,
         dt: datetime.datetime,
-    ) -> tuple[float, float | None]:
-        """Return the ramp's color and its remaining weight in the sleep blend."""
+    ) -> tuple[float, float | None] | None:
+        """Return the ramp color and its weight in the sleep blend, if found."""
         assert self.color_temp_mode in ("linear", "tanh")
+        endpoints = self.sun.horizon_events(dt)
+        if endpoints is None:
+            return None
         dark = self.color_temp_mode_time_dark.total_seconds()
         light = self.color_temp_mode_time_light.total_seconds()
-        (prev, start), (next_, end), midnight = self.sun.horizon_events(dt)
+        (prev, start), (next_, end), midnight = endpoints
         now = dt.timestamp()
         since_prev, until_next = now - start, end - now
 
@@ -485,7 +519,11 @@ class SunLightSettings:
             rgb_color = self.sleep_rgb_color
         else:
             night_rgb = None
-            if self.color_temp_mode == "default":
+            ramp = None
+            if self.color_temp_mode != "default":
+                ramp = self._color_ramp_and_night_fraction(dt)
+            if ramp is None:
+                # Use the default curve if no surrounding ramp endpoints were found.
                 color_temp_kelvin = self.color_temp_kelvin(sun_position)
                 if (
                     self.adapt_until_sleep
@@ -494,7 +532,7 @@ class SunLightSettings:
                 ):
                     night_rgb = self.min_color_temp, -sun_position
             else:
-                base_ct, fraction = self._color_ramp_and_night_fraction(dt)
+                base_ct, fraction = ramp
                 ramp_kelvin = _round_kelvin(
                     base_ct,
                     self.min_color_temp,

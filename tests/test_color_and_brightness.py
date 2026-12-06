@@ -886,7 +886,7 @@ def test_color_mode_with_sunset_after_solar_midnight(mode, expected):
             zoneinfo.ZoneInfo(TROMSO.timezone),
             TROMSO,
             color_temp_mode=mode,
-            time_dark=dt.timedelta(minutes=10),
+            time_dark=dt.timedelta(minutes=15),
             time_light=dt.timedelta(hours=1),
         ),
         min_color_temp=2000,
@@ -901,6 +901,50 @@ def test_color_mode_with_sunset_after_solar_midnight(mode, expected):
         night = when.replace(hour=23, minute=5)
         adapted = dataclasses.replace(settings, adapt_until_sleep=True)
         assert _ct(adapted, night) == _ct(settings, night)
+
+        # The May 17 and 18 daylight intervals overlap. Neither the old
+        # midpoint switches nor the inner rise/set should change the color.
+        for day in range(16, 20):
+            assert _ct(settings, when.replace(day=day)) == 5500
+        for midpoint in (
+            when.replace(day=17, hour=11, minute=8, second=59),
+            when.replace(day=18, hour=11, minute=0, second=5),
+        ):
+            for seconds in (-1, 0, 1):
+                assert _ct(settings, midpoint + dt.timedelta(seconds=seconds)) == 5500
+        assert _ct(settings, settings.sun.sunrise(when.date().replace(day=18))) == 5500
+        assert _ct(settings, settings.sun.sunset(when.date().replace(day=17))) == 5500
+        assert _ct(settings, when.replace(day=18, hour=22, minute=55)) < 2200
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Etc/GMT+12"])
+def test_color_modes_with_fixed_times_at_extreme_utc_offsets(mode, zone):
+    reference = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        sunset_time=dt.time(13),
+    )
+    timezone = zoneinfo.ZoneInfo(zone)
+    settings = dataclasses.replace(reference, timezone=timezone)
+    for hour in (13, 5, 21):
+        utc_wall_time = _DAY.replace(hour=hour, minute=30)
+        local_time = utc_wall_time.replace(tzinfo=timezone)
+        assert _ct(settings, local_time.astimezone(dt.UTC)) == _ct(
+            reference,
+            utc_wall_time,
+        )
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+def test_color_mode_with_fixed_day_crossing_midnight(mode):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        sunrise_time=dt.time(23),
+        sunset_time=dt.time(8),
+        adapt_until_sleep=False,
+    )
+    assert _ct(settings, _DAY.replace(hour=3)) == settings.max_color_temp
+    assert _ct(settings, _DAY.replace(hour=15)) == settings.min_color_temp
 
 
 @pytest.mark.parametrize("mode", ["linear", "tanh"])
