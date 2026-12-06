@@ -81,6 +81,7 @@ from .adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
     ServiceData,
+    _remove_redundant_attributes,
     get_light_control_attributes,
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
@@ -1498,12 +1499,21 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             # Start the transition timer now instead of only when the light
             # reports the new state, so an interval update in between doesn't
             # compare the new target with the old state, see #1655. Lights can
-            # report later than the transition lasts, so allow some extra time.
+            # report late; later split calls get no grace to avoid skipping a tick.
             # The timer restarts without it once the light reports. Only start it
             # when this command has a transition, because `last_service_data` may
             # still hold the transition of an earlier command.
-            if ATTR_TRANSITION in service_data:
-                self.manager.start_transition_timer(light, SEND_TRANSITION_GRACE)
+            # Send redundant commands as configured, but don't block other
+            # profiles waiting for a state change that won't come.
+            if ATTR_TRANSITION in service_data and (
+                (current_state := self.hass.states.get(light)) is None
+                or current_state.state == STATE_OFF
+                or get_light_control_attributes(
+                    _remove_redundant_attributes(service_data, current_state),
+                ).has_any()
+            ):
+                grace = SEND_TRANSITION_GRACE if is_first_call else 0
+                self.manager.start_transition_timer(light, grace)
             await self.hass.services.async_call(
                 LIGHT_DOMAIN,
                 SERVICE_TURN_ON,
@@ -1962,9 +1972,8 @@ class AdaptiveLightingManager:
         for timer in self.auto_reset_manual_control_timers.values():
             timer.cancel()
         self.auto_reset_manual_control_timers.clear()
-        for timer in self.transition_timers.values():
-            timer.cancel()
-        self.transition_timers.clear()
+        for light in tuple(self.transition_timers):
+            self._cancel_transition_timer(light)
 
     def set_proactively_adapting(self, context_id: str, entity_id: str) -> None:
         """Declare the adaptation with context_id as proactively adapting,
@@ -2407,6 +2416,10 @@ class AdaptiveLightingManager:
             reset,
         )
 
+    def _cancel_transition_timer(self, light: str) -> None:
+        if timer := self.transition_timers.pop(light, None):
+            timer.cancel()
+
     def set_auto_reset_manual_control_times(
         self,
         lights: list[str],
@@ -2659,8 +2672,7 @@ class AdaptiveLightingManager:
         for light in lights:
             self.lights.discard(light)
             self.clear_proactively_adapting(light)
-            if timer := self.transition_timers.pop(light, None):
-                timer.cancel()
+            self._cancel_transition_timer(light)
             if task := self.sleep_tasks.pop(light, None):
                 task.cancel()
             for records in (
@@ -2855,6 +2867,9 @@ class AdaptiveLightingManager:
         if old_on and not new_on:
             # Availability loss invalidates pending commands, not manual state.
             self.cancel_ongoing_adaptation_calls(entity_id)
+
+        if new_off:
+            self._cancel_transition_timer(entity_id)
 
         if old_on and new_off:
             # Tracks 'on' → 'off' state changes
