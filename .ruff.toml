@@ -10,6 +10,8 @@ ignore = [
     "ANN",
     "ANN401",  # Dynamically typed expressions (typing.Any) are disallowed in {name}
     "CPY001",  # Missing copyright notice at top of file
+    "D203",    # Keep D211: no blank line before class docstrings
+    "D213",    # Keep D212: multiline summaries start on the first line
     "D401",    # First line of docstring should be in imperative mood
     "E501",    # line too long
     "FBT001",  # Boolean positional arg in function definition
@@ -51,6 +53,26 @@ ignore = [
 "webapp/homeassistant_util_color.py" = ["ALL"]
 "webapp/app.py" = ["INP001", "DTZ011", "A002"]
 "custom_components/adaptive_lighting/homeassistant_util_color.py" = ["ALL"]
+
+# Preserve Ruff 0.17.6's default aliases except datetime. Its dt alias would
+# conflict with existing date/time parameters named dt.
+[lint.flake8-import-conventions.aliases]
+altair = "alt"
+holoviews = "hv"
+matplotlib = "mpl"
+"matplotlib.pyplot" = "plt"
+networkx = "nx"
+numpy = "np"
+"numpy.typing" = "npt"
+pandas = "pd"
+panel = "pn"
+"plotly.express" = "px"
+polars = "pl"
+pyarrow = "pa"
+seaborn = "sns"
+tensorflow = "tf"
+tkinter = "tk"
+"xml.etree.ElementTree" = "ET"
 
 [lint.flake8-pytest-style]
 fixture-parentheses = false
