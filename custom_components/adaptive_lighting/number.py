@@ -3,7 +3,7 @@
 Adds one number entity per configuration, sitting alongside the Sleep Mode /
 Adapt Brightness / Adapt Color switches on the same device:
 
-    number.adaptive_lighting_intensity_<name>
+    number.adaptive_lighting_<name>_intensity
 
 100% is the normal adaptive behaviour. 0% is the switch's floor, set by the
 ``intensity_floor`` option: its sleep settings (``sleep_brightness`` and
@@ -18,15 +18,15 @@ next adaptation interval.
 
 from __future__ import annotations
 
-import logging
-from typing import TYPE_CHECKING, Any
+from contextlib import suppress
+from math import isfinite
+from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import PERCENTAGE
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.util import slugify
 
 from .const import (
     CONF_NAME,
@@ -34,8 +34,8 @@ from .const import (
     DOMAIN,
     ICON_INTENSITY,
     INTENSITY_NUMBER,
-    PENDING_INTENSITY,
 )
+from .helpers import clamp
 from .switch import validate
 
 if TYPE_CHECKING:
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-_LOGGER = logging.getLogger(__name__)
+    from .switch import AdaptiveSwitch
 
 
 async def async_setup_entry(
@@ -53,16 +53,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up the intensity number for one Adaptive Lighting configuration."""
     data = hass.data[DOMAIN]
-    number = AdaptiveIntensityNumber(hass, config_entry)
+    number = AdaptiveIntensityNumber(config_entry)
     data[config_entry.entry_id][INTENSITY_NUMBER] = number
-    async_add_entities([number], update_before_add=True)
+    async_add_entities([number])
 
 
 class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
     """A 0-100% dial between the adaptive settings and the switch's floor."""
 
     _attr_native_min_value = 0.0
-    _attr_native_max_value = 100.0
+    _attr_native_max_value = DEFAULT_INTENSITY
+    _attr_native_value = DEFAULT_INTENSITY
     _attr_native_step = 1.0
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_mode = NumberMode.SLIDER
@@ -70,23 +71,14 @@ class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
     # Matches the sibling switches: the device supplies "Adaptive Lighting:
     # <name>" and this entity contributes only "Intensity".
     _attr_has_entity_name = True
+    _attr_translation_key = "intensity"
+    _attr_icon = ICON_INTENSITY
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(self, config_entry: ConfigEntry) -> None:
         """Initialize the intensity number."""
-        self.hass = hass
-        self._config_entry = config_entry
-        config = validate(config_entry)
-        self._config_name = config[CONF_NAME]
-        self._which = "Intensity"
-        self._attr_unique_id = f"{self._config_name}_{slugify(self._which)}"
-        self._attr_name = self._which
-        self._attr_icon = ICON_INTENSITY
-        self._value: float = DEFAULT_INTENSITY
-
-    @property
-    def native_value(self) -> float:
-        """Return the current intensity."""
-        return self._value
+        self._config_entry_id = config_entry.entry_id
+        self._config_name = validate(config_entry)[CONF_NAME]
+        self._attr_unique_id = f"{self._config_name}_intensity"
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -98,46 +90,39 @@ class AdaptiveIntensityNumber(NumberEntity, RestoreEntity):
         )
 
     @property
-    def _switch(self) -> Any | None:
+    def _switch(self) -> AdaptiveSwitch | None:
         """The AdaptiveSwitch this dial belongs to, if it is set up yet."""
-        entry = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id, {})
+        entry = self.hass.data.get(DOMAIN, {}).get(self._config_entry_id, {})
         return entry.get(SWITCH_DOMAIN)
 
     async def async_added_to_hass(self) -> None:
-        """Restore the last value and push it to the switch."""
+        """Restore the last value before the switch starts adapting lights."""
         await super().async_added_to_hass()
-        last_state = await self.async_get_last_state()
-        if last_state is not None:
-            try:
-                self._value = float(last_state.state)
-            except (TypeError, ValueError):
-                _LOGGER.debug(
-                    "%s: could not restore intensity from %s, using %s",
-                    self._attr_name,
-                    last_state.state,
-                    DEFAULT_INTENSITY,
-                )
-        # The switch starts after this platform and owns startup adaptation,
-        # including the decision to skip it for only_once configurations.
+        if (last_state := await self.async_get_last_state()) is not None:
+            with suppress(ValueError):  # Ignore non-numeric states (e.g. unavailable).
+                self._attr_native_value = self._bounded_value(float(last_state.state))
         await self._push(adapt=False)
 
     async def async_set_native_value(self, value: float) -> None:
         """Set a new intensity and re-adapt the lights straight away."""
-        self._value = float(value)
+        self._attr_native_value = self._bounded_value(value)
         self.async_write_ha_state()
         await self._push(adapt=True)
 
+    def _bounded_value(self, value: float) -> float:
+        if not isfinite(value):
+            return DEFAULT_INTENSITY
+        return clamp(
+            float(value),
+            self._attr_native_min_value,
+            self._attr_native_max_value,
+        )
+
     async def _push(self, *, adapt: bool) -> None:
-        switch = self._switch
-        if switch is None or switch.hass is None or switch.is_on is None:
-            # The parent may not have started yet, or may be disabled in the
-            # entity registry. It adopts this value when added to Home Assistant.
-            entry_data = self.hass.data[DOMAIN][self._config_entry.entry_id]
-            entry_data[PENDING_INTENSITY] = self._value
-            _LOGGER.debug(
-                "%s: switch not set up yet, handing intensity %s over to it",
-                self._attr_name,
-                self._value,
-            )
-            return
-        await switch.async_set_intensity(self._value, adapt=adapt)
+        if (
+            (switch := self._switch) is not None
+            and switch.hass is not None
+            and switch.is_on is not None
+            and not switch._removed
+        ):
+            await switch.async_set_intensity(self._attr_native_value, adapt=adapt)

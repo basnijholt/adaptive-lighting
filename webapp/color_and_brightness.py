@@ -485,7 +485,6 @@ class SunLightSettings:
         color_temp_kelvin = round(
             floor_color_temp + (color_temp_kelvin - floor_color_temp) * factor,
         )
-        color_temp_kelvin = 5 * round(color_temp_kelvin / 5)  # round to nearest 5
 
         if (
             self.intensity_floor_is_sleep

@@ -49,7 +49,7 @@ The floor is set per configuration with `intensity_floor`:
 | `sleep` (default) | `sleep_brightness` and the configured sleep color | You want 0% to match [sleep mode](sleep-mode.md). RGB sleep colors are used on color-capable lights; CT-only lights use `sleep_color_temp`. |
 | `minimum` | `min_brightness` / `min_color_temp` | You want the dial to stay inside the range the adaptive curve already uses. |
 
-`minimum` never takes a light below what Adaptive Lighting would have done at its darkest anyway. The trade is that it does less and less as the evening goes on, and **color stops moving after sunset** — the adaptive color temperature is already `min_color_temp` there, so the floor and the value being interpolated from are the same number.
+The `minimum` endpoints are within the adaptive range. If the brightness curve is inverted (`min_brightness > max_brightness`), turning the dial down can increase brightness. Without `transition_until_sleep`, the adaptive color temperature is already `min_color_temp` after sunset, so turning the dial does not change color then.
 
 The `sleep` endpoint can go below `min_brightness`. It dims and warms the light only when the sleep settings are dimmer and warmer than the current adaptive target. If you configured a brighter or cooler sleep setting, lowering intensity instead moves toward that setting. Intensity 0 means the configured endpoint, not off.
 

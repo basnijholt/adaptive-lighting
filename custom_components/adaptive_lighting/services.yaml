@@ -97,6 +97,15 @@ change_switch_settings:
       required: false
       selector:
         text: null
+    intensity_floor:
+      description: What 0% on the intensity dial means. `sleep` blends towards `sleep_brightness` and the configured sleep color; `minimum` towards `min_brightness`/`min_color_temp`. `transition_until_sleep` forces the sleep endpoint. Lower intensity dims only when the endpoint is below the current adaptive value. 🎚️
+      required: false
+      example: sleep
+      selector:
+        select:
+          options:
+          - sleep
+          - minimum
     max_brightness:
       description: Maximum brightness percentage. 💡
       required: false

@@ -187,6 +187,10 @@
           "description": "Duration of transition when \"sleep mode\" is toggled in seconds. 😴",
           "name": "sleep_transition"
         },
+        "intensity_floor": {
+          "description": "What 0% on the intensity dial means. `sleep` blends towards `sleep_brightness` and the configured sleep color; `minimum` towards `min_brightness`/`min_color_temp`. `transition_until_sleep` forces the sleep endpoint. Lower intensity dims only when the endpoint is below the current adaptive value. 🎚️",
+          "name": "intensity_floor"
+        },
         "max_brightness": {
           "description": "Maximum brightness percentage. 💡",
           "name": "max_brightness"
@@ -291,6 +295,13 @@
           "description": "Automatically reset the manual control after a number of seconds. Set to 0 to disable. ⏲️",
           "name": "autoreset_control_seconds"
         }
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "intensity": {
+        "name": "Intensity"
       }
     }
   }

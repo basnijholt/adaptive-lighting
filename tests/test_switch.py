@@ -8743,3 +8743,136 @@ async def test_intensity_set_preserves_control_and_runtime_settings(hass):
     assert restored.extra_state_attributes["intensity"] == 50
     assert not restored.is_on
     assert not calls
+
+
+async def test_intensity_honors_untracked_manual_changes_per_light(hass):
+    """A dial change detects a physical override without pausing other axes/lights."""
+    lights = await setup_lights(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2],
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+        },
+    )
+    set_light_brightness(lights[0], 180)
+    lights[0].async_write_ha_state()
+    await hass.async_block_till_done()
+
+    calls = _track_adaptive_light_calls(hass)
+    number = hass.data[DOMAIN][entry.entry_id][INTENSITY_NUMBER]
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: number.entity_id, "value": 25},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert set(switch.extra_state_attributes["manual_control_brightness"]) == {
+        ENTITY_LIGHT_1,
+    }
+    assert switch.extra_state_attributes["manual_control_color"] == []
+    assert {call[ATTR_ENTITY_ID] for call in calls} == {ENTITY_LIGHT_1, ENTITY_LIGHT_2}
+    assert all(ATTR_COLOR_TEMP_KELVIN in call for call in calls)
+    assert [call[ATTR_ENTITY_ID] for call in calls if ATTR_BRIGHTNESS in call] == [
+        ENTITY_LIGHT_2,
+    ]
+
+
+async def test_intensity_change_in_sleep_mode_only_stores_value(hass):
+    """Moving an ignored dial must not restart a light's sleep transition."""
+    await setup_lights(hass)
+    entry, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    calls = _track_adaptive_light_calls(hass)
+    number = hass.data[DOMAIN][entry.entry_id][INTENSITY_NUMBER]
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: number.entity_id, "value": 35},
+        blocking=True,
+    )
+    assert not calls
+    assert hass.states.get(switch.entity_id).attributes["intensity"] == 35
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [("-15", 0), ("130", 100), ("nan", 100)],
+)
+async def test_intensity_restores_a_bounded_finite_value(hass, stored, expected):
+    """Bad restore data must never expose an invalid state or break adaptation."""
+    number_id = "number.adaptive_lighting_default_intensity"
+    mock_restore_cache(hass, [State(number_id, stored)])
+    _, switch = await setup_switch(hass, {})
+    assert float(hass.states.get(number_id).state) == expected
+    assert switch.extra_state_attributes["intensity"] == expected
+
+
+async def test_intensity_follows_its_entry_across_switch_platform_reload(hass):
+    """Recreating and renaming the switch must not lose or cross-wire its live dial."""
+    first, switch = await setup_switch(hass, {CONF_ONLY_ONCE: True})
+    second, other = await setup_switch(hass, {CONF_NAME: "other"})
+    number = hass.data[DOMAIN][first.entry_id][INTENSITY_NUMBER]
+    registry = entity_registry.async_get(hass)
+    new_id = "switch.renamed_profile"
+    registry.async_update_entity(switch.entity_id, new_entity_id=new_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: number.entity_id, "value": 35},
+        blocking=True,
+    )
+    assert hass.states.get(new_id).attributes["intensity"] == 35
+    assert hass.states.get(other.entity_id).attributes["intensity"] == 100
+
+    assert await hass.config_entries.async_forward_entry_unload(first, SWITCH_DOMAIN)
+    await hass.config_entries.async_forward_entry_setups(first, [SWITCH_DOMAIN])
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][second.entry_id][SWITCH_DOMAIN] is other
+    assert hass.states.get(new_id).attributes["intensity"] == 35
+
+    hass.config_entries.async_update_entry(
+        first,
+        options={"intensity_floor": "minimum"},
+    )
+    await hass.async_block_till_done()
+    attributes = hass.states.get(new_id).attributes
+    assert attributes["intensity"] == 35
+    assert attributes["intensity_floor"] == "minimum"
+
+
+async def test_unloading_one_profile_retires_only_its_exclusive_lights(hass):
+    """A shared manager keeps state only for lights still owned by a profile."""
+    first, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2]},
+    )
+    _, other = await setup_switch(
+        hass,
+        {CONF_NAME: "other", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+    )
+    manager = switch.manager
+    context = Context()
+    for light in (ENTITY_LIGHT_1, ENTITY_LIGHT_2):
+        manager.set_proactively_adapting(context.id, light)
+        manager.set_manual_control_attributes(light)
+    assert await hass.config_entries.async_unload(first.entry_id)
+    assert ENTITY_LIGHT_1 not in manager.lights
+    assert not manager.is_proactively_adapting(context.id, ENTITY_LIGHT_1)
+    assert not manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+    assert ENTITY_LIGHT_2 in manager.lights
+    assert manager.is_proactively_adapting(context.id, ENTITY_LIGHT_2)
+    assert other.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_2]

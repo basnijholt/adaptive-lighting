@@ -313,7 +313,6 @@ SLEEP_MODE_SWITCH = "sleep_mode_switch"
 ADAPT_COLOR_SWITCH = "adapt_color_switch"
 ADAPT_BRIGHTNESS_SWITCH = "adapt_brightness_switch"
 INTENSITY_NUMBER = "intensity_number"
-PENDING_INTENSITY = "pending_intensity"
 DEFAULT_INTENSITY = 100.0
 ATTR_ADAPTIVE_LIGHTING_MANAGER = "manager"
 UNDO_UPDATE_LISTENER = "undo_update_listener"

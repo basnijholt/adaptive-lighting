@@ -119,7 +119,7 @@ def test_zero_intensity_reaches_the_floor(datetime, intensity_floor):
     result = settings.brightness_and_color(datetime, is_sleep=False)
     brightness, color_temp = floor_values(intensity_floor)
     assert result["brightness_pct"] == pytest.approx(brightness)
-    assert result["color_temp_kelvin"] == 5 * round(color_temp / 5)
+    assert result["color_temp_kelvin"] == color_temp
 
 
 @pytest.mark.parametrize("intensity_floor", ["sleep", "minimum"])
@@ -136,7 +136,7 @@ def test_half_intensity_is_the_midpoint(datetime, intensity_floor):
         brightness + (full["brightness_pct"] - brightness) / 2,
     )
     expected_kelvin = round(color_temp + (full["color_temp_kelvin"] - color_temp) / 2)
-    assert half["color_temp_kelvin"] == 5 * round(expected_kelvin / 5)
+    assert half["color_temp_kelvin"] == expected_kelvin
 
 
 @pytest.mark.parametrize("intensity_floor", ["sleep", "minimum"])
@@ -249,3 +249,35 @@ def test_minimum_floor_derives_rgb_from_color_temp(datetime):
     result = settings.brightness_and_color(datetime, is_sleep=False)
     expected = color_temperature_to_rgb(result["color_temp_kelvin"])
     assert result["rgb_color"] == tuple(round(c) for c in expected)
+
+
+@pytest.mark.parametrize("brightness_mode", ["linear", "tanh"])
+def test_intensity_with_zero_ramp_and_cooler_sleep_color(brightness_mode):
+    """The dial scales the stepped curve to the exact, cooler sleep endpoint."""
+    sleep_kelvin = 3102
+    settings = {
+        "adapt_until_sleep": True,
+        "intensity_floor": "minimum",
+        "sleep_color_temp": sleep_kelvin,
+        "brightness_mode": brightness_mode,
+        "brightness_mode_time_dark": dt.timedelta(),
+        "brightness_mode_time_light": dt.timedelta(),
+    }
+    tonight = TIMES[0] + dt.timedelta(hours=20)
+    full = make_settings(**settings).brightness_and_color(tonight, is_sleep=False)
+    half = make_settings(intensity=50, **settings).brightness_and_color(
+        tonight,
+        is_sleep=False,
+    )
+    zero = make_settings(intensity=0, **settings).brightness_and_color(
+        tonight,
+        is_sleep=False,
+    )
+    assert MIN_COLOR_TEMP < full["color_temp_kelvin"] < sleep_kelvin
+    assert full["brightness_pct"] == MIN_BRIGHTNESS
+    assert half["color_temp_kelvin"] == round(
+        (full["color_temp_kelvin"] + sleep_kelvin) / 2,
+    )
+    assert half["brightness_pct"] == (MIN_BRIGHTNESS + SLEEP_BRIGHTNESS) / 2
+    assert zero["color_temp_kelvin"] == sleep_kelvin
+    assert zero["brightness_pct"] == SLEEP_BRIGHTNESS

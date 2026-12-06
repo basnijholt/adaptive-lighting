@@ -1,5 +1,6 @@
 """Tests for Adaptive Lighting integration."""
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -16,8 +17,8 @@ from homeassistant.components.adaptive_lighting.const import (
     UNDO_UPDATE_LISTENER,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME, STATE_UNAVAILABLE
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import service
 from homeassistant.setup import async_setup_component
@@ -122,15 +123,37 @@ async def test_last_unload_disables_manager_after_yaml_import(hass):
     await hass.async_block_till_done()
     (entry,) = hass.config_entries.async_entries(domain)
     manager = hass.data[domain][ATTR_ADAPTIVE_LIGHTING_MANAGER]
+    number_id = "number.adaptive_lighting_default_intensity"
+    assert hass.states.get(number_id) is not None
     with patch.object(manager, "disable", wraps=manager.disable) as disable:
         assert await hass.config_entries.async_unload(entry.entry_id)
     disable.assert_called_once()
+    assert hass.states.get(number_id).state == STATE_UNAVAILABLE
     assert hass.data[domain] == {"__yaml__": {DEFAULT_NAME}}
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state == ConfigEntryState.LOADED
     assert hass.data[domain][ATTR_ADAPTIVE_LIGHTING_MANAGER] is not manager
+    assert hass.states.get(number_id).state == "100.0"
+
+
+async def test_deleted_yaml_entry_does_not_create_entities(hass):
+    """A stale import is removed outside the config entry's setup lock."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(
+        domain=domain,
+        data={CONF_NAME: DEFAULT_NAME},
+        unique_id=DEFAULT_NAME,
+        source=SOURCE_IMPORT,
+    )
+    entry.add_to_hass(hass)
+    async with asyncio.timeout(2):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert not hass.config_entries.async_entries(domain)
+    assert hass.states.get("number.adaptive_lighting_default_intensity") is None
+    assert domain not in hass.data
 
 
 async def test_services_survive_entry_unload_and_reload(hass):

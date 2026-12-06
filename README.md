@@ -86,7 +86,7 @@ In between they remain adaptive: the sun keeps moving them through a smaller ran
 The floor is set per configuration with `intensity_floor`:
 
 - `sleep` (the default) interpolates towards `sleep_brightness` and the configured sleep color, so 0% matches what sleep mode would do. Color-capable lights use `sleep_rgb_color` when configured; CT-only lights use `sleep_color_temp`.
-- `minimum` interpolates towards `min_brightness` and `min_color_temp`. This gives a shallower dial that never takes a light below what the adaptive curve reaches on its own, at the cost of doing progressively less as the evening goes on — and of leaving color alone after sunset, where the adaptive color temperature already *is* `min_color_temp`.
+- `minimum` interpolates towards `min_brightness` and `min_color_temp`. Both endpoints stay within the adaptive range. If you use an inverted brightness curve (`min_brightness > max_brightness`), lowering intensity can increase brightness. Without `transition_until_sleep`, the color temperature is already `min_color_temp` after sunset, so the dial leaves color alone then.
 
 Enabling `transition_until_sleep` forces the `sleep` floor whatever `intensity_floor` says.
 With warmer sleep settings, the adaptive color after sunset goes below `min_color_temp`; using the minimum endpoint could then make dial-down cool the light.
