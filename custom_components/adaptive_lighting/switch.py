@@ -749,7 +749,7 @@ def _supported_features(hass: HomeAssistant, light: str) -> set[str]:
 # All comparisons should be done with RGB since
 # converting anything to color temp is inaccurate.
 def _convert_attributes(attributes: Mapping[str, Any]) -> Mapping[str, Any]:
-    if ATTR_RGB_COLOR in attributes:
+    if attributes.get(ATTR_RGB_COLOR) is not None:
         return attributes
 
     rgb = None
@@ -771,8 +771,9 @@ def _add_missing_attributes(
     old_attributes: Mapping[str, Any],
     new_attributes: Mapping[str, Any],
 ) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    # Inactive color attributes may be present in HA state with a value of None.
     if not any(
-        attr in old_attributes and attr in new_attributes
+        old_attributes.get(attr) is not None and new_attributes.get(attr) is not None
         for attr in [ATTR_COLOR_TEMP_KELVIN, ATTR_RGB_COLOR]
     ):
         old_attributes = _convert_attributes(old_attributes)

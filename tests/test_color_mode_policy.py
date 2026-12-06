@@ -22,12 +22,20 @@ from homeassistant.components.adaptive_lighting.switch import (
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
+    ATTR_XY_COLOR,
+    ColorMode,
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_LIGHTS, STATE_ON
 from homeassistant.core import Context
-from homeassistant.util.color import color_temperature_to_rgb
+from homeassistant.util.color import (
+    color_hs_to_xy,
+    color_RGB_to_hs,
+    color_temperature_to_rgb,
+)
 
 from .test_switch import (
     ENTITY_LIGHT_1,
@@ -137,23 +145,25 @@ async def test_runtime_service_changes_comparison_policy(hass):
     assert switch._detect_color_mode_changes is True
 
 
+@pytest.mark.parametrize("reported_mode", [ColorMode.HS, ColorMode.COLOR_TEMP])
 @pytest.mark.parametrize(
-    ("detect_mode", "kelvin", "brightness", "expected"),
+    ("detect_mode", "equivalent_color", "brightness", "expected"),
     [
-        (True, 4000, 128, LightControlAttributes.COLOR),
-        (False, 4000, 128, LightControlAttributes.NONE),
-        (False, 2000, 128, LightControlAttributes.COLOR),
-        (False, 4000, 255, LightControlAttributes.BRIGHTNESS),
+        (True, True, 128, LightControlAttributes.COLOR),
+        (False, True, 128, LightControlAttributes.NONE),
+        (False, False, 128, LightControlAttributes.COLOR),
+        (False, True, 255, LightControlAttributes.BRIGHTNESS),
     ],
 )
 async def test_runtime_color_mode_policy_controls_polling(
     hass,
+    reported_mode,
     detect_mode,
-    kelvin,
+    equivalent_color,
     brightness,
     expected,
 ):
-    """Poll real HA state after changing the active switch's policy."""
+    """Poll HA states that report inactive color attributes as None."""
     switch, _ = await setup_lights_and_switch(hass)
     if not detect_mode:
         await hass.services.async_call(
@@ -165,11 +175,31 @@ async def test_runtime_color_mode_policy_controls_polling(
 
     manager = switch.manager
     light = ENTITY_LIGHT_1
-    manager.last_service_data[light] = {
-        ATTR_BRIGHTNESS: 128,
-        ATTR_RGB_COLOR: color_temperature_to_rgb(4000),
+    target_rgb = color_temperature_to_rgb(4000)
+    if reported_mode == ColorMode.HS:
+        target_color = {ATTR_COLOR_TEMP_KELVIN: 4000}
+        rgb = target_rgb if equivalent_color else (255, 0, 0)
+        hs = color_RGB_to_hs(*rgb)
+        reported_color = {
+            ATTR_COLOR_TEMP_KELVIN: None,
+            ATTR_RGB_COLOR: rgb,
+            ATTR_HS_COLOR: hs,
+            ATTR_XY_COLOR: color_hs_to_xy(*hs),
+        }
+    else:
+        target_color = {ATTR_RGB_COLOR: target_rgb}
+        reported_color = {
+            ATTR_COLOR_TEMP_KELVIN: 4000 if equivalent_color else 2000,
+            ATTR_RGB_COLOR: None,
+            ATTR_HS_COLOR: None,
+            ATTR_XY_COLOR: None,
+        }
+    manager.last_service_data[light] = {ATTR_BRIGHTNESS: 128, **target_color}
+    reported = {
+        ATTR_BRIGHTNESS: brightness,
+        ATTR_COLOR_MODE: reported_mode,
+        **reported_color,
     }
-    reported = {ATTR_BRIGHTNESS: brightness, ATTR_COLOR_TEMP_KELVIN: kelvin}
     hass.states.async_set(light, STATE_ON, reported)
     with patch(
         "homeassistant.components.adaptive_lighting.switch.async_update_entity",
