@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import hashlib
+import inspect
 import logging
 import zoneinfo
 from copy import deepcopy
@@ -16,6 +17,7 @@ import homeassistant.util.dt as dt_util
 import ulid_transform
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
@@ -801,6 +803,19 @@ def _has_color_mode_changed(
     return False
 
 
+def _same_reported_color(before: State, after: State) -> bool:
+    """Compare two reports from the same light, ignoring brightness and metadata."""
+    return all(
+        before.attributes.get(key) == after.attributes.get(key)
+        for key in (
+            ATTR_COLOR_MODE,
+            ATTR_COLOR_TEMP_KELVIN,
+            ATTR_RGB_COLOR,
+            ATTR_XY_COLOR,
+        )
+    )
+
+
 def _attributes_have_changed(
     light: str,
     old_attributes: dict[str, Any],
@@ -1487,10 +1502,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
-            self.manager.invalidate_manual_control_state(
-                light,
-                get_light_control_attributes(service_data),
-            )
+            attributes = get_light_control_attributes(service_data)
+            self.manager.invalidate_manual_control_state(light, attributes)
+            if LightControlAttributes.COLOR in attributes:
+                state = self.hass.states.get(light)
+                if state is not None and state.state == STATE_ON:
+                    self.manager.state_before_color_command[light] = state
             self.manager.last_service_data[light] = {
                 **self.manager.last_service_data.get(light, {}),
                 **service_data,
@@ -1936,6 +1953,8 @@ class AdaptiveLightingManager:
         self.our_last_state_on_change: dict[str, list[State]] = {}
         # Track last 'service_data' to 'light.turn_on' resulting from this integration
         self.last_service_data: dict[str, dict[str, Any]] = {}
+        # Kept only until the light reports a different color or goes offline.
+        self.state_before_color_command: dict[str, State] = {}
         # Track reported states that established manual control of each axis
         self.last_manual_control_state: dict[
             str,
@@ -2700,6 +2719,7 @@ class AdaptiveLightingManager:
                     timer.cancel()
             self.our_last_state_on_change.pop(light, None)
             self.last_service_data.pop(light, None)
+            self.state_before_color_command.pop(light, None)
             self.cancel_ongoing_adaptation_calls(light)
         if reset_manual_control:
             self._schedule_manual_control_state_update(*lights)
@@ -2854,6 +2874,16 @@ class AdaptiveLightingManager:
             else None
         )
         old_unavailable = old_state is not None and old_state.state == STATE_UNAVAILABLE
+
+        before = self.state_before_color_command.get(entity_id)
+        if before is not None and (
+            new_on is None
+            or (
+                new_on.last_updated >= before.last_updated
+                and not _same_reported_color(before, new_on)
+            )
+        ):
+            self.state_before_color_command.pop(entity_id)
         if new_on:
             _LOGGER.debug(
                 "Detected a '%s' 'state_changed' event: '%s' with context.id='%s'",
@@ -3124,6 +3154,15 @@ class AdaptiveLightingManager:
         manual_control_states = self.last_manual_control_state.get(light, {})
         changed_attributes = LightControlAttributes.NONE
         for attribute in LightControlAttributes:
+            # A command that never changed the reported color is not a manual
+            # adjustment. Leave this axis eligible for the next normal adaptation.
+            if (
+                attribute == LightControlAttributes.COLOR
+                and attribute not in manual_control
+            ):
+                before = self.state_before_color_command.get(light)
+                if before is not None and _same_reported_color(before, refreshed_state):
+                    continue
             old_attributes = (
                 manual_control_states.get(attribute, last_service_data)
                 if attribute in manual_control
@@ -3461,7 +3500,7 @@ class _AsyncSingleShotTimer:
         """Run the timer. Don't call this directly, use start() instead."""
         await asyncio.sleep(self.delay)
         if self.callback:
-            if asyncio.iscoroutinefunction(self.callback):
+            if inspect.iscoroutinefunction(self.callback):
                 await self.callback()
             else:
                 self.callback()
