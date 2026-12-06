@@ -1,16 +1,15 @@
 """Utility functions for HA core."""
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable
 
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.target import async_extract_referenced_entity_ids
+from homeassistant.helpers.target import (
+    TargetSelection,
+    async_extract_referenced_entity_ids,
+)
 from homeassistant.util.read_only_dict import ReadOnlyDict
-
-try:
-    from homeassistant.helpers.target import TargetSelection
-except ImportError:  # Compatibility with older Home Assistant releases
-    from homeassistant.helpers.target import TargetSelectorData as TargetSelection
 
 from .adaptation_utils import ServiceData
 
@@ -80,10 +79,9 @@ def setup_service_call_interceptor(
                 call.data,
             )
         # Call original service handler with processed data
-        import asyncio
 
         target = existing_service.job.target
-        if asyncio.iscoroutinefunction(target):
+        if inspect.iscoroutinefunction(target):
             await target(call)
         else:
             target(call)
