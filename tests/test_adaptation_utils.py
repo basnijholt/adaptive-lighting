@@ -20,14 +20,24 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_FLASH,
     ATTR_HS_COLOR,
+    ATTR_MAX_COLOR_TEMP_KELVIN,
+    ATTR_MIN_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
+    ATTR_RGBW_COLOR,
+    ATTR_RGBWW_COLOR,
+    ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
+    ATTR_XY_COLOR,
+    ColorMode,
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, State
+from homeassistant.util.color import color_hs_to_RGB, color_hs_to_xy, color_RGB_to_xy
 
 
 @pytest.mark.parametrize(
@@ -158,6 +168,80 @@ async def test_split_service_call_data(input_data, expected_data_list):
             State("light.test", STATE_ON, {ATTR_BRIGHTNESS: None}),
             {ATTR_ENTITY_ID: "light.test", ATTR_BRIGHTNESS: 10},
         ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: [255, 38, 0]},
+            State("light.test", STATE_ON, {ATTR_RGB_COLOR: (255, 38, 0)}),
+            {ATTR_ENTITY_ID: "light.test"},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: [255, 38, 0]},
+            State(
+                "light.test",
+                STATE_ON,
+                {
+                    ATTR_COLOR_MODE: ColorMode.XY,
+                    ATTR_RGB_COLOR: (255, 42, 3),
+                    ATTR_XY_COLOR: (0.691, 0.307),
+                },
+            ),
+            {ATTR_ENTITY_ID: "light.test"},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State(
+                "light.test",
+                STATE_ON,
+                {ATTR_RGB_COLOR: (255, 56, 0), ATTR_XY_COLOR: (0.682, 0.315)},
+            ),
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State(
+                "light.test",
+                STATE_ON,
+                {ATTR_RGB_COLOR: (255, 42, 3), ATTR_XY_COLOR: (0.6925, 0.3055)},
+            ),
+            {ATTR_ENTITY_ID: "light.test"},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State(
+                "light.test",
+                STATE_ON,
+                {ATTR_RGB_COLOR: (255, 42, 3), ATTR_XY_COLOR: (0.694, 0.304)},
+            ),
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State("light.test", STATE_ON, {ATTR_RGB_COLOR: (255, 40, 1)}),
+            {ATTR_ENTITY_ID: "light.test"},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State(
+                "light.test",
+                STATE_ON,
+                {ATTR_RGB_COLOR: (255, 40, 1), ATTR_XY_COLOR: None},
+            ),
+            {ATTR_ENTITY_ID: "light.test"},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State("light.test", STATE_ON, {ATTR_RGB_COLOR: (255, 44, 0)}),
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State("light.test", STATE_ON, {ATTR_RGB_COLOR: (255, 56, 0)}),
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+        ),
+        (
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+            State("light.test", STATE_ON, {ATTR_RGB_COLOR: None}),
+            {ATTR_ENTITY_ID: "light.test", ATTR_RGB_COLOR: (255, 38, 0)},
+        ),
     ],
     ids=[
         "pass all attributes on empty state",
@@ -171,6 +255,16 @@ async def test_split_service_call_data(input_data, expected_data_list):
         "keep color temp more than one mired away",
         "remove non-numeric attributes on exact equality",
         "keep attribute when state value is None",
+        "remove rgb color given as a list on equal tuple",
+        "remove rgb color whose reported xy matches (xy light rounds rgb)",
+        "keep rgb color whose reported xy differs",
+        "remove rgb color whose reported xy is within tolerance",
+        "keep rgb color whose reported xy is just outside tolerance",
+        "remove nearby rgb color through derived xy (no reported xy)",
+        "remove nearby rgb color through derived xy (reported xy is None)",
+        "keep rgb color just outside tolerance through derived xy",
+        "keep rgb color whose chromaticity differs (no reported xy)",
+        "keep rgb color when state value is None",
     ],
 )
 async def test_remove_redundant_attributes(
@@ -180,6 +274,206 @@ async def test_remove_redundant_attributes(
 ):
     """Test filtering of service data."""
     assert _remove_redundant_attributes(service_data, state) == service_data_expected
+
+
+@pytest.mark.parametrize("target", [[255, 166, 87], [255, 167, 87]])
+async def test_rgb_target_switches_out_of_color_temp(target):
+    """A matching synthesized RGB color must not prevent switching modes."""
+    rgb = (255, 167, 87)
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: 2700,
+            ATTR_RGB_COLOR: rgb,
+            ATTR_XY_COLOR: color_RGB_to_xy(*rgb),
+        },
+    )
+    service_data = {ATTR_RGB_COLOR: target}
+    assert _remove_redundant_attributes(service_data, state) == service_data
+
+
+@pytest.mark.parametrize(
+    "mode_attributes",
+    [
+        {ATTR_COLOR_MODE: ColorMode.RGB},
+        {
+            ATTR_COLOR_MODE: ColorMode.HS,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS, ColorMode.RGB],
+            ATTR_HS_COLOR: (0, 100),
+        },
+    ],
+    ids=["active-rgb", "rgb-supported-while-in-hs"],
+)
+async def test_native_rgb_color_requires_exact_channels(mode_attributes):
+    """Chromaticity alone does not capture native RGB channel intensity."""
+    rgb = (255, 0, 0)
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            **mode_attributes,
+            ATTR_RGB_COLOR: rgb,
+            ATTR_XY_COLOR: color_RGB_to_xy(*rgb),
+        },
+    )
+    service_data = {ATTR_RGB_COLOR: [64, 0, 0]}
+    assert _remove_redundant_attributes(service_data, state) == service_data
+    assert _remove_redundant_attributes({ATTR_RGB_COLOR: [255, 0, 0]}, state) == {}
+
+
+async def test_rgb_target_switches_from_hs_to_supported_rgbw():
+    """A matching HS color must not suppress HA's native RGBW request."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.HS,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS, ColorMode.RGBW],
+            ATTR_HS_COLOR: (0, 100),
+            ATTR_RGB_COLOR: (255, 0, 0),
+        },
+    )
+    service_data = {ATTR_RGB_COLOR: [64, 0, 0]}
+    assert _remove_redundant_attributes(service_data, state) == service_data
+
+
+@pytest.mark.parametrize(
+    ("mode", "native_attributes"),
+    [
+        (ColorMode.RGBW, {ATTR_RGBW_COLOR: (255, 130, 0, 15)}),
+        (
+            ColorMode.RGBWW,
+            {
+                ATTR_RGBWW_COLOR: [255, 131, 0, 35, 35],
+                ATTR_MIN_COLOR_TEMP_KELVIN: 2000,
+                ATTR_MAX_COLOR_TEMP_KELVIN: 6500,
+            },
+        ),
+    ],
+    ids=["rgbw", "rgbww"],
+)
+async def test_rgb_target_matches_native_white_channels(mode, native_attributes):
+    """Skip the night color when HA's conversion matches all native channels."""
+    state = State("light.test", STATE_ON, {ATTR_COLOR_MODE: mode, **native_attributes})
+    assert _remove_redundant_attributes({ATTR_RGB_COLOR: [255, 137, 14]}, state) == {}
+
+
+async def test_rgbww_only_target_matches_rgb_without_kelvin_limits():
+    """Use exact RGB when HA does not expose the RGBWW conversion bounds."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.RGBWW,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            ATTR_RGBWW_COLOR: (255, 137, 14, 0, 0),
+            ATTR_RGB_COLOR: (255, 137, 14),
+        },
+    )
+    assert _remove_redundant_attributes({ATTR_RGB_COLOR: [255, 137, 14]}, state) == {}
+
+
+@pytest.mark.parametrize(
+    ("mode", "native_attributes"),
+    [
+        (ColorMode.RGBW, {ATTR_RGBW_COLOR: (255, 255, 255, 0)}),
+        (
+            ColorMode.RGBWW,
+            {
+                ATTR_RGBWW_COLOR: (255, 255, 255, 0, 0),
+                ATTR_MIN_COLOR_TEMP_KELVIN: 2000,
+                ATTR_MAX_COLOR_TEMP_KELVIN: 6500,
+            },
+        ),
+        (ColorMode.RGBW, {}),
+        (ColorMode.RGBW, {ATTR_RGBW_COLOR: (0, 0, 0, 255.0)}),
+        (
+            ColorMode.RGBWW,
+            {
+                ATTR_RGBWW_COLOR: (0, 76, 141, 255, 255),
+                ATTR_MAX_COLOR_TEMP_KELVIN: 6500,
+            },
+        ),
+    ],
+    ids=[
+        "different-rgbw",
+        "different-rgbww",
+        "missing-rgbw",
+        "malformed-rgbw",
+        "missing-rgbww-kelvin-limit",
+    ],
+)
+async def test_rgb_target_kept_without_native_white_match(mode, native_attributes):
+    """Synthesized RGB is not proof that the white emitters match."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: mode,
+            ATTR_RGB_COLOR: (255, 255, 255),
+            **native_attributes,
+        },
+    )
+    service_data = {ATTR_RGB_COLOR: [255, 255, 255]}
+    assert _remove_redundant_attributes(service_data, state) == service_data
+
+
+@pytest.mark.parametrize(
+    ("hs", "keep_target"),
+    [((20, 55), True), ((20, 75), False)],
+    ids=["different-saturation-similar-xy", "matching-hs-different-rgb"],
+)
+async def test_rgb_target_compares_native_hs(hs, keep_target):
+    """Compare the native HS color, not the synthesized RGB or XY."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.HS,
+            ATTR_HS_COLOR: hs,
+            ATTR_RGB_COLOR: color_hs_to_RGB(*hs),
+            ATTR_XY_COLOR: color_hs_to_xy(*hs),
+        },
+    )
+    service_data = {ATTR_RGB_COLOR: [32, 16, 8]}
+    assert _remove_redundant_attributes(service_data, state) == (
+        service_data if keep_target else {}
+    )
+
+
+async def test_rgb_target_matches_quantized_hs_via_exact_rgb():
+    """Do not resend a color just because the LIFX HS report is quantized."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.HS,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            ATTR_HS_COLOR: (30.619, 94.510),
+            ATTR_RGB_COLOR: (255, 137, 14),
+        },
+    )
+    assert _remove_redundant_attributes({ATTR_RGB_COLOR: [255, 137, 14]}, state) == {}
+
+
+@pytest.mark.parametrize(
+    ("target", "rgb", "xy"),
+    [
+        (None, (255, 38, 0), None),
+        ([255, 38, 0], 255, None),
+        ([255, 38], (255, 38), None),
+        ([255, 38, 0], (255, "38", 0), None),
+        ([255, 38, 0], (255, 42, 3), (0.691,)),
+        ([255, 38, 0], (255, 42, 3), (0.691, "0.307")),
+    ],
+)
+async def test_malformed_rgb_comparison_keeps_target(target, rgb, xy):
+    """Unexpected RGB or XY values do not crash the redundant command filter."""
+    state = State("light.test", STATE_ON, {ATTR_RGB_COLOR: rgb, ATTR_XY_COLOR: xy})
+    service_data = {ATTR_RGB_COLOR: target}
+    assert _remove_redundant_attributes(service_data, state) == service_data
 
 
 @pytest.mark.parametrize(
