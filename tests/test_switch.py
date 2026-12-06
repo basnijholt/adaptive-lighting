@@ -5089,6 +5089,45 @@ async def test_group_runtime_expansion_restores_targets(hass, shared_member, cle
         assert manager.manual_control["light.light_4"] == LightControlAttributes.ALL
 
 
+async def test_disabling_group_expansion_and_autoreset_clears_timer(hass, cleanup):
+    """A zero-delay sibling does not keep a retired member's auto-reset timer."""
+    await setup_lights(hass, with_group=True)
+    member = "light.light_4"
+    _, group = await _setup_group_switch(hass, autoreset_control_seconds=3600)
+    _, sibling = await _setup_group_switch(
+        hass,
+        name="member",
+        lights=[member],
+        autoreset_control_seconds=0,
+    )
+    manager = group.manager
+    assert manager.auto_reset_manual_control_times[member] == 3600
+    manager.set_manual_control_attributes(member)
+    task = manager.auto_reset_manual_control_timers[member].task
+    await hass.async_block_till_done()
+    state = hass.states.get(sibling.entity_id)
+    assert state.attributes["autoreset_time_remaining"][member] > 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: group.entity_id,
+            CONF_AUTORESET_CONTROL: 0,
+            CONF_EXPAND_LIGHT_GROUPS: False,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert group.lights == ["light.light_group"]
+    assert member not in manager.auto_reset_manual_control_times
+    assert member not in manager.auto_reset_manual_control_timers
+    assert task.cancelled()
+    state = hass.states.get(sibling.entity_id)
+    assert state.attributes["autoreset_time_remaining"] == {}
+
+
 async def test_shrinking_zero_delay_group_preserves_shared_timer(hass, cleanup):
     """Removing a shared member from a zero-delay group leaves its timer alone."""
     await setup_lights(hass, with_group=True)

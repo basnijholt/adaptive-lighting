@@ -1175,7 +1175,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             }
             timers = self.manager.auto_reset_manual_control_timers
             canceled_lights = []
-            for light in set(all_lights) - still_reset:
+            for light in (set(all_lights) | removed) - still_reset:
                 self.manager.auto_reset_manual_control_times.pop(light, None)
                 if timer := timers.pop(light, None):
                     timer.cancel()
