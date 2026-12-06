@@ -98,6 +98,7 @@ with en_fname.open() as f:
 en["config"]["step"]["user"] = strings["config"]["step"]["user"]
 en["options"]["step"]["init"] = deepcopy(options_step)
 en["services"] = services_json
+en["entity"] = strings["entity"]
 
 with en_fname.open("w") as f:
     json.dump(en, f, indent=2, ensure_ascii=False)

@@ -259,6 +259,7 @@ async def test_diagnostics_reports_latest_partial_adaptation_values(
     result = await async_get_config_entry_diagnostics(hass, entry)
     light = result["lights"]["light_1"]
     assert "global_manager_last_sent_target" not in light
+    # Keep the separate brightness command, but discard the superseded RGB target.
     assert light["global_manager_last_adaptation_values"] == {
         ATTR_BRIGHTNESS: 180,
         ATTR_COLOR_TEMP_KELVIN: 3500,
