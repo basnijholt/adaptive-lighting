@@ -1033,6 +1033,66 @@ async def test_reload_cancels_old_manual_reset_and_keeps_service_tracking(hass):
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize("sibling_delay", [0, 600])
+async def test_reload_off_profile_restores_shared_light_timer(
+    hass,
+    cleanup,
+    sibling_delay,
+):
+    """Reload an off profile without losing the active sibling's shared timer."""
+    await setup_lights(hass)
+    _, sibling = await setup_switch(
+        hass,
+        {
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_AUTORESET_CONTROL: sibling_delay,
+        },
+    )
+    entry, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_AUTORESET_CONTROL: 3600},
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: switch.entity_id},
+        blocking=True,
+    )
+    manager = sibling.manager
+    assert not manager.auto_reset_manual_control_timers
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_MANUAL_CONTROL,
+        {ATTR_ENTITY_ID: sibling.entity_id, CONF_MANUAL_CONTROL: "brightness"},
+        blocking=True,
+    )
+    assert manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1].delay == 3600
+
+    events = []
+    remove_listener = hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    remove_listener()
+
+    assert hass.states.get(switch.entity_id).state == STATE_OFF
+    state = hass.states.get(sibling.entity_id)
+    assert state.state == STATE_ON
+    assert state.attributes["manual_control_brightness"] == [ENTITY_LIGHT_1]
+    assert state.attributes["manual_control_color"] == []
+    assert not events
+    timer = manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
+    assert timer.is_running()
+    assert timer.delay == 3600
+    assert state.attributes["autoreset_time_remaining"][ENTITY_LIGHT_1] > 600
+
+    # A routine refresh of the sibling's unchanged group membership must not rearm the timer.
+    task = timer.task
+    await sibling._async_update_at_interval_action()
+    assert timer.task is task
+    assert timer.delay == 3600
+
+
 async def test_manual_control_expiry_does_not_adapt_disabled_profile(hass):
     """Expiry clears ownership without sending light commands for a disabled profile."""
     switch, _ = await setup_lights_and_switch(
@@ -2621,7 +2681,7 @@ def test_is_our_context():
 async def test_unload_switch(hass):
     """Test removing Adaptive Lighting."""
     entry, switch = await setup_switch(hass, {})
-    switch.manager.set_auto_reset_manual_control_times([ENTITY_LIGHT_1], 60)
+    switch.manager.set_auto_reset_manual_control_time(ENTITY_LIGHT_1, 60)
     switch.manager.set_manual_control_attributes(ENTITY_LIGHT_1)
     timer = switch.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
     assert timer.is_running()
@@ -7614,38 +7674,55 @@ async def test_autoreset_control_seconds_zero_disables_existing_reset(hass):
     assert ENTITY_LIGHT_1 not in manager.auto_reset_manual_control_timers
 
 
-async def test_autoreset_zero_cancels_running_reset_timer(hass):
-    """Disabling auto-reset must also stop a timer that is already running."""
-    switch, _ = await setup_lights_and_switch(hass, {CONF_AUTORESET_CONTROL: 3600})
+@pytest.mark.parametrize(
+    ("old_delay", "new_delay"),
+    [(3600, 0), (3600, 600), (0, 3600)],
+)
+async def test_autoreset_settings_change_reconciles_timer(
+    hass,
+    cleanup,
+    old_delay,
+    new_delay,
+):
+    """A changed delay applies to existing manual control without clearing it."""
+    switch, _ = await setup_lights_and_switch(hass, {CONF_AUTORESET_CONTROL: old_delay})
     manager = switch.manager
     manager.set_manual_control_attributes(ENTITY_LIGHT_1)
-    timer = manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
-    task = timer.task
-    assert timer.is_running()
+    timer = manager.auto_reset_manual_control_timers.get(ENTITY_LIGHT_1)
+    old_task = timer.task if timer is not None else None
+    assert (timer.delay if timer is not None else 0) == old_delay
 
     await hass.services.async_call(
         DOMAIN,
         SERVICE_CHANGE_SWITCH_SETTINGS,
-        {ATTR_ENTITY_ID: switch.entity_id, CONF_AUTORESET_CONTROL: 0},
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_AUTORESET_CONTROL: new_delay},
         blocking=True,
     )
     await hass.async_block_till_done()
 
-    assert task.cancelled()
-    assert ENTITY_LIGHT_1 not in manager.auto_reset_manual_control_timers
+    if old_task is not None:
+        assert old_task.cancelled()
     assert manager.get_manual_control_attributes(ENTITY_LIGHT_1)
-    assert switch.extra_state_attributes["autoreset_time_remaining"] == {}
+    timer = manager.auto_reset_manual_control_timers.get(ENTITY_LIGHT_1)
+    if new_delay:
+        assert timer is not None
+        assert timer.is_running()
+        assert timer.delay == new_delay
+    else:
+        assert timer is None
+        assert switch.extra_state_attributes["autoreset_time_remaining"] == {}
 
 
 @pytest.mark.parametrize(
-    ("registry_disabled", "unload"),
-    [(False, False), (True, False), (False, True)],
+    ("registry_disabled", "unload", "sibling_delay"),
+    [(False, False, 600), (True, False, 600), (False, True, 600), (False, True, 0)],
 )
 async def test_autoreset_uses_remaining_profile_delay(
     hass,
     cleanup,
     registry_disabled,
     unload,
+    sibling_delay,
 ):
     """Retain a loaded profile's delay even when its switch is off."""
     switch, _ = await setup_lights_and_switch(hass)
@@ -7661,14 +7738,14 @@ async def test_autoreset_uses_remaining_profile_delay(
         {
             CONF_NAME: "other",
             CONF_LIGHTS: [ENTITY_LIGHT_1],
-            CONF_AUTORESET_CONTROL: 600,
+            CONF_AUTORESET_CONTROL: sibling_delay,
         },
     )
     if not registry_disabled:
         await other.async_turn_off()
     manager = switch.manager
     assert manager.auto_reset_manual_control_times.get(ENTITY_LIGHT_1) == (
-        None if registry_disabled else 600
+        None if registry_disabled else sibling_delay or None
     )
 
     async def change_delay(delay):
@@ -7688,14 +7765,14 @@ async def test_autoreset_uses_remaining_profile_delay(
         assert await hass.config_entries.async_unload(switch._config_entry.entry_id)
     else:
         await change_delay(0)
-    if registry_disabled:
+    if registry_disabled or not sibling_delay:
         assert ENTITY_LIGHT_1 not in manager.auto_reset_manual_control_times
         assert ENTITY_LIGHT_1 not in manager.auto_reset_manual_control_timers
     else:
-        assert manager.auto_reset_manual_control_times[ENTITY_LIGHT_1] == 600
+        assert manager.auto_reset_manual_control_times[ENTITY_LIGHT_1] == sibling_delay
         timer = manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
         assert timer.is_running()
-        assert timer.delay == 600
+        assert timer.delay == sibling_delay
 
 
 async def test_proactive_adapting_is_scoped_per_light(hass):
