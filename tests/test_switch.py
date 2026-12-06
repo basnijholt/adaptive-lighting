@@ -136,6 +136,7 @@ from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
     State,
+    callback,
 )
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import area_registry as ar
@@ -152,12 +153,8 @@ from homeassistant.util.color import (
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
 try:
     from pytest_homeassistant.common import MockConfigEntry
-    from pytest_homeassistant.common import (
-        mock_area_registry as mock_ha_area_registry,
-    )
 except ImportError:
     from tests.common import MockConfigEntry
-    from tests.common import mock_area_registry as mock_ha_area_registry
 
 # HA 2026.6 removed the legacy `light: platform: template` YAML format
 # (home-assistant/core#169615); use the modern `template:` format there.
@@ -2813,27 +2810,14 @@ async def test_separate_turn_on_commands(hass, separate_turn_on_commands):
     assert sleep_color_temp != color_temp
 
 
-def mock_area_registry(
-    hass: HomeAssistant,
-) -> ar.AreaRegistry:
-    """Mock the Area Registry."""
-    area = ar.AreaEntry(
-        aliases=set(),
-        floor_id="test-floor",
-        humidity_entity_id=None,
-        icon=None,
-        id="test-area",
-        name="Test Area",
-        picture=None,
-        temperature_entity_id=None,
-    )
-    return mock_ha_area_registry(hass, {area.id: area})
+@pytest.fixture
+def test_area(area_registry: ar.AreaRegistry) -> ar.AreaEntry:
+    """Create a real area without depending on registry internals."""
+    return area_registry.async_create("Test Area")
 
 
-async def test_light_switch_in_specific_area(hass):
+async def test_light_switch_in_specific_area(hass, test_area):
     switch, (light, *_) = await setup_lights_and_switch(hass)
-
-    mock_area_registry(hass)
 
     entity = entity_registry.async_get(hass).async_get_or_create(
         LIGHT_DOMAIN,
@@ -2842,7 +2826,7 @@ async def test_light_switch_in_specific_area(hass):
     )
     entity = entity_registry.async_get(hass).async_update_entity(
         entity.entity_id,
-        area_id="test-area",
+        area_id=test_area.id,
     )
     _LOGGER.debug("test-area entity: %s", entity)
     await hass.services.async_call(
@@ -2927,20 +2911,24 @@ async def test_change_switch_settings_service(hass):
 
 
 @pytest.mark.parametrize("target", ["entity", "area", "device", "all"])
-async def test_change_switch_settings_entity_targets(hass, device_registry, target):
+async def test_change_switch_settings_entity_targets(
+    hass,
+    device_registry,
+    test_area,
+    target,
+):
     """Test settings changes through Home Assistant entity targets."""
     _, switch = await setup_switch(hass, {})
-    mock_area_registry(hass)
     registry_entry = entity_registry.async_get(hass).async_get(switch.entity_id)
     assert registry_entry is not None
     assert registry_entry.device_id is not None
     device_registry.async_update_device(
         registry_entry.device_id,
-        area_id="test-area",
+        area_id=test_area.id,
     )
     service_data = {
         "entity": {ATTR_ENTITY_ID: switch.entity_id},
-        "area": {ATTR_AREA_ID: "test-area"},
+        "area": {ATTR_AREA_ID: test_area.id},
         "device": {ATTR_DEVICE_ID: registry_entry.device_id},
         "all": {ATTR_ENTITY_ID: "all"},
     }[target]
@@ -3863,6 +3851,8 @@ def _track_adaptive_light_calls(hass, *, ours_only=True):
     """Capture commands emitted by Adaptive Lighting at the HA service boundary."""
     calls = []
 
+    # Record the event inline, before the caller can reach the split delay.
+    @callback
     def track(event):
         if (
             event.data["domain"] == LIGHT_DOMAIN
@@ -5632,6 +5622,7 @@ def test_validate_yaml_data_wins_over_stray_options():
 )
 async def test_intercept_preserves_area_target_exclusions(
     hass: HomeAssistant,
+    test_area: ar.AreaEntry,
     service: str,
     explicit: bool,
     managed: bool,
@@ -5639,11 +5630,10 @@ async def test_intercept_preserves_area_target_exclusions(
 ):
     """Area calls exclude hidden/categorized lights; direct calls honor them."""
     await setup_lights(hass)
-    mock_area_registry(hass)
     registry = entity_registry.async_get(hass)
     lights = [ENTITY_LIGHT_1, ENTITY_LIGHT_2, ENTITY_LIGHT_3]
     for light in lights:
-        registry.async_update_entity(light, area_id="test-area")
+        registry.async_update_entity(light, area_id=test_area.id)
     registry.async_update_entity(ENTITY_LIGHT_3, **registry_settings)
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -5667,7 +5657,7 @@ async def test_intercept_preserves_area_target_exclusions(
     )
     assert all(hass.states.get(light).state == STATE_OFF for light in lights)
 
-    target = {ATTR_ENTITY_ID: lights} if explicit else {ATTR_AREA_ID: "test-area"}
+    target = {ATTR_ENTITY_ID: lights} if explicit else {ATTR_AREA_ID: test_area.id}
     await hass.services.async_call(LIGHT_DOMAIN, service, target, blocking=True)
     await hass.async_block_till_done()
 
@@ -5694,6 +5684,7 @@ async def test_intercept_preserves_area_target_exclusions(
 @pytest.mark.parametrize("multi_light_intercept", [False, True])
 async def test_intercept_honors_target_exclude(
     hass: HomeAssistant,
+    test_area: ar.AreaEntry,
     service: str,
     explicit: bool,
     managed: bool,
@@ -5701,11 +5692,10 @@ async def test_intercept_honors_target_exclude(
 ):
     """Lights in a target's `exclude` block stay off when the call is intercepted."""
     await setup_lights(hass)
-    mock_area_registry(hass)
     registry = entity_registry.async_get(hass)
     lights = [ENTITY_LIGHT_1, ENTITY_LIGHT_2, ENTITY_LIGHT_3]
     for light in lights:
-        registry.async_update_entity(light, area_id="test-area")
+        registry.async_update_entity(light, area_id=test_area.id)
     await hass.services.async_call(
         LIGHT_DOMAIN,
         SERVICE_TURN_OFF,
@@ -5746,7 +5736,7 @@ async def test_intercept_honors_target_exclude(
     )
     assert all(hass.states.get(light).state == STATE_OFF for light in lights)
 
-    target = {ATTR_ENTITY_ID: lights} if explicit else {ATTR_AREA_ID: "test-area"}
+    target = {ATTR_ENTITY_ID: lights} if explicit else {ATTR_AREA_ID: test_area.id}
     target["exclude"] = {ATTR_ENTITY_ID: [ENTITY_LIGHT_3]}
     context = Context()
     await hass.services.async_call(
