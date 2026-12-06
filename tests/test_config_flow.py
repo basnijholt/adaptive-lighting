@@ -14,6 +14,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+    CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
@@ -118,6 +119,7 @@ async def test_options(hass):
     advanced_data[CONF_COLOR_TEMP_MODE_TIME_DARK] = 0
     advanced_data[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = 7200
     advanced_data[CONF_EXPAND_LIGHT_GROUPS] = False
+    advanced_data[CONF_DETECT_COLOR_MODE_CHANGES] = False
     advanced_data[CONF_SUNRISE_TIME] = NONE_STR
     advanced_data[CONF_SUNSET_TIME] = NONE_STR
     basic_data = {**BASIC_DATA, "min_brightness": 12}
@@ -147,6 +149,7 @@ async def test_options(hass):
     assert advanced_defaults[CONF_COLOR_TEMP_MODE] == "tanh"
     assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
     assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_LIGHT] == 7200
+    assert advanced_defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
 
 
 async def test_options_schema_has_each_setting_once(hass):
