@@ -32,8 +32,9 @@ refresh group membership or predict targets a disabled profile would use after
 being enabled. It does not create live sensors; existing switch attributes
 remain the interface for automations.
 The reported last adaptation values are the shared manager's latest retained
-value for each attribute. They can come from different commands and do not
-represent one sent command or the current desired state.
+brightness, color, and transition values. Only the latest color target is
+retained. The values can come from different commands and do not represent
+one sent command or the current desired state.
 
 <!-- OUTPUT:END -->
 
@@ -70,6 +71,27 @@ In case lights are suddenly turning on by themselves, this is most likely due to
 To prevent adapting in cases *where the state of the light is suddenly "on" and only adapt if there is an associated `light.turn_on` service call*, set `detect_non_ha_changes: false`.
 
 To keep detecting manual changes to lights that are already on while leaving unmatched `off` to `on` state events unchanged, enable `manual_control_on_external_turn_on`. Matching uses the exact context of the most recently recorded `light.turn_on` call. Some integrations replace or omit that context, so Adaptive Lighting cannot distinguish every physical versus Home Assistant turn-on source.
+
+#### Color-temperature lights incorrectly detected as manually controlled
+
+Some integrations report a requested color temperature as RGB/HS instead of
+reporting the active color-temperature mode. With `detect_non_ha_changes: true`,
+that representation change alone normally counts as manual control, even if the
+reported color is equivalent.
+
+For those lights, set `detect_color_mode_changes: false` in their Adaptive
+Lighting instance's advanced settings. Brightness and meaningful color changes
+are still detected using the existing comparison tolerances; this does **not**
+disable external-change detection. The default is `true`, preserving detection
+of external scenes that change only the color mode. Disabling the option also
+means an intentional mode-only change to an equivalent color is ignored.
+
+This setting applies to the whole instance. Use separate instances for different
+lights; if two instances share a light, a stricter instance can still mark it as
+manually controlled. Changing this setting with
+`adaptive_lighting.change_switch_settings` preserves existing manual-control
+flags. Saving changes in Advanced Settings reloads the entry; restoring an
+enabled switch clears those flags. Neither method corrects inaccurate readback.
 
 #### :signal_strength: WiFi Networks
 

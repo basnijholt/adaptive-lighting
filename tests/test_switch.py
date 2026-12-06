@@ -38,6 +38,9 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_MODE_TIME_DARK,
     CONF_BRIGHTNESS_MODE_TIME_LIGHT,
+    CONF_COLOR_TEMP_MODE,
+    CONF_COLOR_TEMP_MODE_TIME_DARK,
+    CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
@@ -3689,6 +3692,18 @@ async def test_change_switch_settings_service(hass):
     assert switch._sun_light_settings.sunrise_offset.total_seconds() == 0
     await change_switch_settings(**{CONF_SUNRISE_OFFSET: 10})
     assert switch._sun_light_settings.sunrise_offset.total_seconds() == 10
+
+    await change_switch_settings(
+        **{
+            CONF_COLOR_TEMP_MODE: "linear",
+            CONF_COLOR_TEMP_MODE_TIME_DARK: 0,
+            CONF_COLOR_TEMP_MODE_TIME_LIGHT: 7200,
+        },
+    )
+    settings = switch._sun_light_settings
+    assert settings.color_temp_mode == "linear"
+    assert settings.color_temp_mode_time_dark.total_seconds() == 0
+    assert settings.color_temp_mode_time_light.total_seconds() == 7200
 
     # Test changing max brightness
     assert switch._sun_light_settings.max_brightness == 100

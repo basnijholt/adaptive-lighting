@@ -84,6 +84,39 @@ adaptive_lighting:
     brightness_mode_time_light: 3600  # 1 hour
 ```
 
+## Color Temperature Modes
+
+In `default` mode, color temperature follows the sun's position and reaches
+`max_color_temp` at solar noon. With `linear` or `tanh`, the color ramps begin
+`color_temp_mode_time_dark` seconds before sunrise and `color_temp_mode_time_light`
+seconds before sunset. They end `color_temp_mode_time_light` seconds after sunrise
+and `color_temp_mode_time_dark` seconds after sunset.
+
+When the ramps do not overlap, `linear` holds `max_color_temp` between the daylight
+ramps and `min_color_temp` between the nighttime ramps. At the same bounds, `tanh`
+reaches 95% and 5% of the way from `min_color_temp` to `max_color_temp`, respectively,
+and approaches the configured limits farther from the events. Set both durations to
+`0` to switch immediately at sunrise and sunset.
+
+With `adapt_until_sleep`, the ramp hands off to the configured sleep color after
+its dark portion ends and reaches that sleep color at solar midnight. If either
+side of the night is too short for the dark ramp to finish before solar midnight,
+the ramps meet without a separate sleep transition. During midnight sun, the
+default 15-minute dark ramp leaves room for the sleep blend in the unadjusted
+one-hour synthetic night, but a dark ramp of 30 minutes or longer does not.
+
+### Coldest From Two Hours After Sunrise Until Two Hours Before Sunset
+
+```yaml
+adaptive_lighting:
+  - name: "Daylight white"
+    lights:
+      - light.kitchen
+    color_temp_mode: linear
+    color_temp_mode_time_dark: 0
+    color_temp_mode_time_light: 7200  # 2 hours
+```
+
 ## Graphs
 
 These graphs show how brightness changes throughout the day based on calculated values:
