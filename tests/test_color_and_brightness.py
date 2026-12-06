@@ -1,3 +1,4 @@
+import dataclasses
 import datetime as dt
 import zoneinfo
 
@@ -547,3 +548,425 @@ def test_brightness_and_color_on_polar_days(date):
     at_midnight = settings.brightness_and_color(midnight, is_sleep=False)
     assert at_midnight["brightness_pct"] == 30
     assert at_midnight["color_temp_kelvin"] == 2000
+
+
+def _make_color_settings(
+    tzinfo,
+    location,
+    *,
+    color_temp_mode,
+    time_dark=dt.timedelta(0),
+    time_light=dt.timedelta(hours=2),
+    adapt_until_sleep=False,
+):
+    """Build a SunLightSettings for color_temp_mode tests (2700-6500 K)."""
+    return SunLightSettings(
+        name="test",
+        astral_observer=location.observer,
+        adapt_until_sleep=adapt_until_sleep,
+        max_brightness=100,
+        max_color_temp=6500,
+        min_brightness=1,
+        min_color_temp=2700,
+        sleep_brightness=1,
+        sleep_rgb_or_color_temp="color_temp",
+        sleep_color_temp=1000,
+        sleep_rgb_color=(255, 56, 0),
+        sunrise_time=None,
+        min_sunrise_time=None,
+        max_sunrise_time=None,
+        sunset_time=None,
+        min_sunset_time=None,
+        max_sunset_time=None,
+        brightness_mode_time_dark=dt.timedelta(minutes=30),
+        brightness_mode_time_light=dt.timedelta(minutes=30),
+        color_temp_mode=color_temp_mode,
+        color_temp_mode_time_dark=time_dark,
+        color_temp_mode_time_light=time_light,
+        timezone=tzinfo,
+    )
+
+
+def _ct(settings, when):
+    return settings.brightness_and_color(when, is_sleep=False)["color_temp_kelvin"]
+
+
+def test_color_temp_mode_linear_holds_max_between_ramps(tzinfo_and_location):
+    """Linear mode: min at sunrise, max from sunrise+time_light until
+    sunset-time_light, back to min at sunset (time_dark=0).
+    """
+    tzinfo, location = tzinfo_and_location
+    settings = _make_color_settings(tzinfo, location, color_temp_mode="linear")
+    date = dt.datetime(2022, 3, 21, tzinfo=tzinfo)
+    sunrise = settings.sun.sunrise(date)
+    sunset = settings.sun.sunset(date)
+    hour = dt.timedelta(hours=1)
+
+    assert _ct(settings, sunrise) == 2700
+    assert _ct(settings, sunrise + hour) == 4600  # halfway up the 2 h ramp
+    assert _ct(settings, sunrise + 2 * hour) == 6500
+    assert _ct(settings, sunrise + 3 * hour) == 6500
+    assert _ct(settings, sunset - 3 * hour) == 6500
+    assert _ct(settings, sunset - 2 * hour) == 6500
+    assert _ct(settings, sunset - hour) == 4600
+    assert _ct(settings, sunset) == 2700
+    assert _ct(settings, sunset + hour) == 2700
+    assert _ct(settings, sunrise - hour) == 2700
+
+
+def test_color_temp_mode_time_dark_extends_ramp_into_night(tzinfo_and_location):
+    """time_dark moves the warm end of the ramp before sunrise / after sunset."""
+    tzinfo, location = tzinfo_and_location
+    settings = _make_color_settings(
+        tzinfo,
+        location,
+        color_temp_mode="linear",
+        time_dark=dt.timedelta(hours=1),
+        time_light=dt.timedelta(hours=1),
+    )
+    date = dt.datetime(2022, 3, 21, tzinfo=tzinfo)
+    sunrise = settings.sun.sunrise(date)
+    sunset = settings.sun.sunset(date)
+    hour = dt.timedelta(hours=1)
+    assert _ct(settings, sunrise - hour) == 2700
+    assert _ct(settings, sunrise) == 4600
+    assert _ct(settings, sunrise + hour) == 6500
+    assert _ct(settings, sunset - hour) == 6500
+    assert _ct(settings, sunset) == 4600
+    assert _ct(settings, sunset + hour) == 2700
+
+
+def test_color_temp_mode_tanh_is_monotonic_and_holds(tzinfo_and_location):
+    tzinfo, location = tzinfo_and_location
+    settings = _make_color_settings(tzinfo, location, color_temp_mode="tanh")
+    date = dt.datetime(2022, 3, 21, tzinfo=tzinfo)
+    sunrise = settings.sun.sunrise(date)
+    sunset = settings.sun.sunset(date)
+    up = [_ct(settings, sunrise + dt.timedelta(minutes=m)) for m in range(0, 121, 10)]
+    assert up == sorted(up)
+    assert up[0] < 3000  # ~5 % of the range at sunrise
+    assert up[-1] > 6200  # ~95 % of the range at sunrise + time_light
+    assert _ct(settings, sunrise + dt.timedelta(hours=4)) == 6500
+    down = [
+        _ct(settings, sunset - dt.timedelta(minutes=m)) for m in range(120, -1, -10)
+    ]
+    assert down == sorted(down, reverse=True)
+
+
+def test_color_temp_mode_default_is_unchanged(tzinfo_and_location):
+    """Default mode ignores dt: same values as the sun-position curve."""
+    tzinfo, location = tzinfo_and_location
+    settings = _make_color_settings(tzinfo, location, color_temp_mode="default")
+    date = dt.datetime(2022, 3, 21, tzinfo=tzinfo)
+    sunrise = settings.sun.sunrise(date)
+    for minutes in range(-120, 15 * 60, 37):
+        when = sunrise + dt.timedelta(minutes=minutes)
+        pos = settings.sun.sun_position(when)
+        assert _ct(settings, when) == settings.color_temp_kelvin(pos)
+
+
+def test_color_temp_mode_adapt_until_sleep_at_night(tzinfo_and_location):
+    """After the ramp has reached min_color_temp, adapt_until_sleep still
+    walks toward sleep_color_temp at night, as in default mode.
+    """
+    tzinfo, location = tzinfo_and_location
+    linear = _make_color_settings(
+        tzinfo,
+        location,
+        color_temp_mode="linear",
+        adapt_until_sleep=True,
+    )
+    default = _make_color_settings(
+        tzinfo,
+        location,
+        color_temp_mode="default",
+        adapt_until_sleep=True,
+    )
+    date = dt.datetime(2022, 3, 21, tzinfo=tzinfo)
+    sunset = linear.sun.sunset(date)
+    for hours in (1, 3, 5):
+        when = sunset + dt.timedelta(hours=hours)
+        assert _ct(linear, when) == _ct(default, when)
+        assert _ct(linear, when) < 2700
+
+
+def _fixed_day_settings(color_temp_mode, dark, light, *, rgb=False):
+    """Fixed sunrise 06:00 / sunset 18:00, adapt_until_sleep on, sleep 1000 K."""
+    location = Location(LocationInfo("n", "r", "UTC", 52.0, 4.9))
+    return SunLightSettings(
+        name="test",
+        astral_observer=location.observer,
+        adapt_until_sleep=True,
+        max_brightness=100,
+        max_color_temp=6500,
+        min_brightness=1,
+        min_color_temp=2700,
+        sleep_brightness=1,
+        sleep_rgb_or_color_temp="rgb_color" if rgb else "color_temp",
+        sleep_color_temp=1000,
+        sleep_rgb_color=(255, 56, 0),
+        sunrise_time=dt.time(6),
+        min_sunrise_time=None,
+        max_sunrise_time=None,
+        sunset_time=dt.time(18),
+        min_sunset_time=None,
+        max_sunset_time=None,
+        brightness_mode_time_dark=dt.timedelta(minutes=30),
+        brightness_mode_time_light=dt.timedelta(minutes=30),
+        color_temp_mode=color_temp_mode,
+        color_temp_mode_time_dark=dt.timedelta(seconds=dark),
+        color_temp_mode_time_light=dt.timedelta(seconds=light),
+        timezone=dt.UTC,
+    )
+
+
+_DAY = dt.datetime(2022, 3, 21, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize(
+    ("color_temp_mode", "dark", "rgb"),
+    [
+        ("linear", 3600, False),
+        ("tanh", 900, False),
+        ("linear", 3600, True),
+        ("tanh", 900, True),
+        ("linear", 0, False),
+    ],
+)
+def test_color_temp_mode_evening_and_morning_have_no_jumps(color_temp_mode, dark, rgb):
+    """Sampled every minute from 16:00 to 08:00: no step in color temperature or
+    RGB, including where the dark ramp hands over to the night curve.
+    """
+    settings = _fixed_day_settings(color_temp_mode, dark, 3600, rgb=rgb)
+    prev = None
+    for minute in range(16 * 60, 32 * 60):
+        cur = settings.brightness_and_color(
+            _DAY + dt.timedelta(minutes=minute),
+            is_sleep=False,
+        )
+        if prev is not None:
+            assert abs(cur["color_temp_kelvin"] - prev["color_temp_kelvin"]) <= 100
+            assert (
+                max(
+                    abs(a - b)
+                    for a, b in zip(cur["rgb_color"], prev["rgb_color"], strict=True)
+                )
+                <= 10
+            )
+        prev = cur
+
+
+def test_color_temp_mode_rgb_follows_ramp_after_sunset():
+    """During the dark ramp the RGB sleep blend must not kick in yet."""
+    settings = _fixed_day_settings("linear", 3600, 3600, rgb=True)
+    during = settings.brightness_and_color(
+        _DAY + dt.timedelta(hours=18, minutes=30),
+        is_sleep=False,
+    )
+    assert not during["force_rgb_color"]
+    after = settings.brightness_and_color(_DAY + dt.timedelta(hours=20), is_sleep=False)
+    assert after["force_rgb_color"]
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+def test_zero_ramp_durations_switch_at_the_event(mode):
+    """Both durations zero used to divide by zero; now it is a step at the event."""
+    settings = _fixed_day_settings(mode, 0, 0)
+    settings = dataclasses.replace(
+        settings,
+        adapt_until_sleep=False,
+        brightness_mode=mode,
+        brightness_mode_time_dark=dt.timedelta(0),
+        brightness_mode_time_light=dt.timedelta(0),
+    )
+    for hour, before, at_event in (
+        (6, (2700, 1), (6500, 100)),
+        (18, (6500, 100), (2700, 1)),
+    ):
+        event = _DAY.replace(hour=hour)
+        for when, expected in (
+            (event - dt.timedelta(seconds=1), before),
+            (event, at_event),
+        ):
+            result = settings.brightness_and_color(when, is_sleep=False)
+            assert (result["color_temp_kelvin"], result["brightness_pct"]) == expected
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+@pytest.mark.parametrize("sleep_temp", [1000, 3200])
+def test_color_modes_reach_sleep_color_at_midnight(mode, sleep_temp):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600, rgb=True),
+        sleep_color_temp=sleep_temp,
+        sleep_rgb_color=(51, 84, 203),
+    )
+    result = settings.brightness_and_color(_DAY + dt.timedelta(days=1), is_sleep=False)
+    assert result["color_temp_kelvin"] == sleep_temp
+    assert result["rgb_color"] == settings.sleep_rgb_color
+    assert result["force_rgb_color"]
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+def test_color_temp_ramp_with_equal_min_and_max(mode):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        min_color_temp=2701,
+        max_color_temp=2701,
+        sleep_color_temp=3202,
+    )
+    assert _ct(settings, _DAY.replace(hour=6)) == 2701
+    assert _ct(settings, _DAY + dt.timedelta(days=1)) == 3202
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+@pytest.mark.parametrize(("minimum", "maximum"), [(2701, 2704), (2704, 2701)])
+def test_color_temp_rounding_respects_ramp_bounds(mode, minimum, maximum):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        adapt_until_sleep=False,
+        min_color_temp=minimum,
+        max_color_temp=maximum,
+    )
+    start = _DAY.replace(hour=5, minute=45)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(76)]
+    assert all(2701 <= value <= 2704 for value in temperatures)
+    assert temperatures == sorted(temperatures, reverse=minimum > maximum)
+
+
+def test_color_temp_rounding_respects_sleep_blend_bounds():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 900, 3600),
+        min_color_temp=2701,
+        max_color_temp=2701,
+        sleep_color_temp=2704,
+    )
+    start = _DAY.replace(hour=18, minute=15)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(346)]
+    assert temperatures == sorted(temperatures)
+    assert temperatures[0] == 2701
+    assert temperatures[-1] == 2704
+
+
+def test_tanh_sleep_transition_moves_directly_toward_higher_sleep_temperature():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 3600, 3600),
+        sleep_color_temp=3000,
+    )
+    start = _DAY.replace(hour=19)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(301)]
+    assert temperatures[0] == 2890
+    assert temperatures == sorted(temperatures)
+    assert temperatures[-1] == 3000
+
+
+def test_tanh_sleep_blend_matches_the_rounded_ramp_endpoint():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 900, 3600, rgb=True),
+        max_color_temp=6475,
+    )
+    dusk = _DAY.replace(hour=18, minute=15)
+    dawn = _DAY.replace(hour=5, minute=45)
+    second = dt.timedelta(seconds=1)
+    for ramp, blend in ((dusk, dusk + second), (dawn, dawn - second)):
+        at_ramp = settings.brightness_and_color(ramp, is_sleep=False)
+        at_blend = settings.brightness_and_color(blend, is_sleep=False)
+        assert at_ramp["color_temp_kelvin"] == at_blend["color_temp_kelvin"] == 2890
+        assert at_ramp["rgb_color"] == at_blend["rgb_color"]
+        assert not at_ramp["force_rgb_color"]
+        assert at_blend["force_rgb_color"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [("default", 2000), ("linear", 5500), ("tanh", 5500)],
+)
+def test_color_mode_with_sunset_after_solar_midnight(mode, expected):
+    settings = dataclasses.replace(
+        _make_color_settings(
+            zoneinfo.ZoneInfo(TROMSO.timezone),
+            TROMSO,
+            color_temp_mode=mode,
+            time_dark=dt.timedelta(minutes=15),
+            time_light=dt.timedelta(hours=1),
+        ),
+        min_color_temp=2000,
+        max_color_temp=5500,
+        sunset_offset=dt.timedelta(hours=1),
+    )
+    when = dt.datetime(2026, 5, 15, 12, tzinfo=dt.UTC)
+    assert _ct(settings, when) == expected
+
+    if mode != "default":
+        # This sunset-to-sunrise interval contains no solar midnight to blend toward.
+        night = when.replace(hour=23, minute=5)
+        adapted = dataclasses.replace(settings, adapt_until_sleep=True)
+        assert _ct(adapted, night) == _ct(settings, night)
+
+        # The May 17 and 18 daylight intervals overlap. Neither the old
+        # midpoint switches nor the inner rise/set should change the color.
+        for day in range(16, 20):
+            assert _ct(settings, when.replace(day=day)) == 5500
+        for midpoint in (
+            when.replace(day=17, hour=11, minute=8, second=59),
+            when.replace(day=18, hour=11, minute=0, second=5),
+        ):
+            for seconds in (-1, 0, 1):
+                assert _ct(settings, midpoint + dt.timedelta(seconds=seconds)) == 5500
+        assert _ct(settings, settings.sun.sunrise(when.date().replace(day=18))) == 5500
+        assert _ct(settings, settings.sun.sunset(when.date().replace(day=17))) == 5500
+        assert _ct(settings, when.replace(day=18, hour=22, minute=55)) < 2200
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Etc/GMT+12"])
+def test_color_modes_with_fixed_times_at_extreme_utc_offsets(mode, zone):
+    reference = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        sunset_time=dt.time(13),
+    )
+    timezone = zoneinfo.ZoneInfo(zone)
+    settings = dataclasses.replace(reference, timezone=timezone)
+    for hour in (13, 5, 21):
+        utc_wall_time = _DAY.replace(hour=hour, minute=30)
+        local_time = utc_wall_time.replace(tzinfo=timezone)
+        assert _ct(settings, local_time.astimezone(dt.UTC)) == _ct(
+            reference,
+            utc_wall_time,
+        )
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+def test_color_mode_with_fixed_day_crossing_midnight(mode):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        sunrise_time=dt.time(23),
+        sunset_time=dt.time(8),
+        adapt_until_sleep=False,
+    )
+    assert _ct(settings, _DAY.replace(hour=3)) == settings.max_color_temp
+    assert _ct(settings, _DAY.replace(hour=15)) == settings.min_color_temp
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+@pytest.mark.parametrize("date", [POLAR_NIGHT_DATE, MIDNIGHT_SUN_DATE])
+def test_overlapping_color_ramps_join_on_asymmetric_polar_days(mode, date):
+    winter = date == POLAR_NIGHT_DATE
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 1500, 3600, rgb=True),
+        astral_observer=TROMSO.observer,
+        sunrise_time=None,
+        sunset_time=None,
+        sunrise_offset=dt.timedelta(minutes=10 if winter else -10),
+    )
+    noon, midnight = settings.sun.noon_and_midnight(
+        dt.datetime.combine(date, dt.time(), dt.UTC),
+    )
+    anchor = noon if winter else midnight
+    before = settings.brightness_and_color(
+        anchor - dt.timedelta(seconds=1),
+        is_sleep=False,
+    )
+    after = settings.brightness_and_color(anchor, is_sleep=False)
+    assert abs(after["color_temp_kelvin"] - before["color_temp_kelvin"]) <= 5
+    assert not before["force_rgb_color"]
+    assert not after["force_rgb_color"]
