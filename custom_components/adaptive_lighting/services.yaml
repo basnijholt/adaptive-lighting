@@ -109,6 +109,34 @@ change_switch_settings:
       example: 5500
       selector:
         text: null
+    color_temp_mode:
+      description: Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset, approaching `max_color_temp` between the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️
+      required: false
+      example: default
+      selector:
+        select:
+          options:
+          - default
+          - linear
+          - tanh
+    color_temp_mode_time_dark:
+      description: (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature before sunrise/after sunset. 🌡️
+      required: false
+      example: 900
+      selector:
+        number:
+          min: 0
+          mode: box
+          unit_of_measurement: s
+    color_temp_mode_time_light:
+      description: (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature after sunrise/before sunset. 🌡️
+      required: false
+      example: 3600
+      selector:
+        number:
+          min: 0
+          mode: box
+          unit_of_measurement: s
     min_brightness:
       description: Minimum brightness percentage. 💡
       required: false

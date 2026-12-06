@@ -101,7 +101,7 @@
               "brightness_mode": "Brightness mode to use. Possible values are `default`, `linear`, and `tanh` (uses `brightness_mode_time_dark` and `brightness_mode_time_light`). 📈",
               "brightness_mode_time_dark": "(Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness before/after sunrise/sunset. 📈📉",
               "brightness_mode_time_light": "(Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness after/before sunrise/sunset. 📈📉.",
-              "color_temp_mode": "Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset and hold `max_color_temp` in between (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️",
+              "color_temp_mode": "Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset, approaching `max_color_temp` between the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️",
               "color_temp_mode_time_dark": "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature before sunrise/after sunset. 🌡️",
               "color_temp_mode_time_light": "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature after sunrise/before sunset. 🌡️",
               "take_over_control_mode": "The adaptation pausing mode when other sources change brightness and/or color of lights. `pause_all` always pauses both brightness and color adaptation. `pause_changed` pauses the adaptation of only the changed attributes and continues adapting unchanged attributes, e.g., continues color adaptation when only brightness was changed.",
@@ -198,6 +198,18 @@
         "max_color_temp": {
           "description": "Coldest color temperature in Kelvin. ❄️",
           "name": "max_color_temp"
+        },
+        "color_temp_mode": {
+          "description": "Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset, approaching `max_color_temp` between the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️",
+          "name": "color_temp_mode"
+        },
+        "color_temp_mode_time_dark": {
+          "description": "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature before sunrise/after sunset. 🌡️",
+          "name": "color_temp_mode_time_dark"
+        },
+        "color_temp_mode_time_light": {
+          "description": "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature after sunrise/before sunset. 🌡️",
+          "name": "color_temp_mode_time_light"
         },
         "min_brightness": {
           "description": "Minimum brightness percentage. 💡",

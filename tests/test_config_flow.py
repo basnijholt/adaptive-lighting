@@ -11,6 +11,9 @@ except ImportError:
     from voluptuous_serialize import convert as to_field_list
 from homeassistant.components.adaptive_lighting.const import (
     BASIC_OPTIONS,
+    CONF_COLOR_TEMP_MODE,
+    CONF_COLOR_TEMP_MODE_TIME_DARK,
+    CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
@@ -111,6 +114,9 @@ async def test_options(hass):
     # Build input with advanced options nested in "advanced" section
     advanced_data = ADVANCED_DATA.copy()
     advanced_data[CONF_INITIAL_TRANSITION] = 23
+    advanced_data[CONF_COLOR_TEMP_MODE] = "tanh"
+    advanced_data[CONF_COLOR_TEMP_MODE_TIME_DARK] = 0
+    advanced_data[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = 7200
     advanced_data[CONF_EXPAND_LIGHT_GROUPS] = False
     advanced_data[CONF_SUNRISE_TIME] = NONE_STR
     advanced_data[CONF_SUNSET_TIME] = NONE_STR
@@ -136,10 +142,11 @@ async def test_options(hass):
     # of the sectioned form.
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-    assert (
-        _schema_defaults(_advanced_section(result).schema)[CONF_INITIAL_TRANSITION]
-        == 23
-    )
+    advanced_defaults = _schema_defaults(_advanced_section(result).schema)
+    assert advanced_defaults[CONF_INITIAL_TRANSITION] == 23
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE] == "tanh"
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_LIGHT] == 7200
 
 
 async def test_options_schema_has_each_setting_once(hass):

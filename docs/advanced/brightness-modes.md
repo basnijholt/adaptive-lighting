@@ -86,13 +86,23 @@ adaptive_lighting:
 
 ## Color Temperature Modes
 
-`color_temp_mode` applies the same `linear` / `tanh` ramps to color temperature, using
-`color_temp_mode_time_dark` and `color_temp_mode_time_light`. In `default` mode the color
-temperature follows the sun's position and only reaches `max_color_temp` at solar noon;
-with a ramp mode it reaches `max_color_temp` at `sunrise + color_temp_mode_time_light`,
-holds it until `sunset - color_temp_mode_time_light`, and returns to `min_color_temp` by
-`sunset + color_temp_mode_time_dark`. With `adapt_until_sleep`, the night-time walk toward
-`sleep_color_temp` starts once the ramp has reached `min_color_temp`.
+In `default` mode, color temperature follows the sun's position and reaches
+`max_color_temp` at solar noon. With `linear` or `tanh`, the color ramps begin
+`color_temp_mode_time_dark` seconds before sunrise and `color_temp_mode_time_light`
+seconds before sunset. They end `color_temp_mode_time_light` seconds after sunrise
+and `color_temp_mode_time_dark` seconds after sunset.
+
+When the ramps do not overlap, `linear` holds `max_color_temp` between the daylight
+ramps and `min_color_temp` between the nighttime ramps. At the same bounds, `tanh`
+reaches 95% and 5% of the way from `min_color_temp` to `max_color_temp`, respectively,
+and approaches the configured limits farther from the events. Set both durations to
+`0` to switch immediately at sunrise and sunset.
+
+With `adapt_until_sleep`, the ramp hands off to the configured sleep color after
+its dark portion ends and reaches that sleep color at solar midnight. If either
+side of the night is too short for the dark ramp to finish before solar midnight,
+the ramps meet without a separate sleep transition. The same applies to the short
+synthetic night used during midnight sun.
 
 ### Coldest From Two Hours After Sunrise Until Two Hours Before Sunset
 

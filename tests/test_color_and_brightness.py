@@ -723,15 +723,6 @@ def _fixed_day_settings(color_temp_mode, dark, light, *, rgb=False):
 _DAY = dt.datetime(2022, 3, 21, tzinfo=dt.UTC)
 
 
-@pytest.mark.parametrize("color_temp_mode", ["linear", "tanh"])
-def test_color_temp_mode_reaches_sleep_color_temp_at_midnight(color_temp_mode):
-    """The night handoff is by time, so a tanh ramp (which never reaches
-    min_color_temp exactly) still walks to sleep_color_temp.
-    """
-    settings = _fixed_day_settings(color_temp_mode, 900, 3600)
-    assert _ct(settings, _DAY + dt.timedelta(hours=24)) == 1000
-
-
 @pytest.mark.parametrize(
     ("color_temp_mode", "dark", "rgb"),
     [
@@ -788,7 +779,77 @@ def test_zero_ramp_durations_switch_at_the_event(mode):
         brightness_mode_time_dark=dt.timedelta(0),
         brightness_mode_time_light=dt.timedelta(0),
     )
-    noon = settings.brightness_and_color(_DAY + dt.timedelta(hours=12), is_sleep=False)
-    night = settings.brightness_and_color(_DAY + dt.timedelta(hours=22), is_sleep=False)
-    assert (noon["color_temp_kelvin"], noon["brightness_pct"]) == (6500, 100)
-    assert (night["color_temp_kelvin"], night["brightness_pct"]) == (2700, 1)
+    for hour, before, at_event in (
+        (6, (2700, 1), (6500, 100)),
+        (18, (6500, 100), (2700, 1)),
+    ):
+        event = _DAY.replace(hour=hour)
+        for when, expected in (
+            (event - dt.timedelta(seconds=1), before),
+            (event, at_event),
+        ):
+            result = settings.brightness_and_color(when, is_sleep=False)
+            assert (result["color_temp_kelvin"], result["brightness_pct"]) == expected
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+@pytest.mark.parametrize("sleep_temp", [1000, 3200])
+def test_color_modes_reach_sleep_color_at_midnight(mode, sleep_temp):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600, rgb=True),
+        sleep_color_temp=sleep_temp,
+        sleep_rgb_color=(51, 84, 203),
+    )
+    result = settings.brightness_and_color(_DAY + dt.timedelta(days=1), is_sleep=False)
+    assert result["color_temp_kelvin"] == sleep_temp
+    assert result["rgb_color"] == settings.sleep_rgb_color
+    assert result["force_rgb_color"]
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+def test_color_temp_ramp_with_equal_min_and_max(mode):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        min_color_temp=2701,
+        max_color_temp=2701,
+        sleep_color_temp=3202,
+    )
+    assert _ct(settings, _DAY.replace(hour=6)) == 2701
+    assert _ct(settings, _DAY + dt.timedelta(days=1)) == 3202
+
+
+def test_tanh_sleep_transition_moves_directly_toward_higher_sleep_temperature():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 3600, 3600),
+        sleep_color_temp=3000,
+    )
+    start = _DAY.replace(hour=19)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(301)]
+    assert temperatures[0] == 2890
+    assert temperatures == sorted(temperatures)
+    assert temperatures[-1] == 3000
+
+
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+@pytest.mark.parametrize("date", [POLAR_NIGHT_DATE, MIDNIGHT_SUN_DATE])
+def test_overlapping_color_ramps_join_on_asymmetric_polar_days(mode, date):
+    winter = date == POLAR_NIGHT_DATE
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 1500, 3600, rgb=True),
+        astral_observer=TROMSO.observer,
+        sunrise_time=None,
+        sunset_time=None,
+        sunrise_offset=dt.timedelta(minutes=10 if winter else -10),
+    )
+    noon, midnight = settings.sun.noon_and_midnight(
+        dt.datetime.combine(date, dt.time(), dt.UTC),
+    )
+    anchor = noon if winter else midnight
+    before = settings.brightness_and_color(
+        anchor - dt.timedelta(seconds=1),
+        is_sleep=False,
+    )
+    after = settings.brightness_and_color(anchor, is_sleep=False)
+    assert abs(after["color_temp_kelvin"] - before["color_temp_kelvin"]) <= 5
+    assert not before["force_rgb_color"]
+    assert not after["force_rgb_color"]

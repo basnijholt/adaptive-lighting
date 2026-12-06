@@ -210,8 +210,8 @@ CONF_COLOR_TEMP_MODE, DEFAULT_COLOR_TEMP_MODE = "color_temp_mode", "default"
 DOCS[CONF_COLOR_TEMP_MODE] = (
     "Color temperature mode to use. `default` follows the sun's position (coldest only "
     "at solar noon); `linear` and `tanh` ramp between `min_color_temp` and "
-    "`max_color_temp` around sunrise/sunset and hold `max_color_temp` in between "
-    "(uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️"
+    "`max_color_temp` around sunrise/sunset, approaching `max_color_temp` between "
+    "the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️"
 )
 CONF_COLOR_TEMP_MODE_TIME_DARK, DEFAULT_COLOR_TEMP_MODE_TIME_DARK = (
     "color_temp_mode_time_dark",
@@ -518,8 +518,8 @@ EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
     CONF_MAX_SUNSET_TIME: (cv.time, str),
     CONF_BRIGHTNESS_MODE_TIME_LIGHT: (cv.time_period, timedelta_as_int),
     CONF_BRIGHTNESS_MODE_TIME_DARK: (cv.time_period, timedelta_as_int),
-    CONF_COLOR_TEMP_MODE_TIME_LIGHT: (cv.time_period, timedelta_as_int),
-    CONF_COLOR_TEMP_MODE_TIME_DARK: (cv.time_period, timedelta_as_int),
+    CONF_COLOR_TEMP_MODE_TIME_LIGHT: (cv.positive_time_period, timedelta_as_int),
+    CONF_COLOR_TEMP_MODE_TIME_DARK: (cv.positive_time_period, timedelta_as_int),
 }
 
 
