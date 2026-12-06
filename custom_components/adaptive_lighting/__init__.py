@@ -8,7 +8,7 @@ import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_SOURCE, MAJOR_VERSION, MINOR_VERSION, Platform
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import service
 
 from .const import (
@@ -60,15 +60,6 @@ CONFIG_SCHEMA = vol.Schema(
 )
 
 
-async def reload_configuration_yaml(event: Event) -> None:
-    """Reload configuration.yaml."""
-    hass: HomeAssistant | None = event.data.get("hass")
-    if hass is not None:
-        await hass.services.async_call("homeassistant", "check_config", {})
-    else:
-        _LOGGER.error("HomeAssistant instance not found in event data.")
-
-
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Import integration from config."""
     hass.services.async_register(
@@ -118,10 +109,6 @@ async def async_setup_entry(
     """Set up the component."""
     data = hass.data.setdefault(DOMAIN, {})
 
-    # This will reload any changes the user made to any YAML configurations.
-    # Called during 'quick reload' or hass.reload_config_entry
-    hass.bus.async_listen("hass.config.entry_updated", reload_configuration_yaml)
-
     undo_listener = config_entry.add_update_listener(async_update_options)
     data[config_entry.entry_id] = {UNDO_UPDATE_LISTENER: undo_listener}
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
@@ -143,17 +130,20 @@ async def async_unload_entry(
         config_entry,
         "switch",
     )
-    data = hass.data[DOMAIN]
-    data[config_entry.entry_id][UNDO_UPDATE_LISTENER]()
-    if unload_ok:
-        data.pop(config_entry.entry_id)
+    if not unload_ok:
+        return False
 
-    if len(data) == 1 and ATTR_ADAPTIVE_LIGHTING_MANAGER in data:
-        # no more config_entries
+    data = hass.data[DOMAIN]
+    data.pop(config_entry.entry_id)[UNDO_UPDATE_LISTENER]()
+
+    # Keys that are not config entries; "__yaml__" must outlive the entries so
+    # a later reload can tell imported YAML switches from deleted ones.
+    non_entry_keys = {ATTR_ADAPTIVE_LIGHTING_MANAGER, "__yaml__"}
+    if ATTR_ADAPTIVE_LIGHTING_MANAGER in data and data.keys() <= non_entry_keys:
         manager = data.pop(ATTR_ADAPTIVE_LIGHTING_MANAGER)
         manager.disable()
 
     if not data:
         hass.data.pop(DOMAIN)
 
-    return _entry_result(ok=unload_ok)
+    return _entry_result(ok=True)
