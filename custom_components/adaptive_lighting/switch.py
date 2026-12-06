@@ -148,6 +148,7 @@ from .const import (
     CONF_TRANSITION,
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
+    DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DOMAIN,
     EXTRA_VALIDATION,
     ICON_BRIGHTNESS,
@@ -176,7 +177,7 @@ from .helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine, Iterable
+    from collections.abc import Callable, Coroutine, Iterable, Mapping
     from typing import TypedDict
 
     from homeassistant.config_entries import ConfigEntry
@@ -746,7 +747,7 @@ def _supported_features(hass: HomeAssistant, light: str) -> set[str]:
 
 # All comparisons should be done with RGB since
 # converting anything to color temp is inaccurate.
-def _convert_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
+def _convert_attributes(attributes: Mapping[str, Any]) -> Mapping[str, Any]:
     if ATTR_RGB_COLOR in attributes:
         return attributes
 
@@ -757,18 +758,18 @@ def _convert_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
         rgb = color_xy_to_RGB(*color)
 
     if rgb is not None:
-        attributes[ATTR_RGB_COLOR] = rgb
         _LOGGER.debug("Converted attributes %s to rgb %s", attributes, rgb)
-    else:
-        _LOGGER.debug("No suitable color conversion found for %s", attributes)
+        # State.attributes is read-only; don't alter the original color representation.
+        return {**attributes, ATTR_RGB_COLOR: rgb}
 
+    _LOGGER.debug("No suitable color conversion found for %s", attributes)
     return attributes
 
 
 def _add_missing_attributes(
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     if not any(
         attr in old_attributes and attr in new_attributes
         for attr in [ATTR_COLOR_TEMP_KELVIN, ATTR_RGB_COLOR]
@@ -781,8 +782,8 @@ def _add_missing_attributes(
 
 def _has_color_mode_changed(
     light: str,
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
     context: Context,
 ) -> bool:
     """Check if the light's color mode changed (e.g., color_temp to RGB or vice versa).
@@ -846,11 +847,11 @@ def _same_reported_color(before: State, after: State) -> bool:
 
 def _attributes_have_changed(
     light: str,
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
     context: Context,
     *,
-    detect_color_mode_changes: bool = True,
+    detect_color_mode_changes: bool = DEFAULT_DETECT_COLOR_MODE_CHANGES,
 ) -> LightControlAttributes:
     # 2023-11-19: HA core no longer removes light domain attributes when off
     # so we must protect for `None` here
@@ -1005,7 +1006,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._current_settings = data
 
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
-        self._detect_color_mode_changes = data[CONF_DETECT_COLOR_MODE_CHANGES]
         self._include_config_in_attributes = data[CONF_INCLUDE_CONFIG_IN_ATTRIBUTES]
         self._config: dict[str, Any] = {}
         if self._include_config_in_attributes:
@@ -1042,6 +1042,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             data[CONF_TAKE_OVER_CONTROL_MODE],
         )
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
+        self._detect_color_mode_changes = data[CONF_DETECT_COLOR_MODE_CHANGES]
         self._adapt_only_on_bare_turn_on = data[CONF_ADAPT_ONLY_ON_BARE_TURN_ON]
         self._manual_control_on_external_turn_on = data[
             CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
@@ -3302,7 +3303,7 @@ class AdaptiveLightingManager:
                 else last_service_data
             )
             changed_attributes |= attribute & _attributes_have_changed(
-                old_attributes=dict(old_attributes),
+                old_attributes=old_attributes,
                 new_attributes=refreshed_state.attributes,
                 light=light,
                 context=context,

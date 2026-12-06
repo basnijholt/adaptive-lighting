@@ -1,6 +1,6 @@
 """Reported-mode policy must not disable meaningful external-change detection."""
 
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
@@ -12,7 +12,6 @@ from homeassistant.components.adaptive_lighting.const import (
     SERVICE_CHANGE_SWITCH_SETTINGS,
 )
 from homeassistant.components.adaptive_lighting.switch import (
-    AdaptiveLightingManager,
     _attributes_have_changed,
     validate,
 )
@@ -21,10 +20,11 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
 )
+from homeassistant.const import STATE_ON
 from homeassistant.core import Context
 from homeassistant.util.color import color_temperature_to_rgb
 
-from .test_switch import setup_lights_and_switch
+from .test_switch import ENTITY_LIGHT_1, setup_lights_and_switch
 
 
 @pytest.mark.parametrize("kelvin", [2000, 2700, 4000, 6500])
@@ -39,15 +39,15 @@ def test_equivalent_color_readback(kelvin, reverse):
     # Existing behavior, including Hue scene mode changes, is the default.
     assert _attributes_have_changed(
         "light.test",
-        old.copy(),
-        new.copy(),
+        old,
+        new,
         Context(),
     ) == (LightControlAttributes.COLOR)
     assert (
         _attributes_have_changed(
             "light.test",
-            old.copy(),
-            new.copy(),
+            old,
+            new,
             Context(),
             detect_color_mode_changes=False,
         )
@@ -92,15 +92,15 @@ def test_observed_homekit_readback():
     new = {ATTR_BRIGHTNESS: 114.75, ATTR_RGB_COLOR: (255, 142, 28)}
     assert _attributes_have_changed(
         "light.test",
-        old.copy(),
-        new.copy(),
+        old,
+        new,
         Context(),
     ) == (LightControlAttributes.COLOR)
     assert (
         _attributes_have_changed(
             "light.test",
-            old.copy(),
-            new.copy(),
+            old,
+            new,
             Context(),
             detect_color_mode_changes=False,
         )
@@ -128,29 +128,49 @@ async def test_runtime_service_changes_comparison_policy(hass):
     assert switch._detect_color_mode_changes is True
 
 
-@pytest.mark.parametrize("detect_mode", [True, False])
-async def test_manager_uses_color_mode_policy(hass, detect_mode):
-    """Exercise the polling path, not just the comparison helper."""
-    light = "light.test"
-    hass.states.async_set(
-        light,
-        "on",
-        {ATTR_BRIGHTNESS: 128, ATTR_RGB_COLOR: color_temperature_to_rgb(4000)},
-    )
-    manager = AdaptiveLightingManager(hass)
+@pytest.mark.parametrize(
+    ("detect_mode", "kelvin", "brightness", "expected"),
+    [
+        (True, 4000, 128, LightControlAttributes.COLOR),
+        (False, 4000, 128, LightControlAttributes.NONE),
+        (False, 2000, 128, LightControlAttributes.COLOR),
+        (False, 4000, 255, LightControlAttributes.BRIGHTNESS),
+    ],
+)
+async def test_runtime_color_mode_policy_controls_polling(
+    hass,
+    detect_mode,
+    kelvin,
+    brightness,
+    expected,
+):
+    """Poll real HA state after changing the active switch's policy."""
+    switch, _ = await setup_lights_and_switch(hass)
+    if not detect_mode:
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CHANGE_SWITCH_SETTINGS,
+            {"entity_id": switch.entity_id, CONF_DETECT_COLOR_MODE_CHANGES: False},
+            blocking=True,
+        )
+
+    manager = switch.manager
+    light = ENTITY_LIGHT_1
     manager.last_service_data[light] = {
         ATTR_BRIGHTNESS: 128,
-        ATTR_COLOR_TEMP_KELVIN: 4000,
+        ATTR_RGB_COLOR: color_temperature_to_rgb(4000),
     }
-    switch = Mock(_detect_non_ha_changes=True, _detect_color_mode_changes=detect_mode)
-    try:
-        with patch(
-            "homeassistant.components.adaptive_lighting.switch.async_update_entity",
-            new_callable=AsyncMock,
-        ):
-            changed = await manager.significant_change(switch, light, Context())
-        assert changed == (
-            LightControlAttributes.COLOR if detect_mode else LightControlAttributes.NONE
+    reported = {ATTR_BRIGHTNESS: brightness, ATTR_COLOR_TEMP_KELVIN: kelvin}
+    hass.states.async_set(light, STATE_ON, reported)
+    with patch(
+        "homeassistant.components.adaptive_lighting.switch.async_update_entity",
+        new_callable=AsyncMock,
+    ):
+        await manager.update_manually_controlled_from_untracked_change(
+            switch,
+            light,
+            force=False,
+            context=Context(),
         )
-    finally:
-        manager.disable()
+    assert manager.get_manual_control_attributes(light) == expected
+    assert hass.states.get(light).attributes == reported
