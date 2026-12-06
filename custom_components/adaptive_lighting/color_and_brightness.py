@@ -483,20 +483,18 @@ class SunLightSettings:
             else:
                 base_ct, fraction = self._color_ramp_and_night_fraction(dt)
                 ct = base_ct
+                bounds = self.min_color_temp, self.max_color_temp
                 if fraction is not None:
                     ct = (
                         self.sleep_color_temp
                         + (base_ct - self.sleep_color_temp) * fraction
                     )
+                    bounds = round(base_ct), self.sleep_color_temp
                     if self.sleep_rgb_or_color_temp == "rgb_color":
                         night_rgb = base_ct, 1 - fraction
-                # Preserve the configured endpoints while rounding intermediate values.
-                color_temp_kelvin = (
-                    round(ct)
-                    if ct
-                    in (self.min_color_temp, self.max_color_temp, self.sleep_color_temp)
-                    else 5 * round(ct / 5)
-                )
+                # Round intermediate values without overshooting either endpoint.
+                kelvin = round(ct) if ct in bounds else 5 * round(ct / 5)
+                color_temp_kelvin = int(clamp(kelvin, *bounds))
             if night_rgb is not None:
                 base_ct, progress = night_rgb
                 rgb_color = lerp_color_hsv(

@@ -818,6 +818,35 @@ def test_color_temp_ramp_with_equal_min_and_max(mode):
     assert _ct(settings, _DAY + dt.timedelta(days=1)) == 3202
 
 
+@pytest.mark.parametrize("mode", ["linear", "tanh"])
+@pytest.mark.parametrize(("minimum", "maximum"), [(2701, 2704), (2704, 2701)])
+def test_color_temp_rounding_respects_ramp_bounds(mode, minimum, maximum):
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, 900, 3600),
+        adapt_until_sleep=False,
+        min_color_temp=minimum,
+        max_color_temp=maximum,
+    )
+    start = _DAY.replace(hour=5, minute=45)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(76)]
+    assert all(2701 <= value <= 2704 for value in temperatures)
+    assert temperatures == sorted(temperatures, reverse=minimum > maximum)
+
+
+def test_color_temp_rounding_respects_sleep_blend_bounds():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 900, 3600),
+        min_color_temp=2701,
+        max_color_temp=2701,
+        sleep_color_temp=2704,
+    )
+    start = _DAY.replace(hour=18, minute=15)
+    temperatures = [_ct(settings, start + dt.timedelta(minutes=m)) for m in range(346)]
+    assert temperatures == sorted(temperatures)
+    assert temperatures[0] == 2701
+    assert temperatures[-1] == 2704
+
+
 def test_tanh_sleep_transition_moves_directly_toward_higher_sleep_temperature():
     settings = dataclasses.replace(
         _fixed_day_settings("tanh", 3600, 3600),
