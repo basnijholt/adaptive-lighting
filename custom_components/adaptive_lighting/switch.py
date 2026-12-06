@@ -3135,7 +3135,9 @@ class AdaptiveLightingManager:
             return False
 
         state = self.hass.states.get(entity_id)
-        if state is None or state.last_changed >= turn_off_event.time_fired:
+        if state is None or state.state != STATE_ON:
+            return False
+        if state.last_changed >= turn_off_event.time_fired:
             # The light reported a new state after the 'light.turn_off'.
             return False
 

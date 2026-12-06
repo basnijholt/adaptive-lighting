@@ -4373,17 +4373,43 @@ async def test_forced_adaptation_adapts_light_turned_on_after_turn_off(hass):
     assert _calls_for(calls, ENTITY_LIGHT_1)
 
 
-async def test_turn_off_in_progress_ends_when_light_reports_new_state(hass):
+async def test_turn_off_in_progress_ends_when_light_reports_new_state(hass, freezer):
     """The protection only covers the state from before the 'light.turn_off'."""
     switch, lights = await setup_lights_and_switch(hass)
+    manager = switch.manager
+    entity_id = lights[0].entity_id
+    freezer.tick(1)
     await _turn_off_but_still_report_on(hass, lights[0])
-    assert switch.manager.turn_off_in_progress(ENTITY_LIGHT_1)
+    assert manager.turn_off_in_progress(entity_id)
 
-    state = hass.states.get(ENTITY_LIGHT_1)
-    hass.states.async_set(ENTITY_LIGHT_1, STATE_OFF, state.attributes)
-    hass.states.async_set(ENTITY_LIGHT_1, STATE_ON, state.attributes)
-    await hass.async_block_till_done()
-    assert not switch.manager.turn_off_in_progress(ENTITY_LIGHT_1)
+    freezer.tick(1)  # Still inside the turn-off window.
+    attributes = hass.states.get(entity_id).attributes
+    # Block reactive adaptation and its polling delay, not the state changes.
+    with patch.object(manager, "just_turned_off", return_value=True):
+        hass.states.async_set(entity_id, STATE_OFF, attributes)
+        hass.states.async_set(entity_id, STATE_ON, attributes)
+        await hass.async_block_till_done()
+
+    assert (
+        manager.turn_on_event[entity_id].time_fired
+        < manager.turn_off_event[entity_id].time_fired
+    )
+    assert not manager.turn_off_in_progress(entity_id)
+
+
+async def test_turn_off_in_progress_uses_longer_transition(hass, freezer):
+    """A longer turn-off transition extends the protection past the default delay."""
+    switch, lights = await setup_lights_and_switch(hass)
+    light = lights[0]
+    transition = 10
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, light, **{ATTR_TRANSITION: transition})
+
+    freezer.tick(transition)
+    assert switch.manager.turn_off_in_progress(light.entity_id)
+
+    freezer.tick(1)
+    assert not switch.manager.turn_off_in_progress(light.entity_id)
 
 
 async def test_just_turned_off_group_context_reuse(hass, cleanup):
