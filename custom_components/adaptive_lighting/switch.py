@@ -2886,6 +2886,28 @@ class AdaptiveLightingManager:
                 elif state.state == STATE_OFF:  # is turning on
                     await on(eid, event)
 
+    def _record_our_state_change(self, entity_id: str, new_on: State) -> None:
+        # Keep repeated reports, such as intermediate fades or corrected settings.
+        last_state = self.our_last_state_on_change.get(entity_id)
+        pending_context_id = self.pending_transition_context_ids.get(entity_id)
+        if last_state is not None and last_state[0].context.id == new_on.context.id:
+            _LOGGER.debug(
+                "AdaptiveLightingManager: State change event of '%s' is already"
+                " in 'self.our_last_state_on_change' (%s)"
+                " adding this state also",
+                entity_id,
+                new_on.context.id,
+            )
+            self.our_last_state_on_change[entity_id].append(new_on)
+            # Confirm a split step without extending its deadline.
+            if pending_context_id == new_on.context.id:
+                self.pending_transition_context_ids.pop(entity_id, None)
+        else:
+            self.our_last_state_on_change[entity_id] = [new_on]
+            # An older report must not replace a newer pending timer.
+            if pending_context_id in (None, new_on.context.id):
+                self.start_transition_timer(entity_id)
+
     async def state_changed_event_listener(  # noqa: PLR0912
         self,
         event: Event[EventStateChangedData],
@@ -2930,44 +2952,10 @@ class AdaptiveLightingManager:
                 new_on.attributes,
                 new_on.context.id,
             )
-            # It is possible to have multiple state change events with the same context.
-            # This can happen because a `turn_on.light(brightness_pct=100, transition=30)`
-            # event leads to an instant state change of
-            # `new_state=dict(brightness=100, ...)`. However, after polling the light
-            # could still only be `new_state=dict(brightness=50, ...)`.
-            # We save all events because the first event change might indicate at what
-            # settings the light will be later *or* the second event might indicate a
-            # final state. The latter case happens for example when a light was
-            # called with a color_temp outside of its range (and HA reports the
-            # incorrect 'min_kelvin' and 'max_kelvin', which happens e.g., for
-            # Philips Hue White GU10 Bluetooth lights).
-            last_state: list[State] | None = self.our_last_state_on_change.get(
-                entity_id,
-            )
             if is_our_context(new_on.context):
-                pending_context_id = self.pending_transition_context_ids.get(entity_id)
-                if (
-                    last_state is not None
-                    and last_state[0].context.id == new_on.context.id
-                ):
-                    _LOGGER.debug(
-                        "AdaptiveLightingManager: State change event of '%s' is already"
-                        " in 'self.our_last_state_on_change' (%s)"
-                        " adding this state also",
-                        entity_id,
-                        new_on.context.id,
-                    )
-                    self.our_last_state_on_change[entity_id].append(new_on)
-                    # Confirm a split step without extending its deadline.
-                    if pending_context_id == new_on.context.id:
-                        self.pending_transition_context_ids.pop(entity_id, None)
-                else:
-                    self.our_last_state_on_change[entity_id] = [new_on]
-                    # An older report must not replace a newer pending timer.
-                    if pending_context_id in (None, new_on.context.id):
-                        self.start_transition_timer(entity_id)
-            elif last_state is not None:
-                self.our_last_state_on_change[entity_id].append(new_on)
+                self._record_our_state_change(entity_id, new_on)
+            elif (states := self.our_last_state_on_change.get(entity_id)) is not None:
+                states.append(new_on)
             self.consume_pending_manual_control_state(
                 entity_id,
                 new_on,
