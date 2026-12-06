@@ -86,6 +86,7 @@ from homeassistant.util.color import (
 )
 
 from .adaptation_utils import (
+    COLOR_ATTRS,
     AdaptationData,
     LightControlAttributes,
     ServiceData,
@@ -109,6 +110,7 @@ from .const import (
     CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_MODE_TIME_DARK,
     CONF_BRIGHTNESS_MODE_TIME_LIGHT,
+    CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
@@ -147,6 +149,7 @@ from .const import (
     CONF_TRANSITION,
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
+    DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DOMAIN,
     EXTRA_VALIDATION,
     ICON_BRIGHTNESS,
@@ -175,7 +178,7 @@ from .helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine, Iterable
+    from collections.abc import Callable, Coroutine, Iterable, Mapping
     from typing import TypedDict
 
     from homeassistant.config_entries import ConfigEntry
@@ -745,8 +748,8 @@ def _supported_features(hass: HomeAssistant, light: str) -> set[str]:
 
 # All comparisons should be done with RGB since
 # converting anything to color temp is inaccurate.
-def _convert_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
-    if ATTR_RGB_COLOR in attributes:
+def _convert_attributes(attributes: Mapping[str, Any]) -> Mapping[str, Any]:
+    if attributes.get(ATTR_RGB_COLOR) is not None:
         return attributes
 
     rgb = None
@@ -756,20 +759,21 @@ def _convert_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
         rgb = color_xy_to_RGB(*color)
 
     if rgb is not None:
-        attributes[ATTR_RGB_COLOR] = rgb
         _LOGGER.debug("Converted attributes %s to rgb %s", attributes, rgb)
-    else:
-        _LOGGER.debug("No suitable color conversion found for %s", attributes)
+        # State.attributes is read-only; don't alter the original color representation.
+        return {**attributes, ATTR_RGB_COLOR: rgb}
 
+    _LOGGER.debug("No suitable color conversion found for %s", attributes)
     return attributes
 
 
 def _add_missing_attributes(
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    # Inactive color attributes may be present in HA state with a value of None.
     if not any(
-        attr in old_attributes and attr in new_attributes
+        old_attributes.get(attr) is not None and new_attributes.get(attr) is not None
         for attr in [ATTR_COLOR_TEMP_KELVIN, ATTR_RGB_COLOR]
     ):
         old_attributes = _convert_attributes(old_attributes)
@@ -780,8 +784,8 @@ def _add_missing_attributes(
 
 def _has_color_mode_changed(
     light: str,
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
     context: Context,
 ) -> bool:
     """Check if the light's color mode changed (e.g., color_temp to RGB or vice versa).
@@ -845,9 +849,11 @@ def _same_reported_color(before: State, after: State) -> bool:
 
 def _attributes_have_changed(
     light: str,
-    old_attributes: dict[str, Any],
-    new_attributes: dict[str, Any],
+    old_attributes: Mapping[str, Any],
+    new_attributes: Mapping[str, Any],
     context: Context,
+    *,
+    detect_color_mode_changes: bool = DEFAULT_DETECT_COLOR_MODE_CHANGES,
 ) -> LightControlAttributes:
     # 2023-11-19: HA core no longer removes light domain attributes when off
     # so we must protect for `None` here
@@ -858,7 +864,7 @@ def _attributes_have_changed(
     # Check for color mode changes BEFORE attribute conversion
     # This detects external changes like Hue scenes switching from color_temp to RGB
     # See: https://github.com/basnijholt/adaptive-lighting/issues/1275
-    if _has_color_mode_changed(
+    if detect_color_mode_changes and _has_color_mode_changed(
         light,
         old_attributes,
         new_attributes,
@@ -1038,6 +1044,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             data[CONF_TAKE_OVER_CONTROL_MODE],
         )
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
+        self._detect_color_mode_changes = data[CONF_DETECT_COLOR_MODE_CHANGES]
         self._adapt_only_on_bare_turn_on = data[CONF_ADAPT_ONLY_ON_BARE_TURN_ON]
         self._manual_control_on_external_turn_on = data[
             CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
@@ -1558,14 +1565,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             light = service_data[ATTR_ENTITY_ID]
             attributes = get_light_control_attributes(service_data)
             self.manager.invalidate_manual_control_state(light, attributes)
+            last_service_data = self.manager.last_service_data.get(light, {}).copy()
             if LightControlAttributes.COLOR in attributes:
                 state = self.hass.states.get(light)
                 if state is not None and state.state == STATE_ON:
                     self.manager.state_before_color_command[light] = state
-            self.manager.last_service_data[light] = {
-                **self.manager.last_service_data.get(light, {}),
-                **service_data,
-            }
+                # Replace the color target but retain brightness for split commands.
+                for key in COLOR_ATTRS:
+                    last_service_data.pop(key, None)
+            last_service_data.update(service_data)
+            self.manager.last_service_data[light] = last_service_data
             # Start the transition timer now instead of only when the light
             # reports the new state, so an interval update in between doesn't
             # compare the new target with the old state, see #1655. Lights can
@@ -3298,10 +3307,11 @@ class AdaptiveLightingManager:
                 else last_service_data
             )
             changed_attributes |= attribute & _attributes_have_changed(
-                old_attributes=dict(old_attributes),
+                old_attributes=old_attributes,
                 new_attributes=refreshed_state.attributes,
                 light=light,
                 context=context,
+                detect_color_mode_changes=switch._detect_color_mode_changes,
             )
         if changed_attributes:
             self.update_manual_control_state(

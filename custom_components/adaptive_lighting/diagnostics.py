@@ -41,10 +41,10 @@ def _last_adaptation_values(
     manager: AdaptiveLightingManager,
     light: str,
 ) -> dict[str, Any] | None:
-    """Return latest retained value for each allowlisted adaptation attribute.
+    """Return the latest retained brightness, color, and transition values.
 
-    Values may come from different commands because the manager merges partial
-    service data per attribute.
+    Values may come from different commands. A new color command replaces the
+    previous color representation without discarding brightness.
     """
     service_data = manager.last_service_data.get(light)
     if service_data is None:
