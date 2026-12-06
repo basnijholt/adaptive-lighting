@@ -44,7 +44,7 @@ def _last_adaptation_values(
     """Return latest retained value for each allowlisted adaptation attribute.
 
     Values may come from different commands because the manager merges partial
-    service data per attribute.
+    service data. Only the latest color command's representation is retained.
     """
     service_data = manager.last_service_data.get(light)
     if service_data is None:

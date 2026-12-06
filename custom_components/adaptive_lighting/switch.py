@@ -87,6 +87,7 @@ from homeassistant.util.color import (
 )
 
 from .adaptation_utils import (
+    COLOR_ATTRS,
     AdaptationData,
     LightControlAttributes,
     ServiceData,
@@ -950,8 +951,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._configured_lights: list[str] = list(data[CONF_LIGHTS])
         self.lights: list[str] = []
 
-        self._config_entry_id = config_entry.entry_id
-
         # Keep the live value when change_switch_settings rebuilds SunLightSettings.
         self._intensity: float = DEFAULT_INTENSITY
 
@@ -1130,7 +1129,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
         last_state: State | None = await self.async_get_last_state()
         # Read the live dial directly, also when just the switch is recreated.
-        entry = self.hass.data[DOMAIN][self._config_entry_id]
+        entry = self.hass.data[DOMAIN][self._config_entry.entry_id]
         if (number := entry.get(INTENSITY_NUMBER)) is not None:
             self._set_intensity(number.native_value)
         is_new_entry = last_state is None  # newly added to HA
@@ -1561,14 +1560,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             light = service_data[ATTR_ENTITY_ID]
             attributes = get_light_control_attributes(service_data)
             self.manager.invalidate_manual_control_state(light, attributes)
+            last_service_data = self.manager.last_service_data.get(light, {}).copy()
             if LightControlAttributes.COLOR in attributes:
                 state = self.hass.states.get(light)
                 if state is not None and state.state == STATE_ON:
                     self.manager.state_before_color_command[light] = state
-            self.manager.last_service_data[light] = {
-                **self.manager.last_service_data.get(light, {}),
-                **service_data,
-            }
+                # Replace the old color mode without dropping split brightness data.
+                for key in COLOR_ATTRS:
+                    last_service_data.pop(key, None)
+            last_service_data.update(service_data)
+            self.manager.last_service_data[light] = last_service_data
             # Start the transition timer now instead of only when the light
             # reports the new state, so an interval update in between doesn't
             # compare the new target with the old state, see #1655. Lights can
@@ -2178,6 +2179,7 @@ class AdaptiveLightingManager:
         for remove in self.listener_removers:
             remove()
         self.remove_lights(*self.lights)
+        self.turn_off_event.clear()
         for timer in self.auto_reset_manual_control_timers.values():
             timer.cancel()
         self.auto_reset_manual_control_timers.clear()
@@ -2918,6 +2920,11 @@ class AdaptiveLightingManager:
 
     def remove_lights(self, *lights: str) -> None:
         """Retire tracking and pending work for targets no profile owns anymore."""
+        # Off intent belongs to the light, not the profile. A reload can reclaim
+        # a light before its fade ends, but expired records need not survive.
+        for light in self.turn_off_event.keys() - self.lights.difference(lights):
+            if not self.recovery_is_during_turn_off(light):
+                self.turn_off_event.pop(light, None)
         self.reset(*lights)
         for light in lights:
             self.lights.discard(light)
@@ -2929,7 +2936,6 @@ class AdaptiveLightingManager:
                 self.manual_control,
                 self.auto_reset_manual_control_times,
                 self.turn_on_event,
-                self.turn_off_event,
                 self.toggle_event,
                 self.on_to_off_event,
                 self.off_to_on_event,

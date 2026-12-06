@@ -5514,6 +5514,32 @@ async def test_forced_adaptation_skips_light_still_turning_off(
     assert _calls_for(calls, ENTITY_LIGHT_1)
 
 
+async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer):
+    """Saving options must not turn a fading light back on."""
+    lights = await setup_lights(hass)
+    entry, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    _, other = await setup_switch(
+        hass,
+        {CONF_NAME: "other", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+    )
+    assert other.manager is switch.manager
+    freezer.tick(1)
+    await _turn_off_but_still_report_on(hass, lights[0], **{ATTR_TRANSITION: 30})
+    calls = _track_adaptive_light_calls(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_MAX_BRIGHTNESS: 50})
+    await hass.async_block_till_done()
+
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert reloaded is not switch
+    assert reloaded.manager is other.manager
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    freezer.tick(31)
+    hass.config_entries.async_update_entry(entry, options={CONF_MAX_BRIGHTNESS: 60})
+    await hass.async_block_till_done()
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+
+
 async def test_forced_adaptation_adapts_light_turned_on_after_turn_off(hass):
     """A 'light.turn_on' after the 'light.turn_off' ends the protection (#1654)."""
     switch, lights = await setup_lights_and_switch(hass)
@@ -8689,6 +8715,73 @@ async def test_intensity_uses_sleep_rgb_in_light_command(
     assert other_attribute not in command
     if expected_attribute == ATTR_RGB_COLOR and intensity == 0:
         assert command[ATTR_RGB_COLOR] == (255, 0, 0)
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_intensity_color_mode_round_trip_keeps_adapting(hass, split):
+    """Reporting the commanded RGB color must not trigger manual control."""
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    light_attrs = {
+        ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP, ColorMode.RGB],
+        "min_color_temp_kelvin": 2000,
+        "max_color_temp_kelvin": 6500,
+    }
+    hass.states.async_set(
+        ENTITY_LIGHT_1,
+        STATE_ON,
+        {
+            **light_attrs,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: 2700,
+            ATTR_BRIGHTNESS: 100,
+        },
+    )
+    calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_ALL,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: "rgb_color",
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_SEND_SPLIT_DELAY: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+
+    number = hass.data[DOMAIN][entry.entry_id][INTENSITY_NUMBER]
+    for value, color_attr, mode in (
+        (50, ATTR_COLOR_TEMP_KELVIN, ColorMode.COLOR_TEMP),
+        (100, ATTR_RGB_COLOR, ColorMode.RGB),
+    ):
+        sent = {key: val for call in calls for key, val in call.data.items()}
+        hass.states.async_set(
+            ENTITY_LIGHT_1,
+            STATE_ON,
+            {
+                **light_attrs,
+                ATTR_COLOR_MODE: mode,
+                ATTR_BRIGHTNESS: sent[ATTR_BRIGHTNESS],
+                color_attr: sent[color_attr],
+            },
+            context=calls[-1].context,
+        )
+        await hass.async_block_till_done()
+        calls.clear()
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            "set_value",
+            {ATTR_ENTITY_ID: number.entity_id, "value": value},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert switch.extra_state_attributes["manual_control"] == []
+    assert any(ATTR_COLOR_TEMP_KELVIN in call.data for call in calls)
+    assert any(ATTR_BRIGHTNESS in call.data for call in calls)
 
 
 async def test_intensity_set_preserves_control_and_runtime_settings(hass):
