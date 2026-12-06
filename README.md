@@ -758,8 +758,9 @@ refresh group membership or predict targets a disabled profile would use after
 being enabled. It does not create live sensors; existing switch attributes
 remain the interface for automations.
 The reported last adaptation values are the shared manager's latest retained
-value for each attribute. They can come from different commands and do not
-represent one sent command or the current desired state.
+brightness, color, and transition values. Only the latest color target is
+retained. The values can come from different commands and do not represent
+one sent command or the current desired state.
 <!-- SECTION:troubleshooting-intro:END -->
 
 <!-- SECTION:common-problems:START -->
