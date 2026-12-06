@@ -101,8 +101,9 @@ and approaches the configured limits farther from the events. Set both durations
 With `adapt_until_sleep`, the ramp hands off to the configured sleep color after
 its dark portion ends and reaches that sleep color at solar midnight. If either
 side of the night is too short for the dark ramp to finish before solar midnight,
-the ramps meet without a separate sleep transition. The same applies to the short
-synthetic night used during midnight sun.
+the ramps meet without a separate sleep transition. During midnight sun, the
+default 15-minute dark ramp leaves room for the sleep blend in the unadjusted
+one-hour synthetic night, but a dark ramp of 30 minutes or longer does not.
 
 ### Coldest From Two Hours After Sunrise Until Two Hours Before Sunset
 
