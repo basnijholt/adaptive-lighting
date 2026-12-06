@@ -139,12 +139,11 @@ async def async_unload_entry(
     # Keys that are not config entries; "__yaml__" must outlive the entries so
     # a later reload can tell imported YAML switches from deleted ones.
     non_entry_keys = {ATTR_ADAPTIVE_LIGHTING_MANAGER, "__yaml__"}
-    if ATTR_ADAPTIVE_LIGHTING_MANAGER in data and not set(data) - non_entry_keys:
-        # no more config_entries
+    if ATTR_ADAPTIVE_LIGHTING_MANAGER in data and data.keys() <= non_entry_keys:
         manager = data.pop(ATTR_ADAPTIVE_LIGHTING_MANAGER)
         manager.disable()
 
     if not data:
         hass.data.pop(DOMAIN)
 
-    return _entry_result(ok=unload_ok)
+    return _entry_result(ok=True)

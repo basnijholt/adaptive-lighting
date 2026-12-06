@@ -337,10 +337,7 @@ class SunLightSettings:
         after_event = dt.timestamp() >= ts_event
         if event == SunEvent.SUNRISE:
             return self.max_brightness if after_event else self.min_brightness
-        if event == SunEvent.SUNSET:
-            return self.min_brightness if after_event else self.max_brightness
-        msg = "Unsupported sun event"
-        raise ValueError(msg)
+        return self.min_brightness if after_event else self.max_brightness
 
     def _brightness_pct_tanh(self, dt: datetime.datetime) -> float:
         event, ts_event = self.sun.closest_event(dt)
@@ -601,11 +598,13 @@ def lerp_color_hsv(
     hsv1 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb1])
     hsv2 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb2])
 
-    # White/grey has no hue, so fade along the other color's hue instead
+    # Achromatic colors borrow the other endpoint's hue.
     hue1 = hsv2[0] if hsv1[1] == 0 else hsv1[0]
     hue2 = hsv1[0] if hsv2[1] == 0 else hsv2[0]
-    # Linear interpolation in HSV space, taking the short way around the hue circle
-    hue_delta = (hue2 - hue1 + 0.5) % 1.0 - 0.5
+    # Keep exact half-turns reversible by retaining the sign of the difference.
+    hue_delta = hue2 - hue1
+    if abs(hue_delta) > 0.5:
+        hue_delta -= math.copysign(1.0, hue_delta)
     hsv = (
         (hue1 + t * hue_delta) % 1.0,
         hsv1[1] + t * (hsv2[1] - hsv1[1]),

@@ -267,26 +267,29 @@ def is_our_context(context: Context | None, which: str | None = None) -> bool:
     return is_our_context_id(context.id, which)
 
 
+def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
+    data = hass.data.get(DOMAIN, {})
+    for config in hass.config_entries.async_entries(DOMAIN):
+        entry = data.get(config.entry_id)
+        if (
+            isinstance(entry, dict)
+            and (switch := entry.get(SWITCH_DOMAIN)) is not None
+            and switch.entity_id is not None
+            and switch.hass is not None
+            and switch.enabled
+            and not switch._removed
+        ):
+            yield switch
+
+
 def _switches_with_lights(
     hass: HomeAssistant,
     lights: list[str],
     expand_light_groups: bool = True,
 ) -> AdaptiveSwitches:
     """Get all switches that control at least one of the lights passed."""
-    config_entries = hass.config_entries.async_entries(DOMAIN)
-    data = hass.data.get(DOMAIN, {})
-    loaded_switches: AdaptiveSwitches = []
-    for config in config_entries:
-        entry = data.get(config.entry_id)
-        if not isinstance(entry, dict) or SWITCH_DOMAIN not in entry:
-            continue
-        loaded_switches.append(entry[SWITCH_DOMAIN])
-
-    if not loaded_switches:
-        return []
-
     switches: AdaptiveSwitches = []
-    for switch in loaded_switches:
+    for switch in _loaded_switches(hass):
         switch._expand_light_groups()
         check_lights = switch._resolve_lights(lights) if expand_light_groups else lights
         if set(switch.lights) & set(check_lights):
@@ -422,8 +425,12 @@ async def handle_change_switch_settings(
     else:
         defaults = None
 
-    # deep copy the defaults so we don't modify the original dicts
+    old_delay = switch._auto_reset_manual_control_time
+    # Copy the defaults before updating settings.
     switch._set_changeable_settings(data=data, defaults=deepcopy(defaults))
+    switch._expand_light_groups()
+    if old_delay and not switch._auto_reset_manual_control_time:
+        switch._restore_auto_reset_times(set(switch.lights))
     if switch.is_on:
         switch._update_time_interval_listener()
 
@@ -1054,7 +1061,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
             self._multi_light_intercept = False
         self._expand_light_groups_flag = data[CONF_EXPAND_LIGHT_GROUPS]
-        self._expand_light_groups()  # updates manual control timers
         observer = get_astral_observer(self.hass)
 
         self._sun_light_settings = SunLightSettings(
@@ -1118,6 +1124,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         """Call when entity about to be added to hass."""
+        self._expand_light_groups()
         if self.hass.is_running:
             await self._setup_listeners()
         else:
@@ -1137,6 +1144,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         """Remove the listeners upon removing the component."""
         self._removed = True
         self._remove_listeners()
+        if self._auto_reset_manual_control_time:
+            self._restore_auto_reset_times(set(self.lights))
 
     def _resolve_lights(self, lights: list[str] | None = None) -> list[str]:
         """Apply this profile's group policy, preserving explicit member targets."""
@@ -1152,33 +1161,42 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self.lights = all_lights
         if removed:
             # Other profiles may still own a retired member or group, even when off.
-            for entry in self.hass.data[DOMAIN].values():
-                if isinstance(entry, dict) and (switch := entry.get(SWITCH_DOMAIN)):
-                    removed.difference_update(switch._resolve_lights())
-            self.manager.remove_lights(*removed)
+            unowned = removed.copy()
+            for switch in _loaded_switches(self.hass):
+                if switch is not self:
+                    unowned.difference_update(switch._resolve_lights())
+            self.manager.remove_lights(*unowned)
+            self._restore_auto_reset_times(removed - unowned)
         self.manager.lights.update(all_lights)
         self.manager.set_auto_reset_manual_control_times(
             all_lights,
             self._auto_reset_manual_control_time,
         )
-        if not self._auto_reset_manual_control_time:
-            # Auto-reset is off here: drop a delay left from an earlier setting,
-            # unless another profile for the same light still uses one.
-            still_reset: set[str] = set()
-            for entry in self.hass.data[DOMAIN].values():
-                if (
-                    isinstance(entry, dict)
-                    and (switch := entry.get(SWITCH_DOMAIN))
-                    and switch is not self
-                    and switch._auto_reset_manual_control_time
-                ):
-                    still_reset.update(switch._resolve_lights())
-            timers = self.manager.auto_reset_manual_control_timers
-            for light in set(all_lights) - still_reset:
-                self.manager.auto_reset_manual_control_times.pop(light, None)
-                # A timer started under the old delay must not reset the light.
-                if timer := timers.pop(light, None):
-                    timer.cancel()
+
+    def _restore_auto_reset_times(self, lights: set[str]) -> None:
+        manager = self.manager
+        times = manager.auto_reset_manual_control_times
+        if not (affected := times.keys() & lights):
+            return
+
+        # Match the last configured nonzero delay used during group expansion.
+        remaining = {
+            light: switch._auto_reset_manual_control_time
+            for switch in _loaded_switches(self.hass)
+            if switch is not self and switch._auto_reset_manual_control_time
+            for light in affected.intersection(switch._resolve_lights())
+        }
+        for light in affected:
+            if (delay := remaining.get(light)) is None:
+                times.pop(light, None)
+            else:
+                times[light] = delay
+            timer = manager.auto_reset_manual_control_timers.get(light)
+            if timer is not None and timer.delay != delay:
+                manager.set_manual_control_attributes(
+                    light,
+                    manager.get_manual_control_attributes(light),
+                )
 
     async def _setup_listeners(self, _: Event[NoEventData] | None = None) -> None:
         _LOGGER.debug("%s: Called '_setup_listeners'", self._name)
@@ -1524,7 +1542,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if (
                 not data.force
                 and not is_on(self.hass, data.entity_id)
-                # if proactively adapting, we are sure that it came from a `light.turn_on`
+                # Proactive adaptations come from `light.turn_on`.
                 and not self.manager.is_proactively_adapting(
                     data.context.id,
                     data.entity_id,
@@ -2144,21 +2162,17 @@ class AdaptiveLightingManager:
             task.cancel()
 
     def set_proactively_adapting(self, context_id: str, entity_id: str) -> None:
-        """Declare the adaptation with context_id as proactively adapting,
-        and associate it to an entity_id.
-        """  # noqa: D205
-        self._proactively_adapting_contexts.setdefault(context_id, set()).add(
-            entity_id,
-        )
+        """Track a proactive adaptation for a light and context."""
+        self._proactively_adapting_contexts.setdefault(entity_id, set()).add(context_id)
 
     def is_proactively_adapting(self, context_id: str, entity_id: str) -> bool:
-        """Determine whether we are proactively adapting entity_id under context_id.
+        """Check whether this light is proactively adapting under this context.
 
         Scoped per entity: one automation run shares a context across calls, and
         a proactive turn-on of one light must not hide manual changes to another.
         """
-        is_proactively_adapting_context = entity_id in (
-            self._proactively_adapting_contexts.get(context_id, ())
+        is_proactively_adapting_context = context_id in (
+            self._proactively_adapting_contexts.get(entity_id, ())
         )
 
         _LOGGER.debug(
@@ -2170,20 +2184,9 @@ class AdaptiveLightingManager:
 
         return is_proactively_adapting_context
 
-    def clear_proactively_adapting(self, entity_id: str) -> None:
-        """Clear all context IDs associated with the given entity ID.
-
-        Call this method to clear past context IDs and avoid a memory leak.
-        """
-        # First get the keys to avoid modifying the dict while iterating it
-        keys = [
-            k for k, v in self._proactively_adapting_contexts.items() if entity_id in v
-        ]
-        for key in keys:
-            entity_ids = self._proactively_adapting_contexts[key]
-            entity_ids.discard(entity_id)
-            if not entity_ids:
-                self._proactively_adapting_contexts.pop(key)
+    def clear_proactively_adapting_for_light(self, entity_id: str) -> None:
+        """Clear all stale proactive contexts for one light."""
+        self._proactively_adapting_contexts.pop(entity_id, None)
 
     def create_context(
         self,
@@ -2421,7 +2424,7 @@ class AdaptiveLightingManager:
             for eid in _entity_ids:
                 # Must add a new context otherwise _adapt_light will bail out
                 context = switch.create_context("intercept", parent=call.context)
-                self.clear_proactively_adapting(eid)
+                self.clear_proactively_adapting_for_light(eid)
                 self.set_proactively_adapting(context.id, eid)
                 _LOGGER.debug(
                     "(4) _service_interceptor_turn_on_handler: calling `_adapt_light` with eid='%s', context='%s', transition='%s'",
@@ -2479,7 +2482,7 @@ class AdaptiveLightingManager:
         # before that one.
         self.reset(*entity_ids, reset_manual_control=False)
         for eid in entity_ids:
-            self.clear_proactively_adapting(eid)
+            self.clear_proactively_adapting_for_light(eid)
 
         adaptation_data = await switch.prepare_adaptation_data(
             entity_ids[0],
@@ -2702,12 +2705,8 @@ class AdaptiveLightingManager:
     def _schedule_manual_control_state_update(self, *lights: str) -> None:
         """Publish shared manual-control state on every affected switch."""
         # State publication must not expand groups or change tracked lights.
-        for entry in self.hass.config_entries.async_entries(DOMAIN):
-            entry_data = self.hass.data[DOMAIN].get(entry.entry_id)
-            if entry_data is None:
-                continue
-            switch = entry_data.get(SWITCH_DOMAIN)
-            if switch is not None and set(lights).intersection(switch.lights):
+        for switch in _loaded_switches(self.hass):
+            if set(lights).intersection(switch.lights):
                 switch.async_schedule_update_ha_state()
 
     def add_manual_control_attributes(
@@ -2884,7 +2883,7 @@ class AdaptiveLightingManager:
         self.reset(*lights)
         for light in lights:
             self.lights.discard(light)
-            self.clear_proactively_adapting(light)
+            self.clear_proactively_adapting_for_light(light)
             self._cancel_transition_timer(light)
             if task := self.sleep_tasks.pop(light, None):
                 task.cancel()
