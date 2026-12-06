@@ -7,8 +7,12 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     LightControlAttributes,
 )
 from homeassistant.components.adaptive_lighting.const import (
+    ATTR_ADAPT_BRIGHTNESS,
     CONF_DETECT_COLOR_MODE_CHANGES,
+    CONF_PREFER_RGB_COLOR,
+    CONF_SEPARATE_TURN_ON_COMMANDS,
     DOMAIN,
+    SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
 )
 from homeassistant.components.adaptive_lighting.switch import (
@@ -17,14 +21,19 @@ from homeassistant.components.adaptive_lighting.switch import (
 )
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_BRIGHTNESS_PCT,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
 )
-from homeassistant.const import STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, CONF_LIGHTS, STATE_ON
 from homeassistant.core import Context
 from homeassistant.util.color import color_temperature_to_rgb
 
-from .test_switch import ENTITY_LIGHT_1, setup_lights_and_switch
+from .test_switch import (
+    ENTITY_LIGHT_1,
+    _mock_sun_light_settings,
+    setup_lights_and_switch,
+)
 
 
 @pytest.mark.parametrize("kelvin", [2000, 2700, 4000, 6500])
@@ -174,3 +183,72 @@ async def test_runtime_color_mode_policy_controls_polling(
         )
     assert manager.get_manual_control_attributes(light) == expected
     assert hass.states.get(light).attributes == reported
+
+
+@pytest.mark.parametrize(
+    "rgb_first",
+    [True, False],
+    ids=["rgb-to-kelvin", "kelvin-to-rgb"],
+)
+@pytest.mark.parametrize(
+    ("brightness", "expected"),
+    [(128, LightControlAttributes.NONE), (255, LightControlAttributes.BRIGHTNESS)],
+)
+async def test_poll_compares_with_latest_color_command(
+    hass,
+    rgb_first,
+    brightness,
+    expected,
+):
+    """A color-only command replaces the color baseline but keeps brightness."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_DETECT_COLOR_MODE_CHANGES: False,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+        },
+    )
+    cool_rgb = color_temperature_to_rgb(6500)
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 50,
+            ATTR_COLOR_TEMP_KELVIN: 2700,
+            ATTR_RGB_COLOR: cool_rgb,
+            "force_rgb_color": False,
+        },
+    )
+    light = ENTITY_LIGHT_1
+    for prefer_rgb, adapt_brightness in [(rgb_first, True), (not rgb_first, False)]:
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_APPLY,
+            {
+                ATTR_ENTITY_ID: switch.entity_id,
+                CONF_LIGHTS: [light],
+                CONF_PREFER_RGB_COLOR: prefer_rgb,
+                ATTR_ADAPT_BRIGHTNESS: adapt_brightness,
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    # Simulate a bulb that represents the new target in the previous mode.
+    reported_color = (
+        {ATTR_RGB_COLOR: color_temperature_to_rgb(2700)}
+        if rgb_first
+        else {ATTR_COLOR_TEMP_KELVIN: 6500}
+    )
+    reported = {ATTR_BRIGHTNESS: brightness, **reported_color}
+    hass.states.async_set(light, STATE_ON, reported)
+    with patch(
+        "homeassistant.components.adaptive_lighting.switch.async_update_entity",
+        new_callable=AsyncMock,
+    ):
+        await switch.manager.update_manually_controlled_from_untracked_change(
+            switch,
+            light,
+            force=False,
+            context=Context(),
+        )
+    assert switch.manager.get_manual_control_attributes(light) == expected

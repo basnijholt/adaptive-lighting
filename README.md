@@ -807,8 +807,10 @@ means an intentional mode-only change to an equivalent color is ignored.
 
 This setting applies to the whole instance. Use separate instances for different
 lights; if two instances share a light, a stricter instance can still mark it as
-manually controlled. Changing the setting does not clear existing manual control
-or correct inaccurate readback.
+manually controlled. Changing this setting with
+`adaptive_lighting.change_switch_settings` preserves existing manual-control
+flags. Saving changes in Advanced Settings reloads the entry; restoring an
+enabled switch clears those flags. Neither method corrects inaccurate readback.
 
 #### :signal_strength: WiFi Networks
 

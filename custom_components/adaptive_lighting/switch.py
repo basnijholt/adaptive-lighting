@@ -86,6 +86,7 @@ from homeassistant.util.color import (
 )
 
 from .adaptation_utils import (
+    COLOR_ATTRS,
     AdaptationData,
     LightControlAttributes,
     ServiceData,
@@ -1563,14 +1564,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             light = service_data[ATTR_ENTITY_ID]
             attributes = get_light_control_attributes(service_data)
             self.manager.invalidate_manual_control_state(light, attributes)
+            last_service_data = self.manager.last_service_data.get(light, {}).copy()
             if LightControlAttributes.COLOR in attributes:
                 state = self.hass.states.get(light)
                 if state is not None and state.state == STATE_ON:
                     self.manager.state_before_color_command[light] = state
-            self.manager.last_service_data[light] = {
-                **self.manager.last_service_data.get(light, {}),
-                **service_data,
-            }
+                # Replace the color target but retain brightness for split commands.
+                for key in COLOR_ATTRS:
+                    last_service_data.pop(key, None)
+            last_service_data.update(service_data)
+            self.manager.last_service_data[light] = last_service_data
             # Start the transition timer now instead of only when the light
             # reports the new state, so an interval update in between doesn't
             # compare the new target with the old state, see #1655. Lights can
