@@ -257,7 +257,9 @@ class SunEvents:
         """Return the surrounding horizon events and any midnight within the night."""
         events, i_now = self._events_and_index(dt)
         horizon = (SunEvent.SUNRISE, SunEvent.SUNSET)
-        previous = next(event for event in reversed(events[:i_now]) if event[0] in horizon)
+        previous = next(
+            event for event in reversed(events[:i_now]) if event[0] in horizon
+        )
         following = next(event for event in events[i_now:] if event[0] in horizon)
         midnight = None
         if (previous[0], following[0]) == (SunEvent.SUNSET, SunEvent.SUNRISE):

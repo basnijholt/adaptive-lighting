@@ -877,7 +877,8 @@ def test_tanh_sleep_blend_matches_the_rounded_ramp_endpoint():
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected"), [("default", 2000), ("linear", 5500), ("tanh", 5500)],
+    ("mode", "expected"),
+    [("default", 2000), ("linear", 5500), ("tanh", 5500)],
 )
 def test_color_mode_with_sunset_after_solar_midnight(mode, expected):
     settings = dataclasses.replace(
