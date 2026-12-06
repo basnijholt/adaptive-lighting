@@ -2288,6 +2288,40 @@ async def test_apply_service(hass):
     assert old_state[ATTR_COLOR_TEMP_KELVIN] == new_state[ATTR_COLOR_TEMP_KELVIN]
 
 
+async def test_apply_service_finds_renamed_switch_by_light(hass, monkeypatch):
+    """A registry rename must keep the profile discoverable by its light."""
+    # CI imports Adaptive Lighting as a core component. Use its installed
+    # module name so HA exercises the custom integration's re-add path.
+    monkeypatch.setattr(
+        AdaptiveSwitch,
+        "__module__",
+        "custom_components.adaptive_lighting.switch",
+    )
+    await setup_lights(hass)
+    _, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_3], CONF_INITIAL_TRANSITION: 0},
+    )
+    new_entity_id = "switch.adaptive_lighting_renamed"
+    entity_registry.async_get(hass).async_update_entity(
+        switch.entity_id,
+        new_entity_id=new_entity_id,
+    )
+    await hass.async_block_till_done()
+    assert switch.entity_id == new_entity_id
+
+    assert hass.states.get(ENTITY_LIGHT_3).state == STATE_OFF
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_APPLY,
+        {CONF_LIGHTS: [ENTITY_LIGHT_3], CONF_TURN_ON_LIGHTS: True},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_3).state == STATE_ON
+    assert switch._removed is False
+
+
 async def test_apply_service_uses_each_switch_transition(hass):
     """Test global apply resolves omitted transition for each profile."""
     await setup_lights(hass)

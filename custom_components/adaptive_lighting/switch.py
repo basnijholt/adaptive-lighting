@@ -1121,6 +1121,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         """Call when entity about to be added to hass."""
+        self._removed = False
         self._expand_light_groups()
         if self.hass.is_running:
             await self._setup_listeners()
@@ -1167,16 +1168,22 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self._auto_reset_manual_control_time,
         )
         if not self._auto_reset_manual_control_time:
+            times = self.manager.auto_reset_manual_control_times
+            timers = self.manager.auto_reset_manual_control_timers
+            tracked = times.keys() | timers.keys()
+            candidates = (set(all_lights) | removed) & tracked
+            if not candidates:
+                return
+
             still_reset = {
                 light
                 for switch in _loaded_switches(self.hass)
                 if switch is not self and switch._auto_reset_manual_control_time
                 for light in switch._resolve_lights()
             }
-            timers = self.manager.auto_reset_manual_control_timers
             canceled_lights = []
-            for light in (set(all_lights) | removed) - still_reset:
-                self.manager.auto_reset_manual_control_times.pop(light, None)
+            for light in candidates - still_reset:
+                times.pop(light, None)
                 if timer := timers.pop(light, None):
                     timer.cancel()
                     canceled_lights.append(light)
