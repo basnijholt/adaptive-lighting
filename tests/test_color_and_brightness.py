@@ -859,6 +859,49 @@ def test_tanh_sleep_transition_moves_directly_toward_higher_sleep_temperature():
     assert temperatures[-1] == 3000
 
 
+def test_tanh_sleep_blend_matches_the_rounded_ramp_endpoint():
+    settings = dataclasses.replace(
+        _fixed_day_settings("tanh", 900, 3600, rgb=True),
+        max_color_temp=6475,
+    )
+    dusk = _DAY.replace(hour=18, minute=15)
+    dawn = _DAY.replace(hour=5, minute=45)
+    second = dt.timedelta(seconds=1)
+    for ramp, blend in ((dusk, dusk + second), (dawn, dawn - second)):
+        at_ramp = settings.brightness_and_color(ramp, is_sleep=False)
+        at_blend = settings.brightness_and_color(blend, is_sleep=False)
+        assert at_ramp["color_temp_kelvin"] == at_blend["color_temp_kelvin"] == 2890
+        assert at_ramp["rgb_color"] == at_blend["rgb_color"]
+        assert not at_ramp["force_rgb_color"]
+        assert at_blend["force_rgb_color"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("default", 2000), ("linear", 5500), ("tanh", 5500)],
+)
+def test_color_mode_with_sunset_after_solar_midnight(mode, expected):
+    settings = dataclasses.replace(
+        _make_color_settings(
+            zoneinfo.ZoneInfo(TROMSO.timezone),
+            TROMSO,
+            color_temp_mode=mode,
+            time_dark=dt.timedelta(minutes=10),
+            time_light=dt.timedelta(hours=1),
+        ),
+        min_color_temp=2000,
+        max_color_temp=5500,
+        sunset_offset=dt.timedelta(hours=1),
+    )
+    when = dt.datetime(2026, 5, 15, 12, tzinfo=dt.UTC)
+    assert _ct(settings, when) == expected
+
+    if mode != "default":
+        # This sunset-to-sunrise interval contains no solar midnight to blend toward.
+        night = when.replace(hour=23, minute=5)
+        adapted = dataclasses.replace(settings, adapt_until_sleep=True)
+        assert _ct(adapted, night) == _ct(settings, night)
+
+
 @pytest.mark.parametrize("mode", ["linear", "tanh"])
 @pytest.mark.parametrize("date", [POLAR_NIGHT_DATE, MIDNIGHT_SUN_DATE])
 def test_overlapping_color_ramps_join_on_asymmetric_polar_days(mode, date):

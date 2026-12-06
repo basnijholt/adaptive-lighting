@@ -253,12 +253,23 @@ class SunEvents:
     def horizon_events(
         self,
         dt: datetime.datetime,
-    ) -> tuple[tuple[SunEvent, float], tuple[SunEvent, float], tuple[SunEvent, float]]:
-        """Return the surrounding sunrise/sunset and the solar noon or midnight between."""
+    ) -> tuple[tuple[SunEvent, float], tuple[SunEvent, float], float | None]:
+        """Return the surrounding horizon events and any midnight within the night."""
         events, i_now = self._events_and_index(dt)
-        if events[i_now - 1][0] in (SunEvent.NOON, SunEvent.MIDNIGHT):
-            i_now -= 1
-        return events[i_now - 1], events[i_now], events[i_now + 1]
+        horizon = (SunEvent.SUNRISE, SunEvent.SUNSET)
+        previous = next(event for event in reversed(events[:i_now]) if event[0] in horizon)
+        following = next(event for event in events[i_now:] if event[0] in horizon)
+        midnight = None
+        if (previous[0], following[0]) == (SunEvent.SUNSET, SunEvent.SUNRISE):
+            midnight = next(
+                (
+                    ts
+                    for event, ts in events
+                    if event == SunEvent.MIDNIGHT and previous[1] < ts < following[1]
+                ),
+                None,
+            )
+        return previous, following, midnight
 
     def sun_position(self, dt: datetime.datetime) -> float:
         """Calculate the position of the sun, between [-1, 1]."""
@@ -390,7 +401,7 @@ class SunLightSettings:
         assert self.color_temp_mode in ("linear", "tanh")
         dark = self.color_temp_mode_time_dark.total_seconds()
         light = self.color_temp_mode_time_light.total_seconds()
-        (prev, start), (anchor, middle), (next_, end) = self.sun.horizon_events(dt)
+        (prev, start), (next_, end), midnight = self.sun.horizon_events(dt)
         now = dt.timestamp()
         since_prev, until_next = now - start, end - now
 
@@ -402,11 +413,11 @@ class SunLightSettings:
         fraction = None
         if (
             self.adapt_until_sleep
-            and anchor == SunEvent.MIDNIGHT
-            and min(middle - start, end - middle, since_prev, until_next) > dark
+            and midnight is not None
+            and min(midnight - start, end - midnight, since_prev, until_next) > dark
         ):
-            span = (middle - start if now < middle else end - middle) - dark
-            fraction = (abs(now - middle) / span) ** 2
+            span = (midnight - start if now < midnight else end - midnight) - dark
+            fraction = (abs(now - midnight) / span) ** 2
             # Blend from a fixed ramp endpoint; do not keep following the tanh tail.
             event, x = SunEvent.SUNSET, dark
 
@@ -482,19 +493,24 @@ class SunLightSettings:
                     night_rgb = self.min_color_temp, -sun_position
             else:
                 base_ct, fraction = self._color_ramp_and_night_fraction(dt)
-                ct = base_ct
-                bounds = self.min_color_temp, self.max_color_temp
+                ramp_kelvin = _round_kelvin(
+                    base_ct,
+                    self.min_color_temp,
+                    self.max_color_temp,
+                )
+                color_temp_kelvin = ramp_kelvin
                 if fraction is not None:
                     ct = (
                         self.sleep_color_temp
-                        + (base_ct - self.sleep_color_temp) * fraction
+                        + (ramp_kelvin - self.sleep_color_temp) * fraction
                     )
-                    bounds = round(base_ct), self.sleep_color_temp
+                    color_temp_kelvin = _round_kelvin(
+                        ct,
+                        ramp_kelvin,
+                        self.sleep_color_temp,
+                    )
                     if self.sleep_rgb_or_color_temp == "rgb_color":
-                        night_rgb = base_ct, 1 - fraction
-                # Round intermediate values without overshooting either endpoint.
-                kelvin = round(ct) if ct in bounds else 5 * round(ct / 5)
-                color_temp_kelvin = int(clamp(kelvin, *bounds))
+                        night_rgb = ramp_kelvin, 1 - fraction
             if night_rgb is not None:
                 base_ct, progress = night_rgb
                 rgb_color = lerp_color_hsv(
@@ -677,3 +693,10 @@ def clamp(value: float, minimum: float, maximum: float) -> float:
     """
     low, high = (minimum, maximum) if minimum <= maximum else (maximum, minimum)
     return max(low, min(value, high))
+
+
+def _round_kelvin(ct: float, start: int, end: int) -> int:
+    """Round to the nearest 5 K without changing or overshooting either endpoint."""
+    if ct in (start, end):
+        return int(ct)
+    return int(clamp(5 * round(ct / 5), start, end))
