@@ -2838,17 +2838,18 @@ async def test_transition_timer_lasts_transition_plus_grace_without_report(
 @pytest.mark.parametrize(
     "error_type",
     [HomeAssistantError, asyncio.CancelledError],
-    ids=["failure", "cancellation"],
+    ids=["dispatch-error", "cancellation"],
 )
 @pytest.mark.parametrize("restart_timer", [False, True], ids=["original", "restarted"])
-async def test_unsuccessful_adaptation_only_cancels_its_own_timer(
+async def test_interrupted_dispatch_only_cancels_its_own_timer(
     hass,
     cleanup,
     error_type,
     restart_timer,
 ):
-    """An unsuccessful service call must not leave its timer or cancel a newer one."""
+    """Dispatch errors and cancellation roll back only the timer started by that call."""
     _, switch = await setup_switch(hass, {})
+    manager = switch.manager
     light = ENTITY_LIGHT_3
     hass.states.async_set(light, STATE_ON, {ATTR_BRIGHTNESS: 255})
     service_data = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 128, ATTR_TRANSITION: 1}
@@ -2864,38 +2865,41 @@ async def test_unsuccessful_adaptation_only_cancels_its_own_timer(
     entered = asyncio.Event()
     result = asyncio.get_running_loop().create_future()
 
-    async def turn_on(_registry, domain, service, *_args, **_kwargs):
+    async def dispatch(_registry, domain, service, *_args, blocking=False, **_kwargs):
         assert (domain, service) == (LIGHT_DOMAIN, SERVICE_TURN_ON)
+        assert not blocking
         entered.set()
         await result
 
     async with _control_transition_clock():
-        with patch.object(type(hass.services), "async_call", new=turn_on):
+        with patch.object(type(hass.services), "async_call", new=dispatch):
             task = asyncio.create_task(switch._execute_adaptation_calls(data))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=2)
-                timer = switch.manager.transition_timers[light]
+                timer = manager.transition_timers[light]
                 started_task = timer.task
                 assert started_task is not None
                 assert timer.is_running()
+                assert manager.pending_transition_context_ids[light] == data.context.id
                 if restart_timer:
-                    switch.manager.start_transition_timer(light)
+                    manager.start_transition_timer(light)
                 active_task = timer.task
 
                 if error_type is asyncio.CancelledError:
                     task.cancel()
                 else:
-                    result.set_exception(HomeAssistantError("Light command failed"))
+                    result.set_exception(HomeAssistantError("Light dispatch failed"))
                 with pytest.raises(error_type):
                     await task
 
                 assert started_task.cancelled()
+                assert light not in manager.pending_transition_context_ids
                 if restart_timer:
                     assert active_task is not started_task
-                    assert switch.manager.transition_timers[light].task is active_task
+                    assert manager.transition_timers[light].task is active_task
                     assert timer.is_running()
                 else:
-                    assert light not in switch.manager.transition_timers
+                    assert light not in manager.transition_timers
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
@@ -3036,58 +3040,94 @@ async def _call_light_3(hass, service):
     await hass.async_block_till_done()
 
 
-@pytest.mark.parametrize("reconnect_state", [STATE_ON, STATE_OFF])
-async def test_power_cycle_discards_unreported_transition(
-    hass,
-    cleanup,
-    reconnect_state,
-):
-    """A 300-second transition cannot block adaptation after an off/on cycle."""
-    switch, (_, _, light) = await setup_lights_and_switch(
+@pytest.fixture
+async def transition_switch(hass, cleanup):
+    """A profile with a brightness target and a light that reports separately."""
+    _, switch = await setup_switch(
         hass,
         {
             CONF_LIGHTS: [ENTITY_LIGHT_3],
-            CONF_INITIAL_TRANSITION: 0,
-            CONF_TRANSITION: 300,
             CONF_MIN_BRIGHTNESS: 50,
             CONF_MAX_BRIGHTNESS: 50,
-            CONF_DETECT_NON_HA_CHANGES: False,
         },
     )
-    await _call_light_3(hass, SERVICE_TURN_ON)
-    # The first interval must request a change, not a redundant command.
-    set_light_brightness(light, 255)
-    light.async_write_ha_state()
-    await hass.async_block_till_done()
-    with patch.object(light, "async_turn_on") as unreported:
-        await switch._async_update_at_interval_action()
-        await hass.async_block_till_done()
-    unreported.assert_awaited_once()
-    assert unreported.call_args.kwargs[ATTR_TRANSITION] == 300
-    timer = switch.manager.transition_timers[ENTITY_LIGHT_3]
-    assert timer.is_running()
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    return switch
 
-    # A temporary disconnect must not interrupt the active transition.
-    state = hass.states.get(ENTITY_LIGHT_3)
-    hass.states.async_set(ENTITY_LIGHT_3, STATE_UNAVAILABLE, state.attributes)
+
+_TRANSITION_LIGHT_ATTRS = {
+    ATTR_BRIGHTNESS: 255,
+    ATTR_SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
+    ATTR_SUPPORTED_FEATURES: LightEntityFeature.TRANSITION,
+}
+
+
+@pytest.mark.parametrize(
+    ("initial_state", "confirmed"),
+    [(STATE_ON, False), (STATE_OFF, False), (STATE_ON, True)],
+    ids=["on-unconfirmed", "off-unconfirmed", "on-confirmed"],
+)
+async def test_unavailable_cancels_only_unconfirmed_transitions(
+    hass,
+    transition_switch,
+    initial_state,
+    confirmed,
+):
+    """Only a reported fade survives a disconnect; explicit off still ends it."""
+    light = ENTITY_LIGHT_3
+    manager = transition_switch.manager
+    context = transition_switch.create_context("test")
+    attrs = _TRANSITION_LIGHT_ATTRS
+    hass.states.async_set(light, initial_state, attrs)
     await hass.async_block_till_done()
-    assert switch.manager.transition_timers.get(ENTITY_LIGHT_3) is timer
-    assert timer.is_running()
-    hass.states.async_set(ENTITY_LIGHT_3, reconnect_state, state.attributes)
-    await hass.async_block_till_done()
-    if reconnect_state == STATE_ON:
-        assert switch.manager.transition_timers.get(ENTITY_LIGHT_3) is timer
+    async with _control_transition_clock():
+        await transition_switch._adapt_light(light, context, 300, force=True)
+        await hass.async_block_till_done()
+        timer = manager.transition_timers[light]
         assert timer.is_running()
-        await _call_light_3(hass, SERVICE_TURN_OFF)
+        if confirmed:
+            attrs = {**attrs, ATTR_BRIGHTNESS: 128}
+            hass.states.async_set(light, STATE_ON, attrs, context=context)
+            await hass.async_block_till_done()
 
-    assert not timer.is_running()
-    assert ENTITY_LIGHT_3 not in switch.manager.transition_timers
-    await _call_light_3(hass, SERVICE_TURN_ON)
-    with patch.object(light, "async_turn_on", wraps=light.async_turn_on) as sent:
-        await switch._async_update_at_interval_action()
+        hass.states.async_set(light, STATE_UNAVAILABLE, attrs)
         await hass.async_block_till_done()
-    sent.assert_awaited_once()
-    assert sent.call_args.kwargs[ATTR_TRANSITION] == 300
+        assert manager.is_transition_timer_running(light) is confirmed
+        assert light not in manager.pending_transition_context_ids
+        if initial_state == STATE_ON:
+            hass.states.async_set(light, STATE_ON, attrs)
+            await hass.async_block_till_done()
+            assert manager.is_transition_timer_running(light) is confirmed
+        hass.states.async_set(light, STATE_OFF, attrs)
+        await hass.async_block_till_done()
+        assert not timer.is_running()
+        assert light not in manager.transition_timers
+
+
+async def test_late_report_preserves_newer_pending_timer(hass, transition_switch):
+    """An older report leaves the newer send timer and its deadline in place."""
+    light = ENTITY_LIGHT_3
+    attrs = _TRANSITION_LIGHT_ATTRS
+    hass.states.async_set(light, STATE_ON, attrs)
+    manager = transition_switch.manager
+    older = transition_switch.create_context("test")
+    newer = transition_switch.create_context("test")
+    async with _control_transition_clock() as clock:
+        await transition_switch._adapt_light(light, older, 10)
+        await transition_switch._adapt_light(light, newer, 30)
+        await hass.async_block_till_done()
+        task = manager.transition_timers[light].task
+
+        report = {**attrs, ATTR_BRIGHTNESS: 128}
+        hass.states.async_set(light, STATE_ON, report, context=older)
+        await hass.async_block_till_done()
+        assert manager.transition_timers[light].task is task
+        assert manager.pending_transition_context_ids[light] == newer.id
+        await clock.advance(30)
+        assert manager.transition_timers[light].is_running()
+        await clock.advance(1)
+        assert not manager.transition_timers[light].is_running()
+        assert light not in manager.pending_transition_context_ids
 
 
 async def test_disabling_profile_preserves_shared_light_transition(hass, cleanup):
@@ -3212,6 +3252,8 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
 
     brightness_reported = asyncio.Event()
     reported_colors = []
+    pending_color_contexts = []
+    manager = switch.manager
 
     async def record_report(event):
         state = event.data["new_state"]
@@ -3225,6 +3267,18 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
 
     hass.bus.async_listen(EVENT_STATE_CHANGED, record_report)
     real_sleep = asyncio.sleep
+    original_turn_on = light.async_turn_on
+
+    async def turn_on(**kwargs):
+        if ATTR_COLOR_TEMP_KELVIN in kwargs and starting_color != 2500:
+            pending_color_contexts.append(
+                (
+                    manager.pending_transition_context_ids.get(ENTITY_LIGHT_3),
+                    light._context.id,
+                ),
+            )
+        await original_turn_on(**kwargs)
+
     async with _control_transition_clock() as clock:
 
         async def sleep(delay, *args, **kwargs):
@@ -3236,7 +3290,7 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
 
         with (
             patch.object(asyncio, "sleep", new=sleep),
-            patch.object(light, "async_turn_on", wraps=light.async_turn_on) as sent,
+            patch.object(light, "async_turn_on", side_effect=turn_on) as sent,
         ):
             await switch._async_update_at_interval_action()
             await hass.async_block_till_done()
@@ -3244,6 +3298,17 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
             assert reported_colors == [starting_color] + (
                 [2500] if starting_color != 2500 else []
             )
+            if starting_color != 2500:
+                [(pending, reported)] = pending_color_contexts
+                assert pending == reported
+                assert ENTITY_LIGHT_3 not in manager.pending_transition_context_ids
+                assert clock.delays == [16, 15, 15]
+                attrs = hass.states.get(ENTITY_LIGHT_3).attributes
+                hass.states.async_set(ENTITY_LIGHT_3, STATE_UNAVAILABLE, attrs)
+                await hass.async_block_till_done()
+                assert manager.transition_timers[ENTITY_LIGHT_3].is_running()
+                hass.states.async_set(ENTITY_LIGHT_3, STATE_ON, attrs)
+                await hass.async_block_till_done()
 
             # Next tick: 30 s interval + 0.25 s split delay + 0.5 s overhead.
             await clock.advance(15.5)

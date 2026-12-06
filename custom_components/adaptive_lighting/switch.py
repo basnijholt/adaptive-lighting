@@ -1525,9 +1525,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             # reports the new state, so an interval update in between doesn't
             # compare the new target with the old state, see #1655. Lights can
             # report late; later split calls get no grace to avoid skipping a tick.
-            # The timer restarts without it once the light reports. Only start it
-            # when this command has a transition, because `last_service_data` may
-            # still hold the transition of an earlier command.
+            # The first report for this context restarts the timer without grace.
+            # Only start a timer for commands with a transition; `last_service_data`
+            # may still hold the transition of an earlier command.
             # Send redundant commands as configured, but don't block other
             # profiles waiting for a state change that won't come.
             started_timer_task = None
@@ -1539,12 +1539,17 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 ).has_any()
             ):
                 grace = SEND_TRANSITION_GRACE if is_first_call else 0
-                started_timer_task = self.manager.start_transition_timer(light, grace)
+                started_timer_task = self.manager.start_transition_timer(
+                    light,
+                    grace,
+                    pending_context_id=data.context.id,
+                )
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
                     SERVICE_TURN_ON,
                     service_data,
+                    blocking=False,
                     context=data.context,
                 )
             except BaseException:
@@ -1656,8 +1661,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filtered_lights: list[str] = []
             for light in on_lights:
                 # Don't adapt lights that haven't finished prior transitions.
-                timer = self.manager.transition_timers.get(light)
-                if timer is not None and timer.is_running():
+                if self.manager.is_transition_timer_running(light):
                     _LOGGER.debug(
                         "%s: Light '%s' is still transitioning, context.id='%s'",
                         self._name,
@@ -1981,6 +1985,7 @@ class AdaptiveLightingManager:
 
         # Track light transitions
         self.transition_timers: dict[str, _AsyncSingleShotTimer] = {}
+        self.pending_transition_context_ids: dict[str, str] = {}
 
         # Track _execute_cancellable_adaptation_calls tasks
         self.adaptation_tasks: set[asyncio.Task[None]] = set()
@@ -2437,8 +2442,9 @@ class AdaptiveLightingManager:
             if delay is None:  # Timer object exists, but should not anymore
                 timer.cancel()
                 timers_dict.pop(light)
-            else:  # Timer object already exists, just update the delay and restart it
+            else:  # Reuse the timer object with the latest delay and callback
                 timer.delay = delay
+                timer.callback = reset_coroutine
                 timer.start()
         elif delay is not None:  # Timer object does not exist, create it
             timer = _AsyncSingleShotTimer(delay, reset_coroutine)
@@ -2449,10 +2455,12 @@ class AdaptiveLightingManager:
         self,
         light: str,
         extra_delay: float = 0,
+        pending_context_id: str | None = None,
     ) -> asyncio.Task[None] | None:
         """Start the transition timer for a light and return its task.
 
         The timer lasts the transition of the last adaptation plus `extra_delay`.
+        A context ID marks a send-time timer that the light has not confirmed.
         """
         last_service_data = self.last_service_data.get(light)
         if last_service_data is None:
@@ -2477,7 +2485,11 @@ class AdaptiveLightingManager:
         )
 
         async def reset() -> None:
-            # Called when the timer expires, doesn't need to do anything
+            if (
+                pending_context_id is not None
+                and self.pending_transition_context_ids.get(light) == pending_context_id
+            ):
+                self.pending_transition_context_ids.pop(light, None)
             _LOGGER.debug(
                 "Transition finished for light %s",
                 light,
@@ -2489,9 +2501,19 @@ class AdaptiveLightingManager:
             last_transition + extra_delay,
             reset,
         )
+        if pending_context_id is not None:
+            self.pending_transition_context_ids[light] = pending_context_id
+        else:
+            self.pending_transition_context_ids.pop(light, None)
         return self.transition_timers[light].task
 
+    def is_transition_timer_running(self, light: str) -> bool:
+        """Return whether the light has an active transition timer."""
+        timer = self.transition_timers.get(light)
+        return timer is not None and timer.is_running()
+
     def _cancel_transition_timer(self, light: str) -> None:
+        self.pending_transition_context_ids.pop(light, None)
         if timer := self.transition_timers.pop(light, None):
             timer.cancel()
 
@@ -2725,6 +2747,8 @@ class AdaptiveLightingManager:
     def reset(self, *lights: str, reset_manual_control: bool = True) -> None:
         """Reset the 'manual_control' status of the lights."""
         for light in lights:
+            if light in self.pending_transition_context_ids:
+                self._cancel_transition_timer(light)
             if reset_manual_control:
                 _LOGGER.debug(
                     "Light %s: Clearing manual control attributes.",
@@ -2921,6 +2945,7 @@ class AdaptiveLightingManager:
                 entity_id,
             )
             if is_our_context(new_on.context):
+                pending_context_id = self.pending_transition_context_ids.get(entity_id)
                 if (
                     last_state is not None
                     and last_state[0].context.id == new_on.context.id
@@ -2933,14 +2958,14 @@ class AdaptiveLightingManager:
                         new_on.context.id,
                     )
                     self.our_last_state_on_change[entity_id].append(new_on)
+                    # Confirm a split step without extending its deadline.
+                    if pending_context_id == new_on.context.id:
+                        self.pending_transition_context_ids.pop(entity_id, None)
                 else:
-                    _LOGGER.debug(
-                        "AdaptiveLightingManager: New adapt '%s' found for %s",
-                        new_on,
-                        entity_id,
-                    )
                     self.our_last_state_on_change[entity_id] = [new_on]
-                    self.start_transition_timer(entity_id)
+                    # An older report must not replace a newer pending timer.
+                    if pending_context_id in (None, new_on.context.id):
+                        self.start_transition_timer(entity_id)
             elif last_state is not None:
                 self.our_last_state_on_change[entity_id].append(new_on)
             self.consume_pending_manual_control_state(
@@ -2953,7 +2978,9 @@ class AdaptiveLightingManager:
             # Availability loss invalidates pending commands, not manual state.
             self.cancel_ongoing_adaptation_calls(entity_id)
 
-        if new_off:
+        if new_off or (
+            new_on is None and entity_id in self.pending_transition_context_ids
+        ):
             self._cancel_transition_timer(entity_id)
 
         if old_on and new_off:
