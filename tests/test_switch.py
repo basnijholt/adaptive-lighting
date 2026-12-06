@@ -123,6 +123,7 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     CONF_LIGHTS,
     CONF_NAME,
+    CONF_PARAMS,
     EVENT_CALL_SERVICE,
     EVENT_STATE_CHANGED,
     SERVICE_TOGGLE,
@@ -130,6 +131,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityCategory,
 )
 from homeassistant.core import (
@@ -3205,7 +3207,7 @@ async def test_multi_profile_intercept_context_links_to_origin(hass):
 
 
 async def test_skipped_light_context_links_to_origin(hass):
-    """A split call for an unmanaged light links its new call to the origin."""
+    """A replay keeps the caller and an Adaptive Lighting context linked to the origin."""
     lights, _, _ = await setup_proactive_multiple_lights_two_switches(hass)
     origin = await _admin_context(hass, "skipped_light_origin")
 
@@ -3215,11 +3217,17 @@ async def test_skipped_light_context_links_to_origin(hass):
         [lights[0], lights[2]],
         return_full_events=True,
     )
-    skipped_events = [event for event in events if ":skpp:" in event.context.id]
+    skipped_events = [
+        event for event in events if is_our_context(event.context, "skipped")
+    ]
 
     assert len(skipped_events) == 1
-    assert skipped_events[0].context.parent_id == origin.id
-    assert skipped_events[0].context.user_id is None
+    replay_context = skipped_events[0].context
+    assert replay_context.parent_id == origin.id
+    assert replay_context.user_id == origin.user_id
+    state = hass.states.get(lights[2])
+    assert state.state == STATE_ON
+    assert state.context.id == replay_context.id
 
 
 def _mock_sun_light_settings(switch: AdaptiveSwitch, settings: dict[str, Any]):
@@ -3228,9 +3236,16 @@ def _mock_sun_light_settings(switch: AdaptiveSwitch, settings: dict[str, Any]):
     switch._sun_light_settings = sun_light_settings_mock
 
 
-async def test_proactive_adaptation(hass):
-    """Validate that a proactive adaptation updates the original service call."""
-    switch, _ = await setup_lights_and_switch(hass, {CONF_INTERCEPT: True}, True)
+@pytest.mark.parametrize("initial_state", [STATE_OFF, STATE_UNKNOWN])
+async def test_proactive_adaptation(hass, initial_state):
+    """Adapt the original call even before the light reports its power state."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {CONF_INTERCEPT: True, CONF_ONLY_ONCE: True},
+        all_lights=True,
+    )
+    state = hass.states.get(ENTITY_LIGHT_3)
+    hass.states.async_set(ENTITY_LIGHT_3, initial_state, state.attributes)
 
     _mock_sun_light_settings(
         switch,
@@ -3253,9 +3268,217 @@ async def test_proactive_adaptation(hass):
 
     # Expect adapted light state
     state = hass.states.get(ENTITY_LIGHT_3)
+    assert state.state == STATE_ON
     # Sun light settings use %, state only contains absolute
     assert state.attributes[ATTR_BRIGHTNESS] == 171  # == 67%
     assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
+
+
+@pytest.mark.parametrize(
+    ("service", "expected_on_light_state"),
+    [(SERVICE_TURN_ON, STATE_ON), (SERVICE_TOGGLE, STATE_OFF)],
+)
+async def test_unavailable_light_does_not_block_interception(
+    hass,
+    service,
+    expected_on_light_state,
+):
+    """Adapt the off target while preserving the service for skipped targets."""
+    switch, (_, unavailable, _) = await setup_lights_and_switch(
+        hass,
+        {CONF_INTERCEPT: True, CONF_MULTI_LIGHT_INTERCEPT: False},
+        all_lights=True,
+    )
+    unavailable._attr_available = False
+    unavailable.async_write_ha_state()
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 67,
+            ATTR_COLOR_TEMP_KELVIN: 3448,
+            "force_rgb_color": False,
+        },
+    )
+    context = Context()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: [ENTITY_LIGHT_3, ENTITY_LIGHT_1, ENTITY_LIGHT_2]},
+        blocking=True,
+        context=context,
+    )
+    await hass.async_block_till_done()
+
+    assert switch.manager.is_proactively_adapting(context.id)
+    adapted = hass.states.get(ENTITY_LIGHT_3)
+    assert adapted.state == STATE_ON
+    assert adapted.attributes[ATTR_BRIGHTNESS] == 171
+    assert hass.states.is_state(ENTITY_LIGHT_1, expected_on_light_state)
+    assert hass.states.is_state(ENTITY_LIGHT_2, STATE_UNAVAILABLE)
+    assert not switch.manager.get_manual_control_attributes(ENTITY_LIGHT_2)
+
+
+@pytest.mark.parametrize(
+    "denied_light",
+    [ENTITY_LIGHT_1, ENTITY_LIGHT_3],
+    ids=["skipped", "intercepted"],
+)
+async def test_mixed_toggle_denies_all_targets_if_one_is_unauthorized(
+    hass,
+    hass_read_only_user,
+    denied_light,
+):
+    """A denied target prevents both the replay and the original toggle."""
+    switch, (_, unavailable, _) = await setup_lights_and_switch(
+        hass,
+        {CONF_INTERCEPT: True, CONF_MULTI_LIGHT_INTERCEPT: False},
+        all_lights=True,
+    )
+    unavailable._attr_available = False
+    unavailable.async_write_ha_state()
+    await hass.async_block_till_done()
+
+    targets = [ENTITY_LIGHT_1, ENTITY_LIGHT_2, ENTITY_LIGHT_3]
+    hass_read_only_user.mock_policy(
+        {
+            "entities": {
+                "entity_ids": {
+                    target: True for target in targets if target != denied_light
+                },
+            },
+        },
+    )
+    context = Context(user_id=hass_read_only_user.id)
+    before = [hass.states.get(target) for target in targets]
+    assert [state.state for state in before] == [STATE_ON, STATE_UNAVAILABLE, STATE_OFF]
+
+    with pytest.raises(Unauthorized) as exc_info:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TOGGLE,
+            {ATTR_ENTITY_ID: targets},
+            blocking=True,
+            context=context,
+        )
+    assert exc_info.value.entity_id == denied_light
+    assert exc_info.value.context is context
+    await hass.async_block_till_done()
+
+    assert [hass.states.get(target) for target in targets] == before
+    assert not switch.manager.is_proactively_adapting(context.id)
+
+
+@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TOGGLE])
+async def test_intercept_area_ignores_non_light_permissions(
+    hass,
+    hass_read_only_user,
+    test_area,
+    service,
+):
+    """An area light call doesn't require permission to control its switches."""
+    await setup_lights(hass)
+    registry = entity_registry.async_get(hass)
+    fan = registry.async_get_or_create(
+        SWITCH_DOMAIN,
+        "test",
+        "room_fan",
+        suggested_object_id="room_fan",
+    )
+    for entity_id in (ENTITY_LIGHT_1, fan.entity_id):
+        registry.async_update_entity(entity_id, area_id=test_area.id)
+    hass.states.async_set(fan.entity_id, STATE_OFF)
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    assert hass.states.is_state(ENTITY_LIGHT_1, STATE_OFF)
+    hass_read_only_user.mock_policy(
+        {"entities": {"entity_ids": {ENTITY_LIGHT_1: True}}},
+    )
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        service,
+        {ATTR_AREA_ID: test_area.id},
+        blocking=True,
+        context=Context(user_id=hass_read_only_user.id),
+    )
+    await hass.async_block_till_done()
+
+    adapted = hass.states.get(ENTITY_LIGHT_1)
+    assert adapted.state == STATE_ON
+    assert adapted.attributes[ATTR_BRIGHTNESS] == 128
+    assert hass.states.is_state(fan.entity_id, STATE_OFF)
+
+
+async def test_non_bare_turn_on_does_not_mark_unavailable_light_manual(hass):
+    """An explicit brightness and color request doesn't mark an unavailable light."""
+    switch, (_, unavailable, _) = await setup_lights_and_switch(
+        hass,
+        {CONF_INTERCEPT: True, CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True},
+    )
+    unavailable._attr_available = False
+    unavailable.async_write_ha_state()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {
+            ATTR_ENTITY_ID: ENTITY_LIGHT_2,
+            ATTR_BRIGHTNESS: 200,
+            ATTR_COLOR_TEMP_KELVIN: 3000,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert not switch.manager.get_manual_control_attributes(ENTITY_LIGHT_2)
+
+
+@pytest.mark.parametrize("missing_state", [False, True], ids=["unavailable", "missing"])
+async def test_unready_light_turn_on_passes_through(hass, missing_state, cleanup):
+    """A bare call leaves both adaptation history and service parameters intact."""
+    *_, light = await setup_lights(hass)
+    forwarded = []
+    setup_service_call_interceptor(
+        hass,
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        lambda _call, data: forwarded.append(data[CONF_PARAMS]),
+    )
+    config = {CONF_LIGHTS: [ENTITY_LIGHT_3], CONF_INTERCEPT: True}
+    _, switch = await setup_switch(hass, config)
+    light._attr_available = False
+    light.async_write_ha_state()
+    if missing_state:
+        hass.states.async_remove(ENTITY_LIGHT_3)
+    last_data = {ATTR_BRIGHTNESS: 42}
+    switch.manager.last_service_data[ENTITY_LIGHT_3] = last_data
+    context = Context()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_3},
+        blocking=True,
+        context=context,
+    )
+    await hass.async_block_till_done()
+
+    assert switch.manager.last_service_data.get(ENTITY_LIGHT_3) == last_data
+    assert not switch.manager.is_proactively_adapting(context.id)
+    assert forwarded == [{}]
 
 
 async def test_proactive_adaptation_with_separate_commands(hass):
