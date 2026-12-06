@@ -55,11 +55,8 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SEND_SPLIT_DELAY,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SKIP_REDUNDANT_COMMANDS,
-<<<<<<< HEAD
     CONF_SLEEP_COLOR_TEMP,
-=======
     CONF_SLEEP_RGB_COLOR,
->>>>>>> origin/main
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
     CONF_SLEEP_TRANSITION,
     CONF_SUNRISE_OFFSET,
@@ -3957,7 +3954,7 @@ async def test_unavailable_light_does_not_block_interception(
     )
     await hass.async_block_till_done()
 
-    assert switch.manager.is_proactively_adapting(context.id)
+    assert switch.manager.is_proactively_adapting(context.id, ENTITY_LIGHT_3)
     adapted = hass.states.get(ENTITY_LIGHT_3)
     assert adapted.state == STATE_ON
     assert adapted.attributes[ATTR_BRIGHTNESS] == 171
@@ -4013,7 +4010,10 @@ async def test_mixed_toggle_denies_all_targets_if_one_is_unauthorized(
     await hass.async_block_till_done()
 
     assert [hass.states.get(target) for target in targets] == before
-    assert not switch.manager.is_proactively_adapting(context.id)
+    assert all(
+        not switch.manager.is_proactively_adapting(context.id, target)
+        for target in targets
+    )
 
 
 @pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TOGGLE])
@@ -4125,7 +4125,7 @@ async def test_unready_light_turn_on_passes_through(hass, missing_state, cleanup
     await hass.async_block_till_done()
 
     assert switch.manager.last_service_data.get(ENTITY_LIGHT_3) == last_data
-    assert not switch.manager.is_proactively_adapting(context.id)
+    assert not switch.manager.is_proactively_adapting(context.id, ENTITY_LIGHT_3)
     assert forwarded == [{}]
 
 
@@ -7528,7 +7528,6 @@ async def test_unloaded_polling_profile_preserves_other_split_adaptation(
     assert ATTR_COLOR_TEMP_KELVIN in calls[-1]
 
 
-<<<<<<< HEAD
 @pytest.mark.parametrize("brightness_mode", ["linear", "tanh"])
 async def test_zero_length_brightness_ramp_switches_instantly(hass, brightness_mode):
     """A ramp of zero seconds must not divide by zero; brightness steps instead."""
@@ -7694,7 +7693,8 @@ async def test_last_unload_disables_manager_after_yaml_import(hass):
     disable.assert_called_once()
     assert ATTR_ADAPTIVE_LIGHTING_MANAGER not in hass.data[DOMAIN]
     assert hass.data[DOMAIN]["__yaml__"] == {"some_yaml_switch"}
-=======
+
+
 RECOVERY_DELAY = 0.1234
 UPDATE_ENTITY = "homeassistant.components.adaptive_lighting.switch.async_update_entity"
 
@@ -8297,4 +8297,3 @@ async def test_skip_redundant_commands_sleep_rgb_color(hass):
     await hass.async_block_till_done()
 
     assert not await adapt_and_track_calls()
->>>>>>> origin/main
