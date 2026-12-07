@@ -539,10 +539,21 @@ def timedelta_as_int(value: timedelta) -> float:
     return value.total_seconds()
 
 
+def validate_interval(value: Any, *, fallback_to_default: bool = False) -> timedelta:
+    """Require at least one second, with a safe fallback for saved entries."""
+    interval = cv.time_period(value)
+    if interval >= timedelta(seconds=1):
+        return interval
+    if fallback_to_default:
+        return timedelta(seconds=DEFAULT_INTERVAL)
+    msg = "interval must be at least 1 second"
+    raise vol.Invalid(msg)
+
+
 # conf_option: (validator, coerce) tuples
 # these validators cannot be serialized but can be serialized when coerced by coerce.
 EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
-    CONF_INTERVAL: (cv.time_period, timedelta_as_int),
+    CONF_INTERVAL: (validate_interval, timedelta_as_int),
     CONF_SUNRISE_OFFSET: (cv.time_period, timedelta_as_int),
     CONF_SUNRISE_TIME: (cv.time, str),
     CONF_MIN_SUNRISE_TIME: (cv.time, str),

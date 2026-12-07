@@ -1,6 +1,7 @@
 """Tests for Adaptive Lighting integration."""
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -8,8 +9,10 @@ import voluptuous.error
 from homeassistant.components import adaptive_lighting
 from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    CONF_INTERVAL,
     CONF_LIGHTS,
     CONF_TURN_ON_LIGHTS,
+    DEFAULT_INTERVAL,
     DEFAULT_NAME,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
@@ -17,7 +20,7 @@ from homeassistant.components.adaptive_lighting.const import (
     UNDO_UPDATE_LISTENER,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
+from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry, service
@@ -52,6 +55,22 @@ async def test_setup_with_config(hass):
     assert adaptive_lighting.DOMAIN in hass.data
 
 
+@pytest.mark.parametrize("interval", [0, -1, 0.5, "00:00:00", {"milliseconds": 500}])
+def test_yaml_rejects_short_interval(interval):
+    """YAML interval values must parse to at least one second."""
+    domain = adaptive_lighting.DOMAIN
+    with pytest.raises(voluptuous.error.Invalid, match="at least 1 second"):
+        adaptive_lighting.CONFIG_SCHEMA({domain: {CONF_INTERVAL: interval}})
+
+
+@pytest.mark.parametrize("interval", [1, "00:00:01", {"seconds": 1}])
+def test_yaml_accepts_minimum_interval(interval):
+    """Keep accepting HA time period formats at the one-second boundary."""
+    domain = adaptive_lighting.DOMAIN
+    config = adaptive_lighting.CONFIG_SCHEMA({domain: {CONF_INTERVAL: interval}})
+    assert config[domain][0][CONF_INTERVAL] == 1
+
+
 async def test_successful_config_entry(hass):
     """Test that Adaptive Lighting is configured successfully."""
     entry = MockConfigEntry(
@@ -65,6 +84,46 @@ async def test_successful_config_entry(hass):
     assert entry.state == ConfigEntryState.LOADED
 
     assert UNDO_UPDATE_LISTENER in hass.data[adaptive_lighting.DOMAIN][entry.entry_id]
+
+
+@pytest.mark.parametrize(
+    ("source", "data", "options"),
+    [
+        pytest.param(SOURCE_USER, {}, {CONF_INTERVAL: 0}, id="ui-options"),
+        pytest.param(SOURCE_USER, {CONF_INTERVAL: 0}, {}, id="ui-data"),
+        pytest.param(SOURCE_IMPORT, {CONF_INTERVAL: 0}, {}, id="yaml-import"),
+    ],
+)
+async def test_legacy_zero_interval_uses_default_cadence(hass, source, data, options):
+    """Load saved zero intervals without registering half-second recurring updates."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(
+        domain=domain,
+        source=source,
+        unique_id=DEFAULT_NAME,
+        data={CONF_NAME: DEFAULT_NAME, **data},
+        options=options,
+    )
+    entry.add_to_hass(hass)
+    if source == SOURCE_IMPORT:
+        hass.data.setdefault(domain, {})["__yaml__"] = {entry.unique_id}
+
+    switch_module = "homeassistant.components.adaptive_lighting.switch"
+    with (
+        patch(
+            f"{switch_module}.AdaptiveSwitch._stagger_offset",
+            return_value=timedelta(),
+        ),
+        patch(f"{switch_module}.async_track_time_interval") as track_interval,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state == ConfigEntryState.LOADED
+    track_interval.assert_called_once()
+    assert track_interval.call_args.kwargs["interval"] == timedelta(
+        seconds=DEFAULT_INTERVAL + 0.5,
+    )
 
 
 async def test_unload_entry(hass):

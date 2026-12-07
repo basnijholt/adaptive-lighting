@@ -17,9 +17,11 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
+    CONF_INTERVAL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
+    DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
     DOMAIN,
@@ -191,6 +193,34 @@ async def test_options_schema_has_each_setting_once(hass):
     assert {field["name"] for field in serialized_advanced["schema"]} == set(
         DEFAULT_DATA,
     ) - BASIC_OPTIONS
+
+
+async def test_options_interval_minimum(hass):
+    """Show a safe default for legacy zero and require at least one second to save."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: DEFAULT_NAME},
+        options={CONF_INTERVAL: 0},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    initial_interval = _schema_defaults(result["data_schema"])[CONF_INTERVAL]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
+    )
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "option_error"}
+    assert initial_interval == DEFAULT_INTERVAL
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_INTERVAL: 1, "advanced": ADVANCED_DATA},
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_INTERVAL] == 1
 
 
 @pytest.mark.parametrize("lights", [[], ["light.missing"]])
