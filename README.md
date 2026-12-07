@@ -1,7 +1,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-189-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-190-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting: Enhance Your Home's Atmosphere with Smart, Sun-Synchronized Lighting 🌙
@@ -1201,6 +1201,9 @@ Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/pankrusheff"><img src="https://avatars.githubusercontent.com/u/15006105?v=4&size=100" width="100px" height="100px" alt="Dima Pankrushev"/><br /><sub><b>Dima Pankrushev</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Apankrusheff" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/stebl27"><img src="https://avatars.githubusercontent.com/u/169450388?v=4&size=100" width="100px" height="100px" alt="stebl27"/><br /><sub><b>stebl27</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Astebl27" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/alecrubin"><img src="https://avatars.githubusercontent.com/u/8213066?v=4&size=100" width="100px" height="100px" alt="Alec Rubin"/><br /><sub><b>Alec Rubin</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Aalecrubin" title="Bug reports">🐛</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="http://calibrated.one"><img src="https://avatars.githubusercontent.com/u/7447500?v=4&size=100" width="100px" height="100px" alt="Callum Walker"/><br /><sub><b>Callum Walker</b></sub></a><br /><a href="#ideas-calwalker1" title="Ideas, Planning, & Feedback">🤔</a></td>
     </tr>
   </tbody>
   <tfoot>
