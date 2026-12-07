@@ -7,10 +7,11 @@ Used by markdown-code-runner to generate documentation pages from README content
 from __future__ import annotations
 
 import posixpath
+import re
 
 
 def _transform_readme_links(content: str, *, page: str = "") -> str:
-    """Relink README anchors from a page path relative to the docs root."""
+    """Relink README anchors and assets relative to a docs page."""
     link_map = {
         "#bulb-features": "index.md#features",
         "#rocket-installation--quick-start": "getting-started.md#installation",
@@ -53,4 +54,15 @@ def _transform_readme_links(content: str, *, page: str = "") -> str:
             f"]({relative_path}{separator}{fragment})",
         )
 
-    return content
+    assets = posixpath.relpath("assets", posixpath.dirname(page))
+
+    def rewrite_asset_attribute(match: re.Match[str]) -> str:
+        attribute, quote, urls = match.groups()
+        urls = re.sub(r"(^|,\s*)docs/assets/", rf"\g<1>{assets}/", urls)
+        return f"{attribute}{quote}{urls}{quote}"
+
+    return re.sub(
+        r"""(\s(?:src|srcset)=)(["'])(.*?)\2""",
+        rewrite_asset_attribute,
+        content.replace("](docs/assets/", f"]({assets}/"),
+    )
