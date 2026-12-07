@@ -24,7 +24,7 @@ from .switch import validate
 _LOGGER = logging.getLogger(__name__)
 
 OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS = {
-    "webapp_url": "https://basnijholt.github.io/adaptive-lighting",
+    "webapp_url": "https://adaptive-lighting.nijho.lt/simulator/",
     "docs_url": "https://github.com/basnijholt/adaptive-lighting#readme",
 }
 ADVANCED_OPTIONS_SECTION = "advanced"
