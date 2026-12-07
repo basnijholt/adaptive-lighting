@@ -844,10 +844,10 @@ means an intentional mode-only change to an equivalent color is ignored.
 
 This setting applies to the whole instance. Use separate instances for different
 lights; if two instances share a light, a stricter instance can still mark it as
-manually controlled. Changing this setting with
+manually controlled. Changing this setting through Advanced Settings or
 `adaptive_lighting.change_switch_settings` preserves existing manual-control
-flags. Saving changes in Advanced Settings reloads the entry; restoring an
-enabled switch clears those flags. Neither method corrects inaccurate readback.
+flags. Neither method corrects inaccurate readback. To clear an existing pause,
+call `adaptive_lighting.set_manual_control` with `manual_control: false`.
 
 #### :signal_strength: WiFi Networks
 

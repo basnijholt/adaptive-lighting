@@ -1140,13 +1140,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             and previous._take_over_control
             and not self._take_over_control
         ):
-            # Keep the pause only where another profile still enables takeover.
+            # Keep the pause only where another active profile enables takeover.
             retained = set(self.lights).intersection(previous.lights)
             self.manager.reset(
                 *self.manager.unowned_lights(
                     retained,
                     exclude_entry_id=entry_id,
-                    owner_filter=lambda owner: owner._take_over_control,
+                    owner_filter=lambda owner: owner.is_on is True
+                    and owner._take_over_control,
                 ),
             )
         if self.hass.is_running:
@@ -1195,25 +1196,10 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self._auto_reset_manual_control_time,
         )
         if not self._auto_reset_manual_control_time:
-            times = self.manager.auto_reset_manual_control_times
-            timers = self.manager.auto_reset_manual_control_timers
-            tracked = times.keys() | timers.keys()
-            candidates = (set(all_lights) | removed) & tracked
-            if not candidates:
-                return
-
-            canceled_lights = []
-            for light in self.manager.unowned_lights(
-                candidates,
+            self.manager.cancel_unowned_auto_resets(
+                all_lights,
                 exclude_entry_id=self._config_entry.entry_id,
-                owner_filter=lambda owner: bool(owner._auto_reset_manual_control_time),
-            ):
-                times.pop(light, None)
-                if timer := timers.pop(light, None):
-                    timer.cancel()
-                    canceled_lights.append(light)
-            if canceled_lights:
-                self.manager._schedule_manual_control_state_update(*canceled_lights)
+            )
 
     async def _setup_listeners(self, _: HomeAssistant | None = None) -> None:
         _LOGGER.debug("%s: Called '_setup_listeners'", self._name)
@@ -2962,7 +2948,7 @@ class AdaptiveLightingManager:
             self._schedule_manual_control_state_update(*lights)
 
     def finish_unloading_switch(self, entry_id: str) -> None:
-        """Retire a departing profile's lights not claimed by a loaded profile."""
+        """Reconcile a departing profile's lights and timers with current owners."""
         if switch := self.departing_switches.pop(entry_id, None):
             self.remove_unowned_lights(switch.lights)
 
@@ -2989,8 +2975,36 @@ class AdaptiveLightingManager:
         return unowned
 
     def remove_unowned_lights(self, lights: Iterable[str]) -> None:
-        """Retire removed targets unless another profile owns or may reclaim them."""
-        self.remove_lights(*self.unowned_lights(lights))
+        """Retire unowned targets and drop timeouts no remaining owner enables."""
+        targets = set(lights)
+        self.remove_lights(*self.unowned_lights(targets))
+        self.cancel_unowned_auto_resets(targets)
+
+    def cancel_unowned_auto_resets(
+        self,
+        lights: Iterable[str],
+        *,
+        exclude_entry_id: str | None = None,
+    ) -> None:
+        """Drop unused auto-reset delays and timers without clearing manual control."""
+        times = self.auto_reset_manual_control_times
+        timers = self.auto_reset_manual_control_timers
+        candidates = {light for light in lights if light in times or light in timers}
+        if not candidates:
+            return
+
+        canceled_lights = []
+        for light in self.unowned_lights(
+            candidates,
+            exclude_entry_id=exclude_entry_id,
+            owner_filter=lambda owner: bool(owner._auto_reset_manual_control_time),
+        ):
+            times.pop(light, None)
+            if timer := timers.pop(light, None):
+                timer.cancel()
+                canceled_lights.append(light)
+        if canceled_lights:
+            self._schedule_manual_control_state_update(*canceled_lights)
 
     def remove_lights(self, *lights: str, preserve_fades: bool = True) -> None:
         """Retire tracking and pending work for targets no profile owns anymore."""

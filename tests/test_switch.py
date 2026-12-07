@@ -1129,12 +1129,12 @@ async def test_reload_keeps_physical_change_detection(hass, cleanup, freezer, mo
 
 
 @pytest.mark.parametrize(
-    "sibling_takeover",
-    [True, False],
-    ids=["sibling-takeover", "last-takeover"],
+    ("sibling_takeover", "sibling_on"),
+    [(True, True), (False, True), (True, False)],
+    ids=["sibling-takeover", "last-takeover", "sibling-off"],
 )
-async def test_options_reload_disabling_takeover(hass, sibling_takeover):
-    """Release a pause only if no other profile has takeover enabled for the light."""
+async def test_options_reload_disabling_takeover(hass, sibling_takeover, sibling_on):
+    """Release a pause only if no other active profile has takeover enabled."""
     await setup_lights(hass)
     settings = {
         CONF_INITIAL_TRANSITION: 0,
@@ -1155,6 +1155,13 @@ async def test_options_reload_disabling_takeover(hass, sibling_takeover):
             CONF_TAKE_OVER_CONTROL: sibling_takeover,
         },
     )
+    if not sibling_on:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: sibling.entity_id},
+            blocking=True,
+        )
     for light in (ENTITY_LIGHT_1, ENTITY_LIGHT_2):
         await hass.services.async_call(
             LIGHT_DOMAIN,
@@ -1176,15 +1183,17 @@ async def test_options_reload_disabling_takeover(hass, sibling_takeover):
 
     reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
     assert reloaded is not switch
-    expected_manual = [ENTITY_LIGHT_2] if sibling_takeover else []
+    keep_pause = sibling_takeover and sibling_on
+    expected_manual = [ENTITY_LIGHT_2] if keep_pause else []
     for profile in (reloaded, sibling):
-        assert (
-            profile.extra_state_attributes["manual_control_brightness"]
-            == expected_manual
-        )
+        if profile.is_on:
+            assert (
+                profile.extra_state_attributes["manual_control_brightness"]
+                == expected_manual
+            )
     assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
     assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == (
-        77 if sibling_takeover else 128
+        77 if keep_pause else 128
     )
 
 
@@ -1236,6 +1245,91 @@ async def test_options_reload_drops_removed_light(hass, cleanup, old_delay, new_
     if old_delay:
         assert not timers[ENTITY_LIGHT_2].is_running()
         assert timers[ENTITY_LIGHT_1].is_running() == bool(new_delay)
+
+
+@pytest.mark.parametrize("sibling_delay", [0, 3600])
+async def test_options_reload_removing_shared_light_reconciles_timer(
+    hass,
+    cleanup,
+    monkeypatch,
+    sibling_delay,
+):
+    """A shared light's old deadline only applies if a remaining owner enables it."""
+    await setup_lights(hass)
+    delay = 3600
+    deadline = asyncio.Event()
+    original_sleep = asyncio.sleep
+
+    async def sleep_until_deadline(seconds, *args, **kwargs):
+        if seconds == delay:
+            await deadline.wait()
+        else:
+            await original_sleep(seconds, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep_until_deadline)
+    settings = {
+        CONF_INITIAL_TRANSITION: 0,
+        CONF_TRANSITION: 0,
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+    }
+    shared = ENTITY_LIGHT_2
+    entry, switch = await setup_switch(
+        hass,
+        {
+            **settings,
+            CONF_LIGHTS: [ENTITY_LIGHT_1, shared],
+            CONF_AUTORESET_CONTROL: delay,
+        },
+    )
+    _, sibling = await setup_switch(
+        hass,
+        {
+            **settings,
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [shared],
+            CONF_AUTORESET_CONTROL: sibling_delay,
+        },
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: shared, ATTR_BRIGHTNESS: 77},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    manager = switch.manager
+    timer = manager.auto_reset_manual_control_timers[shared]
+    task = timer.task
+    assert timer.is_running()
+    assert task is not None
+
+    hass.config_entries.async_update_entry(
+        entry,
+        options={CONF_LIGHTS: [ENTITY_LIGHT_1]},
+    )
+    await hass.async_block_till_done()
+    assert sibling.extra_state_attributes["manual_control_brightness"] == [shared]
+    if sibling_delay:
+        assert manager.auto_reset_manual_control_timers[shared] is timer
+        assert timer.task is task
+
+    deadline.set()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    await hass.async_block_till_done()
+
+    assert sibling.extra_state_attributes["manual_control_brightness"] == (
+        [] if sibling_delay else [shared]
+    )
+    assert hass.states.get(shared).attributes[ATTR_BRIGHTNESS] == (
+        128 if sibling_delay else 77
+    )
+    assert shared not in manager.auto_reset_manual_control_timers
+    if not sibling_delay:
+        assert task.cancelled()
+        assert shared not in manager.auto_reset_manual_control_times
+        assert not sibling.extra_state_attributes["autoreset_time_remaining"]
 
 
 @pytest.mark.parametrize("sibling_delay", [0, 600])
