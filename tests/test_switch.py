@@ -109,6 +109,7 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS_PCT,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
@@ -163,6 +164,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
+    color_temperature_to_hs,
 )
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
@@ -7307,9 +7309,70 @@ async def test_multi_light_intercept_adapts_every_member(
         assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
-@pytest.mark.parametrize(("requested", "reported"), [(2500, 3125), (5000, 4000)])
-async def test_multi_light_intercept_detects_kelvin_changes(hass, requested, reported):
-    """A bulb's own Kelvin clamp isn't a manual change, but a later adjustment is."""
+@pytest.mark.parametrize("manual_change", [False, True], ids=["untouched", "blue"])
+async def test_multi_light_intercept_detects_converted_color_changes(
+    hass,
+    manual_change,
+):
+    """Compare an HS member against the color HA actually applied at turn-on."""
+    _, _, kelvin, hs, _ = await setup_lights(hass, with_group=True)
+    set_light_color_mode(kelvin, ColorMode.COLOR_TEMP)
+    set_light_color_mode(hs, ColorMode.HS)
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [kelvin.entity_id, hs.entity_id],
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_TAKE_OVER_CONTROL: True,
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+        },
+    )
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 50,
+            ATTR_COLOR_TEMP_KELVIN: 5000,
+            ATTR_RGB_COLOR: (255, 228, 206),
+            "force_rgb_color": False,
+        },
+    )
+    await _call_light(hass, SERVICE_TURN_ON, switch.lights)
+    await asyncio.gather(*switch.manager.adaptation_tasks)
+    await hass.async_block_till_done()
+    assert kelvin.color_temp_kelvin == 5000
+    assert hs.hs_color == pytest.approx(color_temperature_to_hs(5000))
+
+    if manual_change:
+        # The fixture reports a local hue change without a HA service call.
+        await hs.async_turn_on(**{ATTR_HS_COLOR: (240, 100)})
+    with patch(UPDATE_ENTITY):
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+
+    assert switch.manager.get_manual_control_attributes(hs.entity_id) == (
+        LightControlAttributes.COLOR if manual_change else LightControlAttributes.NONE
+    )
+    if manual_change:
+        assert hass.states.get(hs.entity_id).attributes[ATTR_RGB_COLOR] == (0, 0, 255)
+
+
+@pytest.mark.parametrize("driver_clamps", [False, True], ids=["optimistic", "clamping"])
+@pytest.mark.parametrize(
+    ("service", "requested", "limit"),
+    [(SERVICE_TURN_ON, 2500, 3125), (SERVICE_TOGGLE, 5000, 4000)],
+)
+async def test_multi_light_intercept_detects_kelvin_changes(
+    hass,
+    service,
+    requested,
+    limit,
+    driver_clamps,
+):
+    """Both drivers start at the same limit without claiming manual control."""
     lights = await setup_lights(hass, with_group=True)
     wide, narrow = lights[3:]
     wide._attr_min_color_temp_kelvin = 2000
@@ -7343,22 +7406,25 @@ async def test_multi_light_intercept_detects_kelvin_changes(hass, requested, rep
     turn_on = narrow.async_turn_on
 
     async def turn_on_with_clamp(**kwargs):
-        # Simulate a driver that clamps the shared command to the bulb's range.
+        # Simulate a driver that clamps Kelvin to the bulb's range.
         kwargs[ATTR_COLOR_TEMP_KELVIN] = max(
             narrow.min_color_temp_kelvin,
             min(kwargs[ATTR_COLOR_TEMP_KELVIN], narrow.max_color_temp_kelvin),
         )
         await turn_on(**kwargs)
 
-    with patch.object(narrow, "async_turn_on", side_effect=turn_on_with_clamp) as sent:
-        await _call_light(hass, SERVICE_TURN_ON, switch.lights)
+    driver = (
+        patch.object(narrow, "async_turn_on", side_effect=turn_on_with_clamp)
+        if driver_clamps
+        else contextlib.nullcontext()
+    )
+    with driver:
+        await _call_light(hass, service, switch.lights)
         await asyncio.gather(*switch.manager.adaptation_tasks)
         await hass.async_block_till_done()
-        assert sent.await_count == 1
-        assert sent.await_args.kwargs[ATTR_COLOR_TEMP_KELVIN] == requested
 
     assert wide.color_temp_kelvin == requested
-    assert narrow.color_temp_kelvin == reported
+    initial_narrow_temp = narrow.color_temp_kelvin
 
     manager = switch.manager
     with patch(UPDATE_ENTITY) as update_entity:
@@ -7367,9 +7433,10 @@ async def test_multi_light_intercept_detects_kelvin_changes(hass, requested, rep
         assert update_entity.await_count == 2
         assert not manager.get_manual_control_attributes(wide.entity_id)
         assert not manager.get_manual_control_attributes(narrow.entity_id)
+        assert initial_narrow_temp == narrow.color_temp_kelvin == limit
 
         # Adjust the bulb without issuing a Home Assistant service call.
-        changed = 4000 if reported == 3125 else 3125
+        changed = 4000 if limit == 3125 else 3125
         await turn_on(**{ATTR_COLOR_TEMP_KELVIN: changed})
         await switch._async_update_at_interval_action()
         await hass.async_block_till_done()

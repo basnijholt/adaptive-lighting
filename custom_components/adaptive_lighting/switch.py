@@ -32,6 +32,7 @@ from homeassistant.components.light import (
     is_on,
     preprocess_turn_on_alternatives,
 )
+from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.switch import SwitchEntity
@@ -84,8 +85,14 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import slugify
 from homeassistant.util.color import (
+    color_hs_to_RGB,
+    color_RGB_to_xy,
+    color_rgbww_to_rgb,
+    color_temperature_to_hs,
     color_temperature_to_rgb,
+    color_temperature_to_rgbww,
     color_xy_to_RGB,
+    color_xy_to_temperature,
 )
 
 from .adaptation_utils import (
@@ -2490,43 +2497,106 @@ class AdaptiveLightingManager:
                 context=context,
             )
 
-    def _record_intercepted_adaptation(
+    def _intercepted_adaptation_target(
         self,
-        light: str,
-        service_data: ServiceData,
-        context_id: str,
-    ) -> None:
-        """Seed the comparison baseline for the shared first command."""
-        state = self.hass.states.get(light)
-        assert state is not None
+        state: State,
+        params: ServiceData,
+    ) -> ServiceData:
+        """Get the supported targets of the shared command after HA's conversion."""
         features = _supported_features(state)
-        # The shared command can contain attributes the other members don't support.
-        target = {
-            key: service_data[key]
-            for key, feature in (
-                (ATTR_BRIGHTNESS, "brightness"),
-                (ATTR_COLOR_TEMP_KELVIN, "color_temp"),
-                (ATTR_RGB_COLOR, "color"),
-            )
-            if feature in features and key in service_data
-        }
-        if not target:
-            return
+        target: ServiceData = {}
+        if "brightness" in features and ATTR_BRIGHTNESS in params:
+            target[ATTR_BRIGHTNESS] = params[ATTR_BRIGHTNESS]
+        if (kelvin := params.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+            if "color_temp" in features:
+                target[ATTR_COLOR_TEMP_KELVIN] = kelvin
+            elif "color" in features:
+                # HA emulates Kelvin with HS, except on lights with cold/warm LEDs.
+                rgb = color_hs_to_RGB(*color_temperature_to_hs(kelvin))
+                if ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]:
+                    # The RGBWW range is not published on lights without COLOR_TEMP.
+                    entity = self.hass.data[LIGHT_COMPONENT].get_entity(state.entity_id)
+                    if entity is not None:
+                        limits = (
+                            entity.min_color_temp_kelvin,
+                            entity.max_color_temp_kelvin,
+                        )
+                        brightness = params.get(
+                            ATTR_BRIGHTNESS,
+                            entity.brightness or 255,
+                        )
+                        rgbww = color_temperature_to_rgbww(kelvin, brightness, *limits)
+                        rgb = color_rgbww_to_rgb(*rgbww, *limits)
+                target[ATTR_RGB_COLOR] = rgb
+        elif (rgb := params.get(ATTR_RGB_COLOR)) is not None:
+            if "color" in features:
+                target[ATTR_RGB_COLOR] = rgb
+            elif "color_temp" in features:
+                target[ATTR_COLOR_TEMP_KELVIN] = color_xy_to_temperature(
+                    *color_RGB_to_xy(*rgb),
+                )
+        if target and "transition" in features and ATTR_TRANSITION in params:
+            target[ATTR_TRANSITION] = params[ATTR_TRANSITION]
+        return target
 
-        # A member can clamp the shared command to a different range than the
-        # first light. Only adjust its baseline, not the outgoing command.
-        if ATTR_COLOR_TEMP_KELVIN in target:
-            target[ATTR_COLOR_TEMP_KELVIN] = _clamp_color_temp_kelvin(
-                target[ATTR_COLOR_TEMP_KELVIN],
-                state,
+    async def _record_intercepted_adaptations(
+        self,
+        data: ServiceData,
+        call: ServiceCall,
+    ) -> None:
+        """Seed bare turn-on baselines and dispatch Kelvin outliers separately."""
+        params = data[CONF_PARAMS]
+        shared_targets: list[str] = []
+        clamped_targets: dict[float, list[str]] = {}
+        clamped_context: Context | None = None
+        for entity_id in data[ATTR_ENTITY_ID]:
+            state = self.hass.states.get(entity_id)
+            assert state is not None
+            target = self._intercepted_adaptation_target(state, params)
+            kelvin = target.get(ATTR_COLOR_TEMP_KELVIN)
+            clamped = (
+                _clamp_color_temp_kelvin(kelvin, state) if kelvin is not None else None
             )
-        if "transition" in features and ATTR_TRANSITION in service_data:
-            target[ATTR_TRANSITION] = service_data[ATTR_TRANSITION]
-        self.record_adaptation_command(
-            {ATTR_ENTITY_ID: light, **target},
-            context_id,
-            transition_grace=SEND_TRANSITION_GRACE,
-        )
+            context = call.context
+            if clamped is not None and clamped != kelvin:
+                # Keep the command and baseline equal even when the driver does not clamp.
+                target[ATTR_COLOR_TEMP_KELVIN] = clamped
+                clamped_targets.setdefault(clamped, []).append(entity_id)
+                clamped_context = clamped_context or self.create_context(
+                    "intercept",
+                    parent=call.context,
+                    user_id=call.context.user_id,
+                )
+                context = clamped_context
+                self.set_proactively_adapting(context.id, entity_id)
+            else:
+                shared_targets.append(entity_id)
+            if target:
+                self.record_adaptation_command(
+                    {ATTR_ENTITY_ID: entity_id, **target},
+                    context.id,
+                    transition_grace=SEND_TRANSITION_GRACE,
+                )
+
+        if clamped_targets:
+            data[ATTR_ENTITY_ID] = shared_targets
+            non_color_params = {
+                key: params[key]
+                for key in (ATTR_BRIGHTNESS, ATTR_TRANSITION)
+                if key in params
+            }
+            for kelvin, group in clamped_targets.items():
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN,
+                    call.service,
+                    {
+                        **non_color_params,
+                        ATTR_ENTITY_ID: group,
+                        ATTR_COLOR_TEMP_KELVIN: kelvin,
+                    },
+                    blocking=True,
+                    context=clamped_context,
+                )
 
     async def _service_interceptor_turn_on_single_light_handler(
         self,
@@ -2578,6 +2648,11 @@ class AdaptiveLightingManager:
         preprocess_turn_on_alternatives(self.hass, first_service_data)
         params.update(first_service_data)
 
+        for entity_id in entity_ids:
+            self.set_proactively_adapting(call.context.id, entity_id)
+        if bare_turn_on:
+            await self._record_intercepted_adaptations(data, call)
+
         # Schedule additional service calls for the remaining adaptation data.
         # We cannot know here whether there is another call to follow (since the
         # state can change until the next call), so we just schedule it and let
@@ -2585,13 +2660,6 @@ class AdaptiveLightingManager:
         already_applied = get_light_control_attributes(first_service_data)
         shared_sleep_time = adaptation_data.sleep_time
         for index, entity_id in enumerate(entity_ids):
-            self.set_proactively_adapting(call.context.id, entity_id)
-            if bare_turn_on:
-                self._record_intercepted_adaptation(
-                    entity_id,
-                    params,
-                    call.context.id,
-                )
             if index:
                 # Each member needs its own remaining commands and cancellation.
                 # Consuming its first iterator item could discard a color command
