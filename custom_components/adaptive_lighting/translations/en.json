@@ -53,7 +53,7 @@
               "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp",
               "sleep_rgb_color": "sleep_rgb_color",
               "sleep_transition": "sleep_transition",
-              "transition_until_sleep": "transition_until_sleep: When enabled, Adaptive Lighting will treat sleep settings as the minimum, transitioning to these values after sunset. 🌙",
+              "transition_until_sleep": "transition_until_sleep: Blend nighttime color toward the configured sleep color at solar midnight. Custom color ramps only blend if the dark ramp leaves room on both sides of solar midnight. Does not change the unscaled brightness curve. Forces the `sleep` intensity floor. 🌙",
               "intensity_floor": "intensity_floor",
               "sunrise_time": "sunrise_time",
               "min_sunrise_time": "min_sunrise_time",
@@ -71,7 +71,7 @@
               "color_temp_mode_time_light": "color_temp_mode_time_light",
               "take_over_control": "take_over_control: Pause adaptation of individual lights and hand over (manual) control to other sources that issue `light.turn_on` calls for lights that are on. 🔒",
               "take_over_control_mode": "take_over_control_mode",
-              "detect_non_ha_changes": "detect_non_ha_changes: Detects and halts adaptations for non-`light.turn_on` state changes. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
+              "detect_non_ha_changes": "detect_non_ha_changes: Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
               "detect_color_mode_changes": "detect_color_mode_changes: Treat a reported color-mode change alone as manual control when `detect_non_ha_changes` is enabled. Disable for lights that report requested color temperatures as RGB/HS; brightness and meaningful color changes are still detected. Equivalent-color mode-only changes will then be ignored.",
               "autoreset_control_seconds": "autoreset_control_seconds",
               "only_once": "only_once: Adapt lights only when they are turned on (`true`) or keep adapting them (`false`). 🔄",
@@ -299,7 +299,7 @@
           "name": "detect_color_mode_changes"
         },
         "detect_non_ha_changes": {
-          "description": "Detects and halts adaptations for non-`light.turn_on` state changes. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
+          "description": "Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
           "name": "detect_non_ha_changes"
         },
         "manual_control_on_external_turn_on": {

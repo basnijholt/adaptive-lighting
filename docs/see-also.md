@@ -47,14 +47,14 @@ Adaptive Lighting was initially inspired by [hass-circadian_lighting](https://gi
 
 ## Official Documentation
 
-- [Home Assistant Documentation (PR Preview)](https://deploy-preview-14877--home-assistant-docs.netlify.app/integrations/adaptive_lighting/)
+- [Adaptive Lighting documentation](index.md)
 - [Home Assistant Community Store (HACS)](https://hacs.xyz/)
 
 ## Community
 
 - [Home Assistant Community Forums](https://community.home-assistant.io/)
 - [Home Assistant Discord](https://discord.gg/home-assistant)
-- [Reddit r/homeassistant](https://www.reddit.com/r/homeassistant/)
+- [Reddit r/homeassistant](https://www.reddit.com/r/homeassistant/) and an [Adaptive Lighting video tutorial](https://www.reddit.com/r/homeassistant/comments/jabhso/ha_has_it_before_apple_has_even_finished_it_i/)
 
 ## Contributing
 

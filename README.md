@@ -1,53 +1,274 @@
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
-![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)
+[![HACS](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
+[![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)](https://github.com/basnijholt/adaptive-lighting/releases/latest)
+[![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
+[![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
 [![All Contributors](https://img.shields.io/badge/all_contributors-190-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
-# 🌞 Adaptive Lighting: Enhance Your Home's Atmosphere with Smart, Sun-Synchronized Lighting 🌙
+# 🌞 Adaptive Lighting
 
-<img src="https://raw.githubusercontent.com/home-assistant/brands/master/custom_integrations/adaptive_lighting/icon@2x.png" alt="logo" width="256px" height="256px" />
+<img src="https://raw.githubusercontent.com/home-assistant/brands/master/custom_integrations/adaptive_lighting/icon@2x.png" alt="Adaptive Lighting logo" width="160" height="160" />
 
-[Adaptive Lighting](https://github.com/basnijholt/adaptive-lighting) is a custom component for [Home Assistant](https://www.home-assistant.io/) that intelligently adjusts the brightness and color of your lights 💡 based on the sun's position, while still allowing for manual control.
+Adaptive Lighting is a custom integration for [Home Assistant](https://www.home-assistant.io/) that automatically adjusts the brightness and color of your lights based on the sun's position. It can adapt lights as soon as you turn them on and keep them in sync throughout the day, while letting you take manual control whenever you need it.
 
-Download and install directly through [HACS (Home Assistant Community Store)](https://hacs.xyz/):
+Cooler light around noon and warmer light around sunrise and sunset follow the natural daylight cycle to support your circadian rhythm. When you're winding down, sleep mode switches to a brightness and color you choose, typically dimmer and warmer.
 
-[![Open your Home Assistant instance and open the Adaptive Lighting integration inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=basnijholt&repository=adaptive-lighting&category=integration)
+[![Install via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=basnijholt&repository=adaptive-lighting&category=integration)
 
-By automatically adapting the settings of your lights throughout the day, Adaptive Lighting helps maintain your natural circadian rhythm 😴, which can lead to improved sleep, mood, and overall well-being. Experience cooler color temperatures at noon, gradually transitioning to warmer colors at sunset and sunrise.
-
-In addition to its regular mode, Adaptive Lighting also offers a "sleep mode" 🌜 which sets your lights to minimal brightness and a very warm color, perfect for winding down at night.
-
-> 🌈 Visualize Adaptive Lighting's settings with the [_🌞 Adaptive Lighting Simulator WebApp 🌛_](https://basnijholt.github.io/adaptive-lighting)
+**[Documentation](https://adaptive-lighting.nijho.lt/)** · **[Interactive Simulator](https://adaptive-lighting.nijho.lt/simulator/)**
 
 https://github.com/basnijholt/adaptive-lighting/assets/6897215/68908f7d-fbf1-4991-98ce-3f2af6df996f
 
-[[ToC](#books-table-of-contents)]
+## :books: Table of Contents
+
+<!-- START doctoc generated TOC please keep comment here to allow auto update -->
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
+
+- [:bulb: Features](#bulb-features)
+- [:rocket: Installation & Quick Start](#rocket-installation--quick-start)
+  - [Install via HACS (recommended)](#install-via-hacs-recommended)
+  - [Manual installation](#manual-installation)
+- [:bar_chart: How It Works: Graphs, Formulas & Custom Ramps](#bar_chart-how-it-works-graphs-formulas--custom-ramps)
+  - [:sunny: Sun Position](#sunny-sun-position)
+  - [:thermometer: Color Temperature](#thermometer-color-temperature)
+  - [:high_brightness: Brightness](#high_brightness-brightness)
+  - [While using `transition_until_sleep: true`](#while-using-transition_until_sleep-true)
+  - [:triangular_ruler: Brightness & Color Temperature Formulas](#triangular_ruler-brightness--color-temperature-formulas)
+  - [:chart_with_upwards_trend: Custom Ramps (`brightness_mode` & `color_temp_mode`)](#chart_with_upwards_trend-custom-ramps-brightness_mode--color_temp_mode)
+- [:control_knobs: Core Concepts](#control_knobs-core-concepts)
+  - [:control_knobs: Regain Manual Control](#control_knobs-regain-manual-control)
+  - [:level_slider: Intensity](#level_slider-intensity)
+- [:gear: Configuration](#gear-configuration)
+  - [:memo: Options](#memo-options)
+  - [Full YAML Configuration Example](#full-yaml-configuration-example)
+- [:hammer_and_wrench: Services](#hammer_and_wrench-services)
+  - [`adaptive_lighting.apply`](#adaptive_lightingapply)
+  - [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control)
+  - [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings)
+- [:robot: Automation Examples](#robot-automation-examples)
+- [:sos: Troubleshooting](#sos-troubleshooting)
+  - [:exclamation: Common Problems & Solutions](#exclamation-common-problems--solutions)
+    - [:bulb: Lights Stop Adapting After a Physical Turn-On](#bulb-lights-stop-adapting-after-a-physical-turn-on)
+    - [:bulb: Lights Not Responding or Turning On by Themselves](#bulb-lights-not-responding-or-turning-on-by-themselves)
+    - [Color-temperature lights incorrectly detected as manually controlled](#color-temperature-lights-incorrectly-detected-as-manually-controlled)
+    - [:signal_strength: WiFi Networks](#signal_strength-wifi-networks)
+    - [:spider_web: Zigbee, Z-Wave, and Other Mesh Networks](#spider_web-zigbee-z-wave-and-other-mesh-networks)
+    - [:rainbow: Light Colors Not Matching](#rainbow-light-colors-not-matching)
+    - [:bulb: Bulb-Specific Issues](#bulb-bulb-specific-issues)
+- [:eyes: See Also & Credits](#eyes-see-also--credits)
+  - [Tutorials & Articles](#tutorials--articles)
+  - [Additional Resources & Credits](#additional-resources--credits)
+- [:globe_with_meridians: Translating Adaptive Lighting](#globe_with_meridians-translating-adaptive-lighting)
+- [:busts_in_silhouette: Contributors](#busts_in_silhouette-contributors)
+
+<!-- END doctoc generated TOC please keep comment here to allow auto update -->
 
 <!-- SECTION:features:START -->
 ## :bulb: Features
 
-When initially turning on a light that is controlled by Adaptive Lighting, the `light.turn_on` service call is intercepted, and the light's brightness and color are automatically adjusted based on the sun's position.
-After that, the light's brightness and color are automatically adjusted at a regular interval.
+- **Adapt on turn-on and throughout the day.** By default, Adaptive Lighting intercepts Home Assistant's `light.turn_on` calls to set brightness and color immediately. It then adjusts lights that are on at a regular interval. Use `only_once` if you only want the initial adjustment.
+- **Use separate profiles.** Give each room or group of lights its own brightness range, color temperatures, and sleep settings.
+- **Keep manual control.** Pause adaptation when you or an automation changes a light, then resume when you're ready.
 
-Adaptive Lighting provides four switches and a number entity (using "living_room" as an example component name):
+Each profile creates four switches and an optional intensity dial. For a new profile named `living_room`, the default entity IDs are:
 
-- `switch.adaptive_lighting_living_room`: Turn Adaptive Lighting on or off and view current light settings through its attributes.
-- `switch.adaptive_lighting_sleep_mode_living_room`: Activate "sleep mode" 😴 and set custom sleep_brightness and sleep_color_temp.
-- `switch.adaptive_lighting_adapt_brightness_living_room`: Enable or disable brightness adaptation 🔆 for supported lights.
-- `switch.adaptive_lighting_adapt_color_living_room`: Enable or disable color adaptation 🌈 for supported lights.
-- `number.adaptive_lighting_living_room_intensity`: Scale 🎚️ how far the adaptive settings travel from their floor, from 100% (unchanged) down to 0%.
+| Entity | What it controls |
+| --- | --- |
+| `switch.adaptive_lighting_living_room` | Turns adaptation on or off and exposes the calculated targets in its attributes. |
+| `switch.adaptive_lighting_living_room_sleep_mode` | Uses the configured sleep brightness and color. |
+| `switch.adaptive_lighting_living_room_adapt_brightness` | Toggles brightness adjustment on supported lights. |
+| `switch.adaptive_lighting_living_room_adapt_color` | Toggles color adjustment on supported lights. |
+| `number.adaptive_lighting_living_room_intensity` | Scales the adaptive range toward a configurable floor; disabled by default. |
+
+Older profiles may still have child IDs such as `switch.adaptive_lighting_sleep_mode_living_room`.
 <!-- SECTION:features:END -->
+
+## :rocket: Installation & Quick Start
+
+Adaptive Lighting requires Home Assistant **2026.1.0** or newer.
+
+### Install via HACS (recommended)
+
+[![Open Adaptive Lighting in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=basnijholt&repository=adaptive-lighting&category=integration)
+
+1. Open Adaptive Lighting using the button above, or search for it in [HACS](https://hacs.xyz/).
+2. Select **Download**.
+3. Restart Home Assistant.
+4. Go to **Settings → Devices & Services → Add Integration → Adaptive Lighting**. Name your profile, then open its settings and select the lights to adapt.
+
+### Manual installation
+
+1. Download the [latest release](https://github.com/basnijholt/adaptive-lighting/releases/latest).
+2. Copy the `custom_components/adaptive_lighting` folder into your Home Assistant `config/custom_components/` directory.
+3. Restart Home Assistant and add the integration as in step 4 above.
+
+For either install method, turn on the profile's main Adaptive Lighting switch, then turn on one of its lights to see it adapt. The UI setup needs no YAML. If you prefer to define a profile in `configuration.yaml`, follow the [configuration steps](#gear-configuration) instead of adding it in the UI.
+
+<!-- SECTION:graphs:START -->
+## :bar_chart: How It Works: Graphs, Formulas & Custom Ramps
+
+These graphs show Adaptive Lighting's calculated sun position, color temperature, and brightness over a day.
+
+### :sunny: Sun Position
+
+![Sun position over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/6/5/657ff98beb65a94598edeb4bdfd939095db1a22c.PNG)
+
+### :thermometer: Color Temperature
+
+![Default color temperature over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/9/59e84263cbecd8e428cb08777a0413672c48dfcd.PNG)
+
+### :high_brightness: Brightness
+
+![Default brightness over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/8/58ebd994b62a8b1abfb3497a5288d923ff4e2330.PNG)
+
+### While using `transition_until_sleep: true`
+
+![Nighttime color temperature with transition until sleep enabled](https://user-images.githubusercontent.com/2219836/228949675-f9699624-8abc-466c-bb04-250ce0f495b8.png)
+<!-- SECTION:graphs:END -->
+
+<!-- SECTION:curve-formulas:START -->
+### :triangular_ruler: Brightness & Color Temperature Formulas
+
+These formulas describe the targets before device limits are applied. With sleep mode on, the configured sleep values replace the adaptive curves.
+
+**Sun position**
+
+The sun position is a normalized value from −1 to +1, not a solar elevation angle. The four daily events are `sunrise = 0`, `solar_noon = +1`, `sunset = 0`, and `solar_midnight = -1`. Adaptive Lighting uses a separate parabola between each pair of consecutive events:
+
+```text
+sun_position(t) = k * (1 - ((t - h) / (h - x))^2)
+```
+
+| Symbol | Meaning |
+| --- | --- |
+| `t` | Target timestamp. When adapting with a transition, `t = now + transition` so the target matches the end of the transition. |
+| `k` | `+1` between sunrise and sunset; `−1` between sunset and the next sunrise. |
+| `h` | Timestamp of the extremum in this interval: solar noon or solar midnight. |
+| `x` | Timestamp of the horizon crossing in this interval: sunrise or sunset. |
+
+**Default brightness (`brightness_mode: default`)**
+
+```text
+s = sun_position(t)
+
+s > 0:   brightness = max_brightness
+s <= 0:  brightness = min_brightness + (max_brightness - min_brightness) * (1 + s)
+```
+
+Brightness is a percentage: it stays at `max_brightness` during the day and reaches `min_brightness` at solar midnight.
+
+**Default color temperature (`color_temp_mode: default`)**
+
+```text
+round5(v) = 5 * round(v / 5)
+
+if s > 0:
+    color_temp = round5(min_color_temp + (max_color_temp - min_color_temp) * s)
+elif s == 0 or transition_until_sleep is false:
+    color_temp = min_color_temp
+else:  # s < 0 and transition_until_sleep is true
+    color_temp = round5(sleep_color_temp
+                       + (min_color_temp - sleep_color_temp) * (1 + s))
+```
+
+Temperatures are in Kelvin; `round5` rounds to the nearest 5 K. If `transition_until_sleep` is enabled and `sleep_rgb_or_color_temp: rgb_color`, the nighttime RGB target blends in HSV from the RGB equivalent of `min_color_temp` toward `sleep_rgb_color` with progress `-s`.
+
+**Linear and tanh ramps (brightness or color temperature)**
+
+The ramps use `x = t - t_event`, in seconds relative to the selected sunrise or sunset. Brightness uses the horizon event next to `t` in the sun-event sequence; color temperature uses the nearer of the surrounding horizon events. Use the dark and light durations for the chosen mode (`brightness_mode_time_dark` / `brightness_mode_time_light` or `color_temp_mode_time_dark` / `color_temp_mode_time_light`). `y_min` and `y_max` are the corresponding configured brightness or color temperature endpoints.
+
+| Event | Window `[x1, x2]` | Linear values `(y1, y2)` | Tanh fractions `(p1, p2)` |
+| --- | --- | --- | --- |
+| Sunrise | `[−time_dark, +time_light]` | `(y_min, y_max)` | `(0.05, 0.95)` |
+| Sunset | `[−time_light, +time_dark]` | `(y_max, y_min)` | `(0.95, 0.05)` |
+
+```text
+linear: y(x) = y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+tanh:   y(x) = y_min + (y_max - y_min) * 0.5 * (tanh(a * (x - b)) + 1)
+```
+
+Both outputs are clamped between the configured endpoints, even if those are inverted. The `tanh` fit passes through 5% and 95% of the range at the specified times (reversed at sunset), then continues toward the bounds outside the ramp window. If `x2 <= x1`, either mode switches immediately at the event instead of ramping.
+
+<details markdown="1">
+<summary>How the tanh coefficients are calculated</summary>
+
+```text
+u1 = atanh(2 * p1 - 1)
+u2 = atanh(2 * p2 - 1)
+a  = (u2 - u1) / (x2 - x1)
+b  = x1 - u1 / a
+```
+
+`atanh` is the inverse hyperbolic tangent.
+
+</details>
+
+**Nighttime color blend with custom ramps**
+
+With `color_temp_mode: linear` or `tanh` and `transition_until_sleep: true`, the blend runs between the dark end of the sunset ramp and the dark start of the sunrise ramp, if both leave room on either side of solar midnight. `t_midnight` is the solar midnight timestamp; `span` is the number of seconds from there to the ramp boundary on the relevant side of the night. `ramp_kelvin` is the color temperature at the dark sunset ramp endpoint.
+
+```text
+fraction   = (|t - t_midnight| / span)^2
+color_temp = sleep_color_temp + (ramp_kelvin - sleep_color_temp) * fraction
+```
+
+Here `fraction` is the **ramp** weight: it falls to 0 at solar midnight. With `sleep_rgb_or_color_temp: rgb_color`, the RGB target blends in HSV from the ramp color toward `sleep_rgb_color` with progress `1 - fraction`. Custom-ramp Kelvin values and the Kelvin blend are rounded to the nearest 5 K without changing or overshooting their endpoints.
+
+**Intensity scaling**
+
+```text
+output = floor_value + (adaptive_value - floor_value) * intensity / 100
+```
+
+[Intensity](#level_slider-intensity) scales the resulting brightness and color toward the configured floor. Interpolated color temperature is rounded to the nearest whole Kelvin. For an RGB sleep floor, color is blended in HSV. Scaling is skipped at 100% and in sleep mode.
+<!-- SECTION:curve-formulas:END -->
+
+<!-- SECTION:brightness-modes:START -->
+### :chart_with_upwards_trend: Custom Ramps (`brightness_mode` & `color_temp_mode`)
+
+Use `brightness_mode` to choose how lights brighten around sunrise and dim around sunset. Choose `default` ([as illustrated in the graphs section](#high_brightness-brightness)), `linear`, or `tanh`. For custom ramps, set `brightness_mode_time_dark` and `brightness_mode_time_light` in seconds.
+
+| Ramp | Window | `linear` | `tanh` |
+| --- | --- | --- | --- |
+| Sunrise | From `time_dark` before sunrise to `time_light` after sunrise | `min_brightness` → `max_brightness` | 5% → 95% of the brightness range |
+| Sunset | From `time_light` before sunset to `time_dark` after sunset | `max_brightness` → `min_brightness` | 95% → 5% of the brightness range |
+
+Percentages for `tanh` are positions **within the range** from `min_brightness` to `max_brightness`, not percentages of either setting. A [hyperbolic tangent](https://mathworld.wolfram.com/HyperbolicTangent.html) makes the ramp change fastest near its midpoint and approach the configured limits farther from the event.
+
+`color_temp_mode` supports the same `default`, `linear`, and `tanh` choices. Use `color_temp_mode_time_dark` and `color_temp_mode_time_light` to set independent durations for the color ramps.
+
+<details markdown="1">
+<summary>Compare example brightness ramps</summary>
+
+Compare `brightness_mode_time_light` and `brightness_mode_time_dark` in each screenshot to see how changing the durations shifts the ramps.
+
+![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/15143580-13cd-4ab2-a603-89f2b7830afd)
+
+![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/f61fdac9-6d47-48c9-84ed-cbb451d5de5d)
+
+![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/e5fc5d27-3c37-4e3d-93d1-6e7cf4b48e7c)
+
+![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/3dcbdc42-63c4-49df-8651-d2fae53dd08d)
+
+</details>
+
+> Try different values in the [Interactive Simulator](https://adaptive-lighting.nijho.lt/simulator/).
+<!-- SECTION:brightness-modes:END -->
+
+## :control_knobs: Core Concepts
 
 <!-- SECTION:manual-control:START -->
 ### :control_knobs: Regain Manual Control
 
-Adaptive Lighting is designed to automatically detect when you or another source (e.g., automation) manually changes light settings 🕹️.
-When this occurs, the affected light is marked as "manually controlled," and Adaptive Lighting will not make further adjustments until the light is turned off and back on or reset using the `adaptive_lighting.set_manual_control` service call.
-This feature is available when `take_over_control` is enabled.
+With `take_over_control` enabled, Adaptive Lighting can pause adaptation when you or an automation changes a light. Turn the light off and back on or call [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control) with `manual_control: false` to resume. Set `autoreset_control_seconds` if you want it to resume after a timeout.
 
-Additionally, enabling `detect_non_ha_changes` allows Adaptive Lighting to detect all state changes, including those made outside of Home Assistant, by comparing the light's state to its previously used settings.
-The `adaptive_lighting.manual_control` event is fired when a light is marked as "manually controlled," allowing for integration with automations 🤖.
+With `take_over_control` on, enabling `detect_non_ha_changes` does two things:
+
+- **Adapts external turn-ons.** A light that goes from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`) can still adapt. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Enable `manual_control_on_external_turn_on` to leave those turn-ons under manual control instead. A light returning from `unavailable` to `on` follows a separate reconnection path.
+- **Pauses adaptation for external changes to already-on lights.** Once Adaptive Lighting has adapted a light, it compares reported brightness and color with the settings it last applied. If it detects a significant change, it marks the light as manually controlled and pauses both attributes or only the changed ones, depending on `take_over_control_mode`. This detection still works with `manual_control_on_external_turn_on` enabled.
+
+Adaptive Lighting fires `adaptive_lighting.manual_control` when it detects a manual change to an already-on light (including through `light.turn_on`) or when `adaptive_lighting.set_manual_control` marks a light as manual. Unmatched `off` → `on` turn-ons do not fire this event.
 
 With `expand_light_groups: false`, manual control belongs to the group. A direct member change cannot pause adaptation for only that member; use group-level manual control or enable expansion for individual tracking.
 Explicit member targets in Adaptive Lighting services stay individual targets and do not mark or command the whole group.
@@ -67,7 +288,8 @@ The attributes are absent when the Adaptive Lighting switch is off. Use a fallba
 {{ 'light.bedroom' in (state_attr('switch.adaptive_lighting_bedroom', 'manual_control_brightness') or []) }}
 ```
 
-> ⚠️ **_Caution: Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Disable `detect_non_ha_changes` if you encounter such issues._**
+> [!WARNING]
+> `detect_non_ha_changes` calls `homeassistant.update_entity` every `interval`. Some lights falsely report that they're on and may turn on unexpectedly when adapted. Disable the option if this happens.
 <!-- SECTION:manual-control:END -->
 
 <!-- SECTION:intensity:START -->
@@ -82,8 +304,7 @@ output = floor_value + (adaptive_value - floor_value) × intensity / 100
 ```
 
 At 100%, the default, the lights receive the adaptive values unchanged and interpolation is skipped.
-At 0% they receive the floor.
-In between they remain adaptive: the sun keeps moving them through a smaller range. At 0%, the target stays at the configured endpoint.
+At 0%, the target stays at the configured floor. In between, the sun keeps moving the adaptive targets through a smaller range.
 
 The floor is set per configuration with `intensity_floor`:
 
@@ -98,61 +319,24 @@ Sleep mode ignores the dial entirely — its output already *is* the sleep value
 
 The sleep endpoint can go below `min_brightness`. Lowering intensity dims and warms only when the endpoint is dimmer and warmer than the current adaptive target. Intensity 0 means the endpoint, not off.
 
-Changes affect eligible, already-on lights and preserve manual control. Restarts restore intensity before adaptation and respect `only_once`; moving the dial explicitly adapts immediately. Runtime settings resets preserve intensity. Disabling the dial immediately restores the switch’s 100% target; eligible lights that are already on pick it up on the next adaptation, normally at the next interval or reload. See [Intensity](https://basnijholt.github.io/adaptive-lighting/advanced/intensity/) for interactions and the existing helper-automation alternative.
+Changes affect eligible, already-on lights and preserve manual control. Restarts restore intensity before adaptation and respect `only_once`; moving the dial explicitly adapts immediately. Runtime settings resets preserve intensity. Disabling the dial immediately restores the switch’s 100% target; eligible lights that are already on pick it up on the next adaptation, normally at the next interval or reload. See [Intensity](https://adaptive-lighting.nijho.lt/advanced/intensity/) for interactions and the existing helper-automation alternative.
 <!-- SECTION:intensity:END -->
-
-## :books: Table of Contents
-
-<!-- START doctoc generated TOC please keep comment here to allow auto update -->
-<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
-
-- [:gear: Configuration](#gear-configuration)
-  - [:memo: Options](#memo-options)
-  - [:hammer_and_wrench: Services](#hammer_and_wrench-services)
-    - [`adaptive_lighting.apply`](#adaptive_lightingapply)
-    - [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control)
-    - [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings)
-- [:robot: Automation examples](#robot-automation-examples)
-- [Additional Information](#additional-information)
-- [:sos: Troubleshooting](#sos-troubleshooting)
-  - [:exclamation: Common Problems & Solutions](#exclamation-common-problems--solutions)
-    - [:bulb: Lights Stop Adapting After a Physical Turn-On](#bulb-lights-stop-adapting-after-a-physical-turn-on)
-    - [:bulb: Lights Not Responding or Turning On by Themselves](#bulb-lights-not-responding-or-turning-on-by-themselves)
-    - [Color-temperature lights incorrectly detected as manually controlled](#color-temperature-lights-incorrectly-detected-as-manually-controlled)
-    - [:signal_strength: WiFi Networks](#signal_strength-wifi-networks)
-    - [:spider_web: Zigbee, Z-Wave, and Other Mesh Networks](#spider_web-zigbee-z-wave-and-other-mesh-networks)
-    - [:rainbow: Light Colors Not Matching](#rainbow-light-colors-not-matching)
-    - [:bulb: Bulb-Specific Issues](#bulb-bulb-specific-issues)
-- [:bar_chart: Graphs!](#bar_chart-graphs)
-  - [:sunny: Sun Position](#sunny-sun-position)
-  - [:thermometer: Color Temperature](#thermometer-color-temperature)
-  - [:high_brightness: Brightness](#high_brightness-brightness)
-  - [While using `transition_until_sleep: true`](#while-using-transition_until_sleep-true)
-  - [Custom brightness ramps using `brightness_mode` with `"linear"` and `"tanh"`](#custom-brightness-ramps-using-brightness_mode-with-linear-and-tanh)
-- [:eyes: See also](#eyes-see-also)
-- [:busts_in_silhouette: Contributors](#busts_in_silhouette-contributors)
-- [Translating Adaptive Lighting](#translating-adaptive-lighting)
-
-<!-- END doctoc generated TOC please keep comment here to allow auto update -->
 
 ## :gear: Configuration
 
-Adaptive Lighting supports configuration through both YAML and the frontend (**Settings** -> **Devices and Services** -> **Adaptive Lighting**, **Adaptive Lighting** -> **Options**), with identical option names in both methods.
+- **UI:** Open **Settings → Devices & Services → Adaptive Lighting**, then choose **Configure** for your profile. No `configuration.yaml` entry is needed.
+- **YAML:** Define profiles in `configuration.yaml`. Edit YAML-configured profiles in YAML and restart Home Assistant to apply changes.
 
 ```yaml
-# Example configuration.yaml entry
 adaptive_lighting:
-  lights:
-    - light.living_room_lights
+  - name: "Living Room"
+    lights:
+      - light.living_room_lights
 ```
-If you configure Adaptive Lighting through the UI, no `adaptive_lighting:` entry is needed in `configuration.yaml`. Instances configured through YAML must be edited in YAML.
-
-Transform your home's atmosphere with Adaptive Lighting 🏠, and experience the benefits of intelligent, sun-synchronized lighting today!
 
 ### :memo: Options
 
-All of the configuration options are listed below, along with their default values.
-The YAML and frontend configuration methods support all of the options listed below.
+The options and defaults below apply to both YAML and UI setup.
 
 <!-- CODE:START -->
 <!-- from adaptive_lighting._docs_helpers import generate_config_markdown_table -->
@@ -161,57 +345,59 @@ The YAML and frontend configuration methods support all of the options listed be
 
 <!-- OUTPUT:START -->
 <!-- ⚠️ This content is auto-generated by `markdown-code-runner`. -->
-| Variable name                               | Description                                                                                                                                                                                                                                                                                                                                                                                   | Default        | Type                                    |
-|:--------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------|:----------------------------------------|
-| `lights`                                    | List of light entity_ids to be controlled (may be empty). 🌟                                                                                                                                                                                                                                                                                                                                  | `[]`           | list of `entity_id`s                    |
-| `interval`                                  | Frequency to adapt the lights, in seconds. 🔄                                                                                                                                                                                                                                                                                                                                                 | `90`           | `int >= 1`                              |
-| `transition`                                | Duration of transition when lights change, in seconds. 🕑                                                                                                                                                                                                                                                                                                                                     | `45`           | `float` 0-6553                          |
-| `initial_transition`                        | Duration of the first transition when lights turn from `off` to `on` in seconds. ⏲️                                                                                                                                                                                                                                                                                                           | `1`            | `float` 0-6553                          |
-| `min_brightness`                            | Minimum brightness percentage. 💡                                                                                                                                                                                                                                                                                                                                                             | `1`            | `int` 1-100                             |
-| `max_brightness`                            | Maximum brightness percentage. 💡                                                                                                                                                                                                                                                                                                                                                             | `100`          | `int` 1-100                             |
-| `min_color_temp`                            | Warmest color temperature in Kelvin. 🔥                                                                                                                                                                                                                                                                                                                                                       | `2000`         | `int` 1000-10000                        |
-| `max_color_temp`                            | Coldest color temperature in Kelvin. ❄️                                                                                                                                                                                                                                                                                                                                                       | `5500`         | `int` 1000-10000                        |
-| `prefer_rgb_color`                          | Whether to prefer RGB color adjustment over light color temperature when possible. 🌈                                                                                                                                                                                                                                                                                                         | `False`        | `bool`                                  |
-| `sleep_brightness`                          | Brightness percentage of lights in sleep mode. 😴                                                                                                                                                                                                                                                                                                                                             | `1`            | `int` 1-100                             |
-| `sleep_rgb_or_color_temp`                   | Use either `"rgb_color"` or `"color_temp"` in sleep mode. 🌙                                                                                                                                                                                                                                                                                                                                  | `color_temp`   | one of `['color_temp', 'rgb_color']`    |
-| `sleep_color_temp`                          | Color temperature in sleep mode (used when `sleep_rgb_or_color_temp` is `color_temp`) in Kelvin. 😴                                                                                                                                                                                                                                                                                           | `1000`         | `int` 1000-10000                        |
-| `sleep_rgb_color`                           | RGB color in sleep mode (used when `sleep_rgb_or_color_temp` is "rgb_color"). 🌈                                                                                                                                                                                                                                                                                                              | `[255, 56, 0]` | RGB color                               |
-| `sleep_transition`                          | Duration of transition when "sleep mode" is toggled in seconds. 😴                                                                                                                                                                                                                                                                                                                            | `1`            | `float` 0-6553                          |
-| `transition_until_sleep`                    | When enabled, Adaptive Lighting will treat sleep settings as the minimum, transitioning to these values after sunset. 🌙                                                                                                                                                                                                                                                                      | `False`        | `bool`                                  |
-| `intensity_floor`                           | What 0% on the intensity dial means. `sleep` blends towards `sleep_brightness` and the configured sleep color; `minimum` towards `min_brightness`/`min_color_temp`. `transition_until_sleep` forces the sleep endpoint. Lower intensity dims only when the endpoint is below the current adaptive value. 🎚️                                                                                   | `sleep`        | one of `['sleep', 'minimum']`           |
-| `sunrise_time`                              | Set a fixed time (HH:MM:SS) for sunrise. 🌅                                                                                                                                                                                                                                                                                                                                                   | `None`         | `str`                                   |
-| `min_sunrise_time`                          | Set the earliest virtual sunrise time (HH:MM:SS), allowing for later sunrises. 🌅                                                                                                                                                                                                                                                                                                             | `None`         | `str`                                   |
-| `max_sunrise_time`                          | Set the latest virtual sunrise time (HH:MM:SS), allowing for earlier sunrises. 🌅                                                                                                                                                                                                                                                                                                             | `None`         | `str`                                   |
-| `sunrise_offset`                            | Adjust sunrise time with a positive or negative offset in seconds. ⏰                                                                                                                                                                                                                                                                                                                         | `0`            | `int`                                   |
-| `sunset_time`                               | Set a fixed time (HH:MM:SS) for sunset. 🌇                                                                                                                                                                                                                                                                                                                                                    | `None`         | `str`                                   |
-| `min_sunset_time`                           | Set the earliest virtual sunset time (HH:MM:SS), allowing for later sunsets. 🌇                                                                                                                                                                                                                                                                                                               | `None`         | `str`                                   |
-| `max_sunset_time`                           | Set the latest virtual sunset time (HH:MM:SS), allowing for earlier sunsets. 🌇                                                                                                                                                                                                                                                                                                               | `None`         | `str`                                   |
-| `sunset_offset`                             | Adjust sunset time with a positive or negative offset in seconds. ⏰                                                                                                                                                                                                                                                                                                                          | `0`            | `int`                                   |
-| `brightness_mode`                           | Brightness mode to use. Possible values are `default`, `linear`, and `tanh` (uses `brightness_mode_time_dark` and `brightness_mode_time_light`). 📈                                                                                                                                                                                                                                           | `default`      | one of `['default', 'linear', 'tanh']`  |
-| `brightness_mode_time_dark`                 | (Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness before/after sunrise/sunset. 📈📉                                                                                                                                                                                                                                                             | `900`          | `int`                                   |
-| `brightness_mode_time_light`                | (Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness after/before sunrise/sunset. 📈📉.                                                                                                                                                                                                                                                            | `3600`         | `int`                                   |
-| `color_temp_mode`                           | Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset, approaching `max_color_temp` between the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️                                                                        | `default`      | one of `['default', 'linear', 'tanh']`  |
-| `color_temp_mode_time_dark`                 | (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature before sunrise/after sunset. 🌡️                                                                                                                                                                                                                                                                | `900`          | `int`                                   |
-| `color_temp_mode_time_light`                | (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature after sunrise/before sunset. 🌡️                                                                                                                                                                                                                                                                | `3600`         | `int`                                   |
-| `take_over_control`                         | Pause adaptation of individual lights and hand over (manual) control to other sources that issue `light.turn_on` calls for lights that are on. 🔒                                                                                                                                                                                                                                             | `True`         | `bool`                                  |
-| `take_over_control_mode`                    | The adaptation pausing mode when other sources change brightness and/or color of lights. `pause_all` always pauses both brightness and color adaptation. `pause_changed` pauses the adaptation of only the changed attributes and continues adapting unchanged attributes, e.g., continues color adaptation when only brightness was changed.                                                 | `pause_all`    | one of `['pause_all', 'pause_changed']` |
-| `detect_non_ha_changes`                     | Detects and halts adaptations for non-`light.turn_on` state changes. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.                                        | `False`        | `bool`                                  |
-| `detect_color_mode_changes`                 | Treat a reported color-mode change alone as manual control when `detect_non_ha_changes` is enabled. Disable for lights that report requested color temperatures as RGB/HS; brightness and meaningful color changes are still detected. Equivalent-color mode-only changes will then be ignored.                                                                                               | `True`         | `bool`                                  |
-| `autoreset_control_seconds`                 | Automatically reset the manual control after a number of seconds. Set to 0 to disable. ⏲️                                                                                                                                                                                                                                                                                                     | `0`            | `int` 0-31536000                        |
-| `only_once`                                 | Adapt lights only when they are turned on (`true`) or keep adapting them (`false`). 🔄                                                                                                                                                                                                                                                                                                        | `False`        | `bool`                                  |
-| `adapt_only_on_bare_turn_on`                | When turning lights on initially. If set to `true`, AL adapts only if `light.turn_on` is invoked without specifying color or brightness. ❌🌈 This e.g., prevents adaptation when activating a scene and marks the light as manually controlled. If `false`, AL adapts regardless of the presence of color or brightness in the initial `service_data`. Needs `take_over_control` enabled. 🕵️ | `False`        | `bool`                                  |
-| `manual_control_on_external_turn_on`        | Treat turn-ons without a matching Home Assistant `light.turn_on` context as manual control. Normal manual-control resets apply. Still allows `detect_non_ha_changes` for already-on lights. Needs `take_over_control` enabled. 🕵️                                                                                                                                                             | `False`        | `bool`                                  |
-| `reset_manual_control_on_sleep_mode_change` | Reset manual control when the sleep mode switch is toggled. Set to `false` to preserve manual control across sleep mode changes. 😴                                                                                                                                                                                                                                                           | `True`         | `bool`                                  |
-| `separate_turn_on_commands`                 | Use separate `light.turn_on` calls for color and brightness, needed for some light types. 🔀                                                                                                                                                                                                                                                                                                  | `False`        | `bool`                                  |
-| `send_split_delay`                          | Delay (ms) between `separate_turn_on_commands` for lights that don't support simultaneous brightness and color setting. ⏲️                                                                                                                                                                                                                                                                    | `0`            | `int` 0-10000                           |
-| `adapt_delay`                               | Wait time (seconds) between light turn on and Adaptive Lighting applying changes. Might help to avoid flickering. ⏲️                                                                                                                                                                                                                                                                          | `0`            | `float >= 0`                            |
-| `skip_redundant_commands`                   | Skip sending adaptation commands whose target state already equals the light's known state. Minimizes network traffic and improves the adaptation responsivity in some situations. 📉Disable if physical light states get out of sync with HA's recorded state.                                                                                                                               | `False`        | `bool`                                  |
-| `intercept`                                 | Intercept and adapt `light.turn_on` calls to enabling instantaneous color and brightness adaptation. 🏎️ Disable for lights that do not support `light.turn_on` with color and brightness.                                                                                                                                                                                                     | `True`         | `bool`                                  |
-| `multi_light_intercept`                     | Intercept and adapt `light.turn_on` calls that target multiple lights. ➗⚠️ This might result in splitting up a single `light.turn_on` call into multiple calls, e.g., when lights are in different switches. Requires `intercept` to be enabled.                                                                                                                                             | `True`         | `bool`                                  |
-| `include_config_in_attributes`              | Show all options as attributes on the switch in Home Assistant when set to `true`. 📝                                                                                                                                                                                                                                                                                                         | `False`        | `bool`                                  |
-| `expand_light_groups`                       | Expand light groups to their members (`true`, default). Set `false` to send commands to the group and track manual control for the group. Explicit member targets in services stay individual targets.                                                                                                                                                                                        | `True`         | `bool`                                  |
+| Variable name                               | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Default        | Type                                    |
+|:--------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------|:----------------------------------------|
+| `lights`                                    | List of light entity_ids to be controlled (may be empty). 🌟                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `[]`           | list of `entity_id`s                    |
+| `interval`                                  | Frequency to adapt the lights, in seconds. 🔄                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `90`           | `int >= 1`                              |
+| `transition`                                | Duration of transition when lights change, in seconds. 🕑                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `45`           | `float` 0-6553                          |
+| `initial_transition`                        | Duration of the first transition when lights turn from `off` to `on` in seconds. ⏲️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `1`            | `float` 0-6553                          |
+| `min_brightness`                            | Minimum brightness percentage. 💡                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `1`            | `int` 1-100                             |
+| `max_brightness`                            | Maximum brightness percentage. 💡                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `100`          | `int` 1-100                             |
+| `min_color_temp`                            | Warmest color temperature in Kelvin. 🔥                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `2000`         | `int` 1000-10000                        |
+| `max_color_temp`                            | Coldest color temperature in Kelvin. ❄️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `5500`         | `int` 1000-10000                        |
+| `prefer_rgb_color`                          | Whether to prefer RGB color adjustment over light color temperature when possible. 🌈                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `False`        | `bool`                                  |
+| `sleep_brightness`                          | Brightness percentage of lights in sleep mode. 😴                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `1`            | `int` 1-100                             |
+| `sleep_rgb_or_color_temp`                   | Use either `"rgb_color"` or `"color_temp"` in sleep mode. 🌙                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `color_temp`   | one of `['color_temp', 'rgb_color']`    |
+| `sleep_color_temp`                          | Color temperature in sleep mode (used when `sleep_rgb_or_color_temp` is `color_temp`) in Kelvin. 😴                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `1000`         | `int` 1000-10000                        |
+| `sleep_rgb_color`                           | RGB color in sleep mode (used when `sleep_rgb_or_color_temp` is "rgb_color"). 🌈                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `[255, 56, 0]` | RGB color                               |
+| `sleep_transition`                          | Duration of transition when "sleep mode" is toggled in seconds. 😴                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `1`            | `float` 0-6553                          |
+| `transition_until_sleep`                    | Blend nighttime color toward the configured sleep color at solar midnight. Custom color ramps only blend if the dark ramp leaves room on both sides of solar midnight. Does not change the unscaled brightness curve. Forces the `sleep` intensity floor. 🌙                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `False`        | `bool`                                  |
+| `intensity_floor`                           | What 0% on the intensity dial means. `sleep` blends towards `sleep_brightness` and the configured sleep color; `minimum` towards `min_brightness`/`min_color_temp`. `transition_until_sleep` forces the sleep endpoint. Lower intensity dims only when the endpoint is below the current adaptive value. 🎚️                                                                                                                                                                                                                                                                                                                                                                                                            | `sleep`        | one of `['sleep', 'minimum']`           |
+| `sunrise_time`                              | Set a fixed time (HH:MM:SS) for sunrise. 🌅                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `None`         | `str`                                   |
+| `min_sunrise_time`                          | Set the earliest virtual sunrise time (HH:MM:SS), allowing for later sunrises. 🌅                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `None`         | `str`                                   |
+| `max_sunrise_time`                          | Set the latest virtual sunrise time (HH:MM:SS), allowing for earlier sunrises. 🌅                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `None`         | `str`                                   |
+| `sunrise_offset`                            | Adjust sunrise time with a positive or negative offset in seconds. ⏰                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `0`            | `int`                                   |
+| `sunset_time`                               | Set a fixed time (HH:MM:SS) for sunset. 🌇                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `None`         | `str`                                   |
+| `min_sunset_time`                           | Set the earliest virtual sunset time (HH:MM:SS), allowing for later sunsets. 🌇                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `None`         | `str`                                   |
+| `max_sunset_time`                           | Set the latest virtual sunset time (HH:MM:SS), allowing for earlier sunsets. 🌇                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `None`         | `str`                                   |
+| `sunset_offset`                             | Adjust sunset time with a positive or negative offset in seconds. ⏰                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `0`            | `int`                                   |
+| `brightness_mode`                           | Brightness mode to use. Possible values are `default`, `linear`, and `tanh` (uses `brightness_mode_time_dark` and `brightness_mode_time_light`). 📈                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `default`      | one of `['default', 'linear', 'tanh']`  |
+| `brightness_mode_time_dark`                 | (Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness before/after sunrise/sunset. 📈📉                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `900`          | `int`                                   |
+| `brightness_mode_time_light`                | (Ignored if `brightness_mode='default'`) The duration in seconds to ramp up/down the brightness after/before sunrise/sunset. 📈📉.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `3600`         | `int`                                   |
+| `color_temp_mode`                           | Color temperature mode to use. `default` follows the sun's position (coldest only at solar noon); `linear` and `tanh` ramp between `min_color_temp` and `max_color_temp` around sunrise/sunset, approaching `max_color_temp` between the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️                                                                                                                                                                                                                                                                                                                                                                                                 | `default`      | one of `['default', 'linear', 'tanh']`  |
+| `color_temp_mode_time_dark`                 | (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature before sunrise/after sunset. 🌡️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `900`          | `int`                                   |
+| `color_temp_mode_time_light`                | (Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the color temperature after sunrise/before sunset. 🌡️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `3600`         | `int`                                   |
+| `take_over_control`                         | Pause adaptation of individual lights and hand over (manual) control to other sources that issue `light.turn_on` calls for lights that are on. 🔒                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `True`         | `bool`                                  |
+| `take_over_control_mode`                    | The adaptation pausing mode when other sources change brightness and/or color of lights. `pause_all` always pauses both brightness and color adaptation. `pause_changed` pauses the adaptation of only the changed attributes and continues adapting unchanged attributes, e.g., continues color adaptation when only brightness was changed.                                                                                                                                                                                                                                                                                                                                                                          | `pause_all`    | one of `['pause_all', 'pause_changed']` |
+| `detect_non_ha_changes`                     | Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues. | `False`        | `bool`                                  |
+| `detect_color_mode_changes`                 | Treat a reported color-mode change alone as manual control when `detect_non_ha_changes` is enabled. Disable for lights that report requested color temperatures as RGB/HS; brightness and meaningful color changes are still detected. Equivalent-color mode-only changes will then be ignored.                                                                                                                                                                                                                                                                                                                                                                                                                        | `True`         | `bool`                                  |
+| `autoreset_control_seconds`                 | Automatically reset the manual control after a number of seconds. Set to 0 to disable. ⏲️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `0`            | `int` 0-31536000                        |
+| `only_once`                                 | Adapt lights only when they are turned on (`true`) or keep adapting them (`false`). 🔄                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `False`        | `bool`                                  |
+| `adapt_only_on_bare_turn_on`                | When turning lights on initially. If set to `true`, AL adapts only if `light.turn_on` is invoked without specifying color or brightness. ❌🌈 This e.g., prevents adaptation when activating a scene and marks the light as manually controlled. If `false`, AL adapts regardless of the presence of color or brightness in the initial `service_data`. Needs `take_over_control` enabled. 🕵️                                                                                                                                                                                                                                                                                                                          | `False`        | `bool`                                  |
+| `manual_control_on_external_turn_on`        | Treat turn-ons without a matching Home Assistant `light.turn_on` context as manual control. Normal manual-control resets apply. Still allows `detect_non_ha_changes` for already-on lights. Needs `take_over_control` enabled. 🕵️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `False`        | `bool`                                  |
+| `reset_manual_control_on_sleep_mode_change` | Reset manual control when the sleep mode switch is toggled. Set to `false` to preserve manual control across sleep mode changes. 😴                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `True`         | `bool`                                  |
+| `separate_turn_on_commands`                 | Use separate `light.turn_on` calls for color and brightness, needed for some light types. 🔀                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `False`        | `bool`                                  |
+| `send_split_delay`                          | Delay (ms) between `separate_turn_on_commands` for lights that don't support simultaneous brightness and color setting. ⏲️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `0`            | `int` 0-10000                           |
+| `adapt_delay`                               | Wait time (seconds) between light turn on and Adaptive Lighting applying changes. Might help to avoid flickering. ⏲️                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `0`            | `float >= 0`                            |
+| `skip_redundant_commands`                   | Skip sending adaptation commands whose target state already equals the light's known state. Minimizes network traffic and improves the adaptation responsivity in some situations. 📉Disable if physical light states get out of sync with HA's recorded state.                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `False`        | `bool`                                  |
+| `intercept`                                 | Intercept and adapt `light.turn_on` calls to enabling instantaneous color and brightness adaptation. 🏎️ Disable for lights that do not support `light.turn_on` with color and brightness.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `True`         | `bool`                                  |
+| `multi_light_intercept`                     | Intercept and adapt `light.turn_on` calls that target multiple lights. ➗⚠️ This might result in splitting up a single `light.turn_on` call into multiple calls, e.g., when lights are in different switches. Requires `intercept` to be enabled.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `True`         | `bool`                                  |
+| `include_config_in_attributes`              | Show all options as attributes on the switch in Home Assistant when set to `true`. 📝                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `False`        | `bool`                                  |
+| `expand_light_groups`                       | Expand light groups to their members (`true`, default). Set `false` to send commands to the group and track manual control for the group. Explicit member targets in services stay individual targets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `True`         | `bool`                                  |
 
 <!-- OUTPUT:END -->
+
+### Full YAML Configuration Example
 
 <!-- SECTION:config-example-full:START -->
 Full example:
@@ -238,13 +424,12 @@ adaptive_lighting:
   take_over_control: true
   detect_non_ha_changes: false
   only_once: false
-
 ```
 <!-- SECTION:config-example-full:END -->
 
-### :hammer_and_wrench: Services
+## :hammer_and_wrench: Services
 
-#### `adaptive_lighting.apply`
+### `adaptive_lighting.apply`
 
 `adaptive_lighting.apply` applies Adaptive Lighting settings to lights on demand.
 Provide a switch in `entity_id`, a list of `lights`, or both.
@@ -267,9 +452,10 @@ Provide a switch in `entity_id`, a list of `lights`, or both.
 | `turn_on_lights`         | Whether to turn on lights that are currently off. 🔆                                  | ❌         | bool                 |
 
 <!-- OUTPUT:END -->
-#### `adaptive_lighting.set_manual_control`
 
-`adaptive_lighting.set_manual_control` can mark (or unmark) whether a light is "manually controlled", meaning that when a light has `manual_control`, the light is not adapted.
+### `adaptive_lighting.set_manual_control`
+
+Marks lights as manually controlled to pause adaptation, or clears manual control so they can adapt again.
 Provide a switch in `entity_id`, a list of `lights`, or both.
 
 <!-- CODE:START -->
@@ -288,12 +474,12 @@ Provide a switch in `entity_id`, a list of `lights`, or both.
 <!-- OUTPUT:END -->
 
 <!-- SECTION:change-switch-settings:START -->
-#### `adaptive_lighting.change_switch_settings`
+### `adaptive_lighting.change_switch_settings`
 
-`adaptive_lighting.change_switch_settings` (new in 1.7.0) Change any of the above configuration options of Adaptive Lighting (such as `sunrise_time` or `prefer_rgb_color`) with a service call directly from your script/automation.
+Change settings such as `sunrise_time` or `prefer_rgb_color` at runtime from a script or automation. The disallowed keys are listed below.
 
 > [!WARNING]
-> These settings will **not** be written to your config and will be reset on restart of Home Assistant! You can see the current settings in the `switch.adaptive_lighting_XXX` attributes if `include_config_in_attributes` is enabled.
+> These changes are not written to your configuration and are reset when Home Assistant restarts. Enable `include_config_in_attributes` to see the current settings in the main Adaptive Lighting switch’s attributes.
 
 | Service data attribute                                    | Required | Description                                                                                                                                                                                                                                                                                                  |
 | --------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -311,7 +497,7 @@ The following keys are disallowed:
 <!-- SECTION:change-switch-settings:END -->
 
 <!-- SECTION:automation-examples:START -->
-## :robot: Automation examples
+## :robot: Automation Examples
 
 Replace every entity ID below with the IDs from your Home Assistant instance. Fresh Adaptive Lighting profiles use child IDs such as `switch.adaptive_lighting_living_room_sleep_mode`; profiles created before the device-based entity change may retain older IDs.
 
@@ -767,12 +953,6 @@ Use `min_sunrise_time`, `max_sunrise_time`, `min_sunset_time`, or `max_sunset_ti
 </details>
 <!-- SECTION:automation-examples:END -->
 
-## Additional Information
-
-For more details on adding the integration and setting options, refer to the [documentation of the PR](https://deploy-preview-14877--home-assistant-docs.netlify.app/integrations/adaptive_lighting/) and [this video tutorial on Reddit](https://www.reddit.com/r/homeassistant/comments/jabhso/ha_has_it_before_apple_has_even_finished_it_i/).
-
-Adaptive Lighting was initially inspired by @claytonjn's [hass-circadian\_lighting](https://github.com/claytonjn/hass-circadian_lighting), but has since been entirely rewritten and expanded with new features.
-
 ## :sos: Troubleshooting
 
 <!-- SECTION:troubleshooting-intro:START -->
@@ -898,58 +1078,31 @@ These lights are known to exhibit disadvantageous behaviour due to firmware bugs
   - Some Zigbee2MQTT/eWeLight firmware combinations do not turn the bulb on when the initial `light.turn_on` call includes brightness or color, although later adjustments work. Disable `intercept` for affected bulbs.
 <!-- SECTION:common-problems:END -->
 
-<!-- SECTION:graphs:START -->
-## :bar_chart: Graphs!
-These graphs were generated using the values calculated by the Adaptive Lighting sensor/switch(es).
-
-### :sunny: Sun Position
-![cl_percent|690x131](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/6/5/657ff98beb65a94598edeb4bdfd939095db1a22c.PNG)
-
-### :thermometer: Color Temperature
-![cl_color_temp|690x129](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/9/59e84263cbecd8e428cb08777a0413672c48dfcd.PNG)
-
-### :high_brightness: Brightness
-![cl_brightness|690x130](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/8/58ebd994b62a8b1abfb3497a5288d923ff4e2330.PNG)
-
-### While using `transition_until_sleep: true`
-![image](https://user-images.githubusercontent.com/2219836/228949675-f9699624-8abc-466c-bb04-250ce0f495b8.png)
-<!-- SECTION:graphs:END -->
-
-<!-- SECTION:brightness-modes:START -->
-### Custom brightness ramps using `brightness_mode` with `"linear"` and `"tanh"`
-
-<details markdown="1">
-<summary>Enhance your control over brightness transitions during sunrise and sunset with <code>brightness_mode</code> (click here to learn more 🧠).</summary>
-
-With Adaptive Lighting, you can set a `brightness_mode` to specify how the brightness changes during sunrise and sunset. The `brightness_mode` can be set to `"default"` ([as illustrated in other graphs above](#high_brightness-brightness)), `"linear"`, or `"tanh"`. If you choose to deviate from the `"default"` mode, you can adjust `brightness_mode_time_dark` and `brightness_mode_time_light` to further customize the lighting transitions.
-
-When `brightness_mode` is set to `"linear"`:
-
-- During **_sunset_**, the brightness begins to gradually decrease from `max_brightness` starting at `time=sunset_time - brightness_mode_time_light`, until it reaches `min_brightness` at `time=sunset_time + brightness_mode_time_dark`.
-- During **_sunrise_**, the brightness begins to gradually increase from `min_brightness` starting at `time=sunrise_time - brightness_mode_time_dark`, until it reaches `max_brightness` at `time=sunrise_time + brightness_mode_time_light`.
-
-When `brightness_mode` is set to `"tanh"`, it uses the smooth transition of a [hyperbolic tangent function](https://mathworld.wolfram.com/HyperbolicTangent.html):
-
-- During **_sunset_**, the brightness starts to decrease from 95% of `max_brightness` starting at `time=sunset_time - brightness_mode_time_light`, until it reaches 5% of `min_brightness` at `time=sunset_time + brightness_mode_time_dark`.
-- During **_sunrise_**, the brightness starts to increase from 5% of `min_brightness` starting at `time=sunrise_time - brightness_mode_time_dark`, until it reaches 95% of `max_brightness` at `time=sunrise_time + brightness_mode_time_light`.
-</details>
-
-Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark` in the text box.
-![image](https://github.com/basnijholt/adaptive-lighting/assets/6897215/15143580-13cd-4ab2-a603-89f2b7830afd)
-![image](https://github.com/basnijholt/adaptive-lighting/assets/6897215/f61fdac9-6d47-48c9-84ed-cbb451d5de5d)
-![image](https://github.com/basnijholt/adaptive-lighting/assets/6897215/e5fc5d27-3c37-4e3d-93d1-6e7cf4b48e7c)
-![image](https://github.com/basnijholt/adaptive-lighting/assets/6897215/3dcbdc42-63c4-49df-8651-d2fae53dd08d)
-
-> Check out the interactive webapp on https://basnijholt.github.io/adaptive-lighting/ to play with the parameters and see how the brightness changes!
-<!-- SECTION:brightness-modes:END -->
+## :eyes: See Also & Credits
 
 <!-- SECTION:see-also:START -->
-## :eyes: See also
+### Tutorials & Articles
 
 - [*Sleep better with Adaptive Lighting in Home Assistant*](https://wartner.io/sleep-better-with-adaptive-lightning-in-home-assistant/) by Florian Wartner on 2023-02-23 (blog post 📜)
 - [*Automatic smart light brightness and color based on the sun*](https://www.youtube.com/watch?v=Rg3zI1Oyk3c) by Home Automation Guy on 2022-08-31 (YouTube video 📺)
 - [*Adaptive Lighting Blew My Mind in Home Assistant - How to set it up*](https://www.youtube.com/watch?v=c1cnccmgl3k) by Smart Home Junkie on 2022-06-26 (YouTube video 📺)
 <!-- SECTION:see-also:END -->
+
+### Additional Resources & Credits
+
+- [Adaptive Lighting documentation](https://adaptive-lighting.nijho.lt/) covers setup, options, and examples.
+- [Video tutorial on Reddit](https://www.reddit.com/r/homeassistant/comments/jabhso/ha_has_it_before_apple_has_even_finished_it_i/) shows Adaptive Lighting in action.
+- Thanks to @claytonjn: Adaptive Lighting was inspired by [hass-circadian_lighting](https://github.com/claytonjn/hass-circadian_lighting), then rewritten and expanded.
+
+## :globe_with_meridians: Translating Adaptive Lighting
+
+Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/engage/adaptive-lighting/). You can translate in your browser; no programming knowledge is needed.
+
+<a href="https://hosted.weblate.org/engage/adaptive-lighting/">
+<img src="https://hosted.weblate.org/widget/adaptive-lighting/multi-auto.svg" alt="Translation status" />
+</a>
+
+<a name="contributors-"></a>
 
 ## :busts_in_silhouette: Contributors
 
@@ -1220,14 +1373,3 @@ Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark
 <!-- prettier-ignore-end -->
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
-
-## Translating Adaptive Lighting
-
-Help to translate Adaptive Lighting into your language on [Hosted Weblate](https://hosted.weblate.org/engage/adaptive-lighting/)!
-
-Translating can be done from your webbrowser, no programming knowledge
-is needed!
-
-<a href="https://hosted.weblate.org/engage/adaptive-lighting/">
-<img src="https://hosted.weblate.org/widget/adaptive-lighting/multi-auto.svg" alt="Translation status" />
-</a>
