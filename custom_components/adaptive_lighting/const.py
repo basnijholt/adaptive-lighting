@@ -80,6 +80,8 @@ DOCS[CONF_SLEEP_TRANSITION] = (
 )
 
 CONF_INTERVAL, DEFAULT_INTERVAL = "interval", 90
+MIN_INTERVAL = 1
+INTERVAL_MIN_ERROR = f"interval must be at least {MIN_INTERVAL} second"
 DOCS[CONF_INTERVAL] = "Frequency to adapt the lights, in seconds. 🔄"
 
 CONF_MAX_BRIGHTNESS, DEFAULT_MAX_BRIGHTNESS = "max_brightness", 100
@@ -409,7 +411,11 @@ def int_between(min_int: int, max_int: int) -> vol.All:
 
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     (CONF_LIGHTS, DEFAULT_LIGHTS, cv.entity_ids),  # type: ignore[arg-type]
-    (CONF_INTERVAL, DEFAULT_INTERVAL, cv.positive_int),
+    (
+        CONF_INTERVAL,
+        DEFAULT_INTERVAL,
+        vol.All(vol.Coerce(int), vol.Range(min=MIN_INTERVAL)),
+    ),
     (CONF_TRANSITION, DEFAULT_TRANSITION, VALID_TRANSITION),
     (CONF_INITIAL_TRANSITION, DEFAULT_INITIAL_TRANSITION, VALID_TRANSITION),
     (CONF_MIN_BRIGHTNESS, DEFAULT_MIN_BRIGHTNESS, int_between(1, 100)),
@@ -542,12 +548,11 @@ def timedelta_as_int(value: timedelta) -> float:
 def validate_interval(value: Any, *, fallback_to_default: bool = False) -> timedelta:
     """Require at least one second, with a safe fallback for saved entries."""
     interval = cv.time_period(value)
-    if interval >= timedelta(seconds=1):
+    if interval >= timedelta(seconds=MIN_INTERVAL):
         return interval
     if fallback_to_default:
         return timedelta(seconds=DEFAULT_INTERVAL)
-    msg = "interval must be at least 1 second"
-    raise vol.Invalid(msg)
+    raise vol.Invalid(INTERVAL_MIN_ERROR)
 
 
 # conf_option: (validator, coerce) tuples

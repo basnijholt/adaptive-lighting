@@ -1,12 +1,11 @@
 """YAML validation for Adaptive Lighting profiles."""
 
 import logging
-from collections.abc import Collection
+from collections.abc import Mapping
 from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import HomeAssistant
 
 from .const import (
@@ -14,7 +13,8 @@ from .const import (
     CONF_INTERVAL,
     CONF_NAME,
     DOMAIN,
-    validate_interval,
+    INTERVAL_MIN_ERROR,
+    MIN_INTERVAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,27 +27,22 @@ def _all_unique_names(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return value
 
 
-def _yaml_schema(imported_names: Collection[str | None] = ()) -> vol.Schema:
+def _yaml_schema(saved_intervals: Mapping[str | None, Any]) -> vol.Schema:
     def validate_profile(profile: dict[str, Any]) -> dict[str, Any]:
-        name = profile[CONF_NAME]
         seconds = profile[CONF_INTERVAL]
-        try:
-            interval = validate_interval(
-                seconds,
-                fallback_to_default=name in imported_names,
-            )
-        except vol.Invalid as err:
-            err.prepend([CONF_INTERVAL])
-            raise
-        if (effective_seconds := interval.total_seconds()) != seconds:
-            _LOGGER.warning(
-                "Adaptive Lighting profile '%s' has YAML interval %g (minimum: 1 second); "
-                "using %g seconds. Update the interval in YAML",
-                name,
-                seconds,
-                effective_seconds,
-            )
-            return {**profile, CONF_INTERVAL: effective_seconds}
+        if seconds >= MIN_INTERVAL:
+            return profile
+        name = profile[CONF_NAME]
+        if seconds != saved_intervals.get(name):
+            raise vol.Invalid(INTERVAL_MIN_ERROR, path=[CONF_INTERVAL])
+        _LOGGER.warning(
+            "Adaptive Lighting profile '%s' has YAML interval %g below the "
+            "%d-second minimum; update the interval in YAML",
+            name,
+            seconds,
+            MIN_INTERVAL,
+        )
+        # Keep the original interval for the next startup; runtime uses a safe default.
         return profile
 
     return vol.Schema(
@@ -62,19 +57,19 @@ def _yaml_schema(imported_names: Collection[str | None] = ()) -> vol.Schema:
     )
 
 
-CONFIG_SCHEMA = _yaml_schema()
+CONFIG_SCHEMA = _yaml_schema({})
 
 
 async def async_validate_config(
     hass: HomeAssistant,
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    """Validate YAML before setup, allowing existing imports a safe fallback."""
-    # Match by name: import updates the saved data, but the YAML is unchanged.
-    imported_names = {
-        entry.unique_id
+    """Validate YAML before setup, allowing only unchanged legacy intervals."""
+    # A YAML import writes seconds to entry.data without changing the entry source.
+    saved_intervals = {
+        entry.unique_id: entry.data[CONF_INTERVAL]
         for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.source == SOURCE_IMPORT
+        if CONF_INTERVAL in entry.data
     }
-    schema = _yaml_schema(imported_names) if imported_names else CONFIG_SCHEMA
+    schema = _yaml_schema(saved_intervals) if saved_intervals else CONFIG_SCHEMA
     return await cv.async_validate(hass, schema, config)

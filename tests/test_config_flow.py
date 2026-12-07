@@ -30,7 +30,7 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_NAME
-from homeassistant.data_entry_flow import FlowResultType, section
+from homeassistant.data_entry_flow import FlowResultType, InvalidData, section
 from homeassistant.helpers import config_validation as cv
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
@@ -205,15 +205,17 @@ async def test_options_interval_minimum(hass):
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    initial_interval = _schema_defaults(result["data_schema"])[CONF_INTERVAL]
+    schema = result["data_schema"]
+    assert _schema_defaults(schema)[CONF_INTERVAL] == DEFAULT_INTERVAL
+    fields = to_field_list(schema, custom_serializer=cv.custom_serializer)
+    interval_field = next(field for field in fields if field["name"] == CONF_INTERVAL)
+    assert interval_field["valueMin"] == 1
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
-    )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"] == {"base": "option_error"}
-    assert initial_interval == DEFAULT_INTERVAL
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
+        )
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],

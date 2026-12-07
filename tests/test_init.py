@@ -68,6 +68,32 @@ async def test_yaml_rejects_short_interval(hass, caplog, interval):
     assert not hass.config_entries.async_entries(domain)
 
 
+@pytest.mark.parametrize(("saved_interval", "yaml_interval"), [(30, 0), (0, 0.5)])
+async def test_yaml_rejects_changed_short_interval(
+    hass,
+    caplog,
+    saved_interval,
+    yaml_interval,
+):
+    """An existing profile can keep its legacy interval, but not set a new one."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(
+        domain=domain,
+        source=SOURCE_IMPORT,
+        unique_id=DEFAULT_NAME,
+        data={CONF_NAME: DEFAULT_NAME, CONF_INTERVAL: saved_interval},
+    )
+    entry.add_to_hass(hass)
+
+    assert not await async_setup_component(
+        hass,
+        domain,
+        {domain: {CONF_INTERVAL: yaml_interval}},
+    )
+    assert "interval must be at least 1 second" in caplog.text
+    assert entry.data[CONF_INTERVAL] == saved_interval
+
+
 @pytest.mark.parametrize("interval", [1, "00:00:01", {"seconds": 1}])
 def test_yaml_accepts_minimum_interval(interval):
     """Keep accepting HA time period formats at the one-second boundary."""
@@ -126,15 +152,16 @@ async def test_legacy_zero_interval_uses_default_cadence(hass, data, options):
     )
 
 
-@pytest.mark.parametrize("saved_interval", [0, DEFAULT_INTERVAL])
-async def test_legacy_zero_interval_yaml_startup(hass, caplog, saved_interval):
-    """Keep loading the legacy YAML, even after a previous startup normalized it."""
+@pytest.mark.parametrize("source", [SOURCE_IMPORT, SOURCE_USER])
+async def test_legacy_zero_interval_yaml_startup(hass, caplog, source):
+    """Keep loading unchanged legacy YAML without overwriting its saved value."""
     domain = adaptive_lighting.DOMAIN
+    # An import can update a same-name UI entry's data without changing its source.
     legacy = MockConfigEntry(
         domain=domain,
-        source=SOURCE_IMPORT,
+        source=source,
         unique_id=DEFAULT_NAME,
-        data={CONF_NAME: DEFAULT_NAME, CONF_INTERVAL: saved_interval},
+        data={CONF_NAME: DEFAULT_NAME, CONF_INTERVAL: 0},
     )
     legacy.add_to_hass(hass)
     ui = MockConfigEntry(
@@ -144,7 +171,9 @@ async def test_legacy_zero_interval_yaml_startup(hass, caplog, saved_interval):
         data={CONF_NAME: "ui"},
     )
     ui.add_to_hass(hass)
-    config = {domain: [{CONF_INTERVAL: 0}, {CONF_NAME: "sibling", CONF_INTERVAL: 1}]}
+    config = {
+        domain: [{CONF_INTERVAL: "00:00:00"}, {CONF_NAME: "sibling", CONF_INTERVAL: 1}],
+    }
 
     assert await async_setup_component(hass, domain, config)
     await hass.async_block_till_done()
@@ -156,7 +185,10 @@ async def test_legacy_zero_interval_yaml_startup(hass, caplog, saved_interval):
     assert entries[DEFAULT_NAME] is legacy
     assert entries["ui"] is ui
     assert all(entry.state == ConfigEntryState.LOADED for entry in entries.values())
-    assert legacy.data[CONF_INTERVAL] == DEFAULT_INTERVAL
+    assert legacy.data[CONF_INTERVAL] == 0
+    assert hass.data[domain][legacy.entry_id][SWITCH_DOMAIN]._interval == timedelta(
+        seconds=DEFAULT_INTERVAL,
+    )
     assert entries["sibling"].data[CONF_INTERVAL] == 1
     assert f"'{DEFAULT_NAME}' has YAML interval 0" in caplog.text
 
