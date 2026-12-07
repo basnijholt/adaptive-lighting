@@ -2512,6 +2512,40 @@ class AdaptiveLightingManager:
                 context=context,
             )
 
+    def _record_intercepted_adaptation(
+        self,
+        light: str,
+        service_data: ServiceData,
+        context_id: str,
+    ) -> None:
+        """Seed the comparison baseline for the shared first command."""
+        features = _supported_features(self.hass, light)
+        # Use canonical command keys and only compare targets the light supports
+        # directly. HA may emulate an unsupported color request in another mode.
+        target = {
+            key: service_data[key]
+            for key, feature in (
+                (ATTR_BRIGHTNESS, "brightness"),
+                (ATTR_COLOR_TEMP_KELVIN, "color_temp"),
+                (ATTR_RGB_COLOR, "color"),
+            )
+            if feature in features and key in service_data
+        }
+        if not target:
+            return
+
+        if "transition" in features and ATTR_TRANSITION in service_data:
+            target[ATTR_TRANSITION] = service_data[ATTR_TRANSITION]
+        # The reset before interception cleared the old target. Split follow-ups
+        # go through the normal executor, which merges with this first target.
+        self.last_service_data[light] = {ATTR_ENTITY_ID: light, **target}
+        if target.get(ATTR_TRANSITION):
+            self.start_transition_timer(
+                light,
+                SEND_TRANSITION_GRACE,
+                pending_context_id=context_id,
+            )
+
     async def _service_interceptor_turn_on_single_light_handler(
         self,
         entity_ids: list[str],
@@ -2549,6 +2583,10 @@ class AdaptiveLightingManager:
 
         # Update/adapt service call data
         first_service_data.pop(ATTR_ENTITY_ID, None)
+        params = data[CONF_PARAMS]
+        # Explicit light parameters can change the effective targets (e.g., HA
+        # resolves brightness steps per light). Only seed targets for bare calls.
+        bare_turn_on = params.keys() <= {ATTR_TRANSITION}
         # This is called as a preprocessing step by the schema validation of the original
         # service call and needs to be repeated here to also process the added adaptation data.
         # (A more generic alternative would be re-executing the validation, but that is more
@@ -2556,7 +2594,7 @@ class AdaptiveLightingManager:
         # into its original service call structure which cannot be reliably done due to the
         # lack of a bijective mapping.)
         preprocess_turn_on_alternatives(self.hass, first_service_data)
-        data[CONF_PARAMS].update(first_service_data)
+        params.update(first_service_data)
 
         # Schedule additional service calls for the remaining adaptation data.
         # We cannot know here whether there is another call to follow (since the
@@ -2566,6 +2604,12 @@ class AdaptiveLightingManager:
         shared_sleep_time = adaptation_data.sleep_time
         for index, entity_id in enumerate(entity_ids):
             self.set_proactively_adapting(call.context.id, entity_id)
+            if bare_turn_on:
+                self._record_intercepted_adaptation(
+                    entity_id,
+                    params,
+                    call.context.id,
+                )
             if index:
                 # Each member needs its own remaining commands and cancellation.
                 # Consuming its first iterator item could discard a color command
@@ -3133,6 +3177,12 @@ class AdaptiveLightingManager:
             )
             if is_our_context(new_on.context):
                 self._record_our_state_change(entity_id, new_on)
+            elif (
+                self.pending_transition_context_ids.get(entity_id) == new_on.context.id
+            ):
+                # The intercepted command kept the caller's context. Confirm
+                # its transition without changing the context history.
+                self.start_transition_timer(entity_id)
             elif (states := self.our_last_state_on_change.get(entity_id)) is not None:
                 states.append(new_on)
             self.consume_pending_manual_control_state(

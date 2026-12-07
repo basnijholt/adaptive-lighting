@@ -373,6 +373,17 @@ def set_light_brightness(light: LightTemplate, brightness: int) -> None:
     light._attr_brightness = brightness
 
 
+def set_light_color_mode(light: LightTemplate, mode: ColorMode) -> None:
+    """Set a template light's sole supported color mode."""
+    if hasattr(light, "_supported_color_modes"):
+        light._supported_color_modes = {mode}
+        light._color_mode = mode
+    else:
+        light._attr_supported_color_modes = {mode}
+        light._attr_color_mode = mode
+    light.async_write_ha_state()
+
+
 async def setup_lights_and_switch(
     hass,
     extra_conf=None,
@@ -6796,6 +6807,54 @@ async def test_adapt_only_on_bare_turn_on_respects_pause_changed_mode(hass, inte
     )
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
+async def test_detect_non_ha_changes_after_intercepted_turn_on(hass, split, cleanup):
+    """Detect a physical dimmer change on the first poll after a bare turn-on."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_3],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_TAKE_OVER_CONTROL: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_INTERVAL: 3600,
+        },
+    )
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 50,
+            ATTR_COLOR_TEMP_KELVIN: 3125,  # Exactly 320 mireds on older HA.
+            "force_rgb_color": False,
+        },
+    )
+
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id)
+    await asyncio.gather(*switch.manager.adaptation_tasks)
+    await hass.async_block_till_done()
+    assert light.brightness == 128
+    assert light.color_temp_kelvin == 3125
+    assert not switch.manager.get_manual_control_attributes(light.entity_id)
+
+    # Only polling reveals the new brightness; no HA light service was called.
+    set_light_brightness(light, 200)
+
+    async def report_brightness(_hass, _entity_id):
+        light.async_write_ha_state()
+
+    with patch(UPDATE_ENTITY, side_effect=report_brightness) as update_entity:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+
+    update_entity.assert_awaited_once_with(hass, light.entity_id)
+    assert (
+        switch.manager.get_manual_control_attributes(light.entity_id)
+        == LightControlAttributes.BRIGHTNESS
+    )
+    assert light.brightness == 200
+
+
 @pytest.mark.parametrize(
     ("repeat_bare_turn_on", "mode", "intercept"),
     [
@@ -7203,6 +7262,49 @@ async def test_multi_light_intercept_adapts_every_member(
         assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
+async def test_multi_light_intercept_records_supported_targets(hass):
+    """The shared command only supplies a baseline for supported light controls."""
+    lights = await setup_lights(hass, with_group=True)
+    color, dimmer, on_off = lights[2:]
+    set_light_color_mode(dimmer, ColorMode.BRIGHTNESS)
+    set_light_color_mode(on_off, ColorMode.ONOFF)
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [color.entity_id, dimmer.entity_id, on_off.entity_id],
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 1,
+        },
+    )
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 50,
+            ATTR_COLOR_TEMP_KELVIN: 3000,
+            "force_rgb_color": False,
+        },
+    )
+    manager = switch.manager
+    async with _control_transition_clock() as clock:
+        await _call_light(hass, SERVICE_TURN_ON, switch.lights)
+        await hass.async_block_till_done()
+        # The baseline should not be compared while the intercepted fade runs.
+        assert clock.delays == [2, 1]
+        assert manager.is_transition_timer_running(color.entity_id)
+        assert not manager.is_transition_timer_running(dimmer.entity_id)
+
+    assert manager.last_service_data == {
+        color.entity_id: {
+            ATTR_ENTITY_ID: color.entity_id,
+            ATTR_BRIGHTNESS: 128,
+            ATTR_COLOR_TEMP_KELVIN: 3000,
+            ATTR_TRANSITION: 1,
+        },
+        dimmer.entity_id: {ATTR_ENTITY_ID: dimmer.entity_id, ATTR_BRIGHTNESS: 128},
+    }
+
+
 @pytest.mark.parametrize("physical_off", [False, True])
 async def test_split_command_stays_off_after_turn_off(hass, physical_off):
     """An actual OFF between brightness and color cancels the pending command."""
@@ -7252,6 +7354,7 @@ async def test_split_command_stays_off_after_turn_off(hass, physical_off):
     ]
     assert len(turn_on_events) == 1
     assert hass.states.get(ENTITY_LIGHT_3).state == STATE_OFF
+    assert ENTITY_LIGHT_3 not in switch.manager.last_service_data
 
 
 @pytest.mark.parametrize(
@@ -7268,15 +7371,7 @@ async def test_multi_light_split_with_brightness_only_member(
     """Each member gets its color command after the shared brightness transition."""
     lights = await setup_lights(hass, with_group=True)
     members = ["light.light_4", "light.light_5"]
-    light = lights[3 + brightness_only_member]
-    # Legacy YAML support outlived the old entity storage fields.
-    if hasattr(light, "_supported_color_modes"):
-        light._supported_color_modes = {ColorMode.BRIGHTNESS}
-        light._color_mode = ColorMode.BRIGHTNESS
-    else:
-        light._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
-        light._attr_color_mode = ColorMode.BRIGHTNESS
-    light.async_write_ha_state()
+    set_light_color_mode(lights[3 + brightness_only_member], ColorMode.BRIGHTNESS)
     for member in lights[3:5]:
         member._attr_supported_features |= LightEntityFeature.TRANSITION
         member.async_write_ha_state()
