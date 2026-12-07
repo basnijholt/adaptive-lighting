@@ -1,7 +1,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-176-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-177-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting: Enhance Your Home's Atmosphere with Smart, Sun-Synchronized Lighting 🌙
@@ -1186,6 +1186,7 @@ Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://frenck.dev"><img src="https://avatars.githubusercontent.com/u/195327?v=4&size=100" width="100px" height="100px" alt="Franck Nijhof"/><br /><sub><b>Franck Nijhof</b></sub></a><br /><a href="#design-frenck" title="Design">🎨</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://geoffdavis.com"><img src="https://avatars.githubusercontent.com/u/146506?v=4&size=100" width="100px" height="100px" alt="Geoff Davis"/><br /><sub><b>Geoff Davis</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=geoffdavis" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Ageoffdavis" title="Bug reports">🐛</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=geoffdavis" title="Tests">⚠️</a> <a href="#maintenance-geoffdavis" title="Maintenance">🚧</a></td>
     </tr>
   </tbody>
   <tfoot>
