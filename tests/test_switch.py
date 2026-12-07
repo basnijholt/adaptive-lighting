@@ -7453,7 +7453,8 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
     _, _, shared, slow, fast = await setup_lights(hass, with_group=True)
     targets = [shared.entity_id, slow.entity_id, fast.entity_id]
     # The first entity supplies the shared target; the next two clamp it differently.
-    for light, minimum in ((shared, 2000), (slow, 3100), (fast, 3500)):
+    # Use temperatures that round-trip through mireds on older HA releases.
+    for light, minimum in ((shared, 2000), (slow, 3125), (fast, 4000)):
         light._attr_min_color_temp_kelvin = minimum
         light.async_write_ha_state()
 
@@ -7498,7 +7499,7 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
                 await slow_started.wait()
                 await peers_on.wait()
             assert hass.states.get(slow.entity_id).state == STATE_OFF
-            assert fast.color_temp_kelvin == 3500
+            assert fast.color_temp_kelvin == 4000
             assert shared.color_temp_kelvin == 2500
         finally:
             unsubscribe()
