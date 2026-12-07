@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 import homeassistant.util.dt as dt_util
@@ -1133,6 +1134,17 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         """Call when entity about to be added to hass."""
         self._removed = False
         self._expand_light_groups()
+        entry_id = self._config_entry.entry_id
+        if (
+            (previous := self.manager.departing_switches.get(entry_id)) is not None
+            and previous._take_over_control
+            and not self._take_over_control
+        ):
+            # Keep shared overrides: another profile may still rely on them.
+            retained = set(self.lights).intersection(previous.lights)
+            self.manager.reset(
+                *self.manager.unowned_lights(retained, exclude_entry_id=entry_id),
+            )
         if self.hass.is_running:
             await self._setup_listeners()
         else:
@@ -1141,7 +1153,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
         last_state: State | None = await self.async_get_last_state()
         # Read the live dial directly, also when just the switch is recreated.
-        entry = self.hass.data[DOMAIN][self._config_entry.entry_id]
+        entry = self.hass.data[DOMAIN][entry_id]
         if (number := entry.get(INTENSITY_NUMBER)) is not None:
             self._set_intensity(number.native_value)
         is_new_entry = last_state is None  # newly added to HA
@@ -1186,19 +1198,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if not candidates:
                 return
 
-            still_reset = {
-                light
-                for switch in _loaded_switches(self.hass)
-                if switch is not self and switch._auto_reset_manual_control_time
-                for light in switch._resolve_lights()
-            }
-            # Another profile can be between unload and setup during a reload.
-            # Let its replacement register its settings before canceling timers.
-            for entry_id, lights in self.manager.pending_light_retirements.items():
-                if entry_id != self._config_entry.entry_id:
-                    still_reset.update(lights)
             canceled_lights = []
-            for light in candidates - still_reset:
+            for light in self.manager.unowned_lights(
+                candidates,
+                exclude_entry_id=self._config_entry.entry_id,
+                autoreset_only=True,
+            ):
                 times.pop(light, None)
                 if timer := timers.pop(light, None):
                     timer.cancel()
@@ -1372,7 +1377,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if self.is_on:
             return
         self._state = True
-        self.manager.reset(*self.lights, reset_manual_control=reset_manual_control)
+        self.manager.reset(
+            *self.lights,
+            reset_manual_control=reset_manual_control,
+            preserve_manual_baseline=not reset_manual_control,
+        )
         await self._setup_listeners()
         if adapt_lights:
             await self._update_attrs_and_maybe_adapt_lights(
@@ -2107,7 +2116,7 @@ class AdaptiveLightingManager:
         assert hass is not None
         self.hass = hass
         self.lights: set[str] = set()
-        self.pending_light_retirements: dict[str, set[str]] = {}
+        self.departing_switches: dict[str, AdaptiveSwitch] = {}
 
         # Tracks 'light.turn_off' service calls
         self.turn_off_event: dict[str, Event[EventCallServiceData]] = {}
@@ -2916,8 +2925,13 @@ class AdaptiveLightingManager:
             # color_task might be the same as brightness_task
             color_task.cancel()
 
-    def reset(self, *lights: str, reset_manual_control: bool = True) -> None:
-        """Reset the 'manual_control' status of the lights."""
+    def reset(
+        self,
+        *lights: str,
+        reset_manual_control: bool = True,
+        preserve_manual_baseline: bool = False,
+    ) -> None:
+        """Cancel adaptation work and reset light tracking as requested."""
         for light in lights:
             if light in self.pending_transition_context_ids:
                 self._cancel_transition_timer(light)
@@ -2932,25 +2946,47 @@ class AdaptiveLightingManager:
                 if timer := self.auto_reset_manual_control_timers.pop(light, None):
                     timer.cancel()
             self.our_last_state_on_change.pop(light, None)
-            self.last_service_data.pop(light, None)
-            self.state_before_color_command.pop(light, None)
+            # Paused lights may get no new commands after reload. Keep the
+            # comparison data so a later physical change can renew their timeout.
+            if not (
+                preserve_manual_baseline and self.get_manual_control_attributes(light)
+            ):
+                self.last_service_data.pop(light, None)
+                self.state_before_color_command.pop(light, None)
             self.cancel_ongoing_adaptation_calls(light)
         if reset_manual_control:
             self._schedule_manual_control_state_update(*lights)
 
-    def retire_pending_entry_lights(self, entry_id: str) -> None:
+    def finish_unloading_switch(self, entry_id: str) -> None:
         """Retire a departing profile's lights not claimed by a loaded profile."""
-        if lights := self.pending_light_retirements.pop(entry_id, None):
-            self.remove_unowned_lights(lights)
+        if switch := self.departing_switches.pop(entry_id, None):
+            self.remove_unowned_lights(switch.lights)
+
+    def unowned_lights(
+        self,
+        lights: Iterable[str],
+        *,
+        exclude_entry_id: str | None = None,
+        autoreset_only: bool = False,
+    ) -> set[str]:
+        """Find lights without another owner, including owners between unload and setup."""
+        unowned = set(lights)
+        for switch in chain(
+            _loaded_switches(self.hass),
+            self.departing_switches.values(),
+        ):
+            if switch._config_entry.entry_id == exclude_entry_id or (
+                autoreset_only and not switch._auto_reset_manual_control_time
+            ):
+                continue
+            unowned.difference_update(
+                switch.lights if switch._removed else switch._resolve_lights(),
+            )
+        return unowned
 
     def remove_unowned_lights(self, lights: Iterable[str]) -> None:
         """Retire removed targets unless another profile owns or may reclaim them."""
-        unowned = set(lights)
-        for pending in self.pending_light_retirements.values():
-            unowned.difference_update(pending)
-        for switch in _loaded_switches(self.hass):
-            unowned.difference_update(switch._resolve_lights())
-        self.remove_lights(*unowned)
+        self.remove_lights(*self.unowned_lights(lights))
 
     def remove_lights(self, *lights: str, preserve_fades: bool = True) -> None:
         """Retire tracking and pending work for targets no profile owns anymore."""

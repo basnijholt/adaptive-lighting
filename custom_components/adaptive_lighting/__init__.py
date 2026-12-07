@@ -134,7 +134,7 @@ async def async_setup_entry(
         await hass.config_entries.async_forward_entry_setups(config_entry, [platform])
 
     if (manager := data.get(ATTR_ADAPTIVE_LIGHTING_MANAGER)) is not None:
-        manager.retire_pending_entry_lights(config_entry.entry_id)
+        manager.finish_unloading_switch(config_entry.entry_id)
     return _entry_result(ok=True)
 
 
@@ -173,8 +173,8 @@ async def async_unload_entry(
         manager.remove_unowned_lights(set(switch.lights) - manual_lights)
         if manual_lights:
             # HA holds the same lock across unload and setup on reload. Let the
-            # replacement claim its lights before retiring any manual state or timers.
-            manager.pending_light_retirements[config_entry.entry_id] = manual_lights
+            # replacement claim retained lights before retiring the old profile.
+            manager.departing_switches[config_entry.entry_id] = switch
             hass.async_create_task(
                 _async_finish_unload(hass, config_entry, manager),
                 eager_start=True,
@@ -191,8 +191,8 @@ async def _async_finish_unload(
     manager: AdaptiveLightingManager,
 ) -> None:
     async with config_entry.setup_lock:
-        if config_entry.entry_id in manager.pending_light_retirements:
-            manager.retire_pending_entry_lights(config_entry.entry_id)
+        if config_entry.entry_id in manager.departing_switches:
+            manager.finish_unloading_switch(config_entry.entry_id)
             _disable_unused_manager(hass)
 
 
@@ -204,7 +204,7 @@ def _disable_unused_manager(hass: HomeAssistant) -> None:
     if (
         (manager := data.get(ATTR_ADAPTIVE_LIGHTING_MANAGER)) is not None
         and data.keys() <= non_entry_keys
-        and not manager.pending_light_retirements
+        and not manager.departing_switches
     ):
         del data[ATTR_ADAPTIVE_LIGHTING_MANAGER]
         manager.disable()

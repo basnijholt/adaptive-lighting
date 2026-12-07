@@ -116,7 +116,7 @@ Changes affect eligible, already-on lights and preserve manual control. Restarts
 - [Additional Information](#additional-information)
 - [:sos: Troubleshooting](#sos-troubleshooting)
   - [:exclamation: Common Problems & Solutions](#exclamation-common-problems--solutions)
-    - [:bulb: Lights Only Adapt After Reloading](#bulb-lights-only-adapt-after-reloading)
+    - [:bulb: Lights Stop Adapting After a Physical Turn-On](#bulb-lights-stop-adapting-after-a-physical-turn-on)
     - [:bulb: Lights Not Responding or Turning On by Themselves](#bulb-lights-not-responding-or-turning-on-by-themselves)
     - [Color-temperature lights incorrectly detected as manually controlled](#color-temperature-lights-incorrectly-detected-as-manually-controlled)
     - [:signal_strength: WiFi Networks](#signal_strength-wifi-networks)
@@ -802,9 +802,9 @@ one sent command or the current desired state.
 <!-- SECTION:common-problems:START -->
 ### :exclamation: Common Problems & Solutions
 
-#### :bulb: Lights Only Adapt After Reloading
+#### :bulb: Lights Stop Adapting After a Physical Turn-On
 
-If lights stop adapting after you turn them on with a physical switch or a Zigbee-bound remote, check the Adaptive Lighting switch's `manual_control` attribute. With `take_over_control: true` and `detect_non_ha_changes: false`, a turn-on without a matching Home Assistant `light.turn_on` call marks the light as manually controlled. Reloading clears that state, but the next physical turn-on can trigger it again.
+If lights stop adapting after you turn them on with a physical switch or a Zigbee-bound remote, check the Adaptive Lighting switch's `manual_control` attribute. With `take_over_control: true` and `detect_non_ha_changes: false`, a turn-on without a matching Home Assistant `light.turn_on` call marks the light as manually controlled. Reloading preserves that state for lights still in the profile. To resume adaptation, call `adaptive_lighting.set_manual_control` with `manual_control: false` for the affected lights.
 
 To adapt these turn-ons while still detecting later manual changes, enable `detect_non_ha_changes` and leave `manual_control_on_external_turn_on` disabled. This requires the light integration to report its state reliably. If you want Adaptive Lighting to keep adapting regardless of manual changes, disable `take_over_control` along with the options that require it: `detect_non_ha_changes`, `adapt_only_on_bare_turn_on`, and `manual_control_on_external_turn_on`.
 

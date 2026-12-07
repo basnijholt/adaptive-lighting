@@ -1082,6 +1082,98 @@ async def test_reload_keeps_manual_control_and_timer(hass, cleanup, freezer, sha
     assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
 
 
+@pytest.mark.parametrize("mode", list(TakeOverControlMode))
+async def test_reload_keeps_physical_change_detection(hass, cleanup, freezer, mode):
+    """A paused light should still renew its timeout on a new physical change."""
+    light, *_ = await setup_lights(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light.entity_id],
+            CONF_AUTORESET_CONTROL: 60,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_TAKE_OVER_CONTROL_MODE: mode,
+        },
+    )
+    set_light_brightness(light, 77)
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes["manual_control_brightness"] == [
+        light.entity_id,
+    ]
+    assert switch.extra_state_attributes["autoreset_time_remaining"] == {
+        light.entity_id: 60,
+    }
+
+    freezer.tick(10)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    await reloaded._async_update_at_interval_action()
+    assert reloaded.extra_state_attributes["autoreset_time_remaining"] == {
+        light.entity_id: 50,
+    }
+
+    set_light_brightness(light, 35)
+    light.async_write_ha_state()
+    await reloaded._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert reloaded.extra_state_attributes["autoreset_time_remaining"] == {
+        light.entity_id: 60,
+    }
+    assert light.brightness == 35
+
+
+async def test_options_reload_disabling_takeover_keeps_only_shared_pause(hass):
+    """Disabling takeover releases exclusive lights without undoing shared control."""
+    await setup_lights(hass)
+    settings = {
+        CONF_INITIAL_TRANSITION: 0,
+        CONF_TRANSITION: 0,
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+    }
+    entry, switch = await setup_switch(
+        hass,
+        {**settings, CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2]},
+    )
+    _, sibling = await setup_switch(
+        hass,
+        {**settings, CONF_NAME: "sibling", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+    )
+    for light in (ENTITY_LIGHT_1, ENTITY_LIGHT_2):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 77},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes["manual_control_brightness"] == [
+        ENTITY_LIGHT_1,
+        ENTITY_LIGHT_2,
+    ]
+
+    hass.config_entries.async_update_entry(
+        entry,
+        options={CONF_TAKE_OVER_CONTROL: False},
+    )
+    await hass.async_block_till_done()
+
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert reloaded is not switch
+    for profile in (reloaded, sibling):
+        assert profile.extra_state_attributes["manual_control_brightness"] == [
+            ENTITY_LIGHT_2,
+        ]
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
+    assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == 77
+
+
 @pytest.mark.parametrize(("old_delay", "new_delay"), [(60, 60), (60, 0), (0, 0)])
 async def test_options_reload_drops_removed_light(hass, cleanup, old_delay, new_delay):
     """Only retained lights keep their flags and any still-enabled auto-reset."""
