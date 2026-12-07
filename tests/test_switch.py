@@ -1016,20 +1016,25 @@ async def test_sleep_mode_does_not_emit_manual_control_event(hass):
     }
 
 
-async def test_reload_cancels_old_manual_reset_and_keeps_service_tracking(hass):
-    """An unloaded timer must not re-adapt the replacement profile's light."""
+@pytest.mark.parametrize("shared", [False, True], ids=["exclusive", "shared"])
+async def test_reload_keeps_manual_control_and_timer(hass, cleanup, freezer, shared):
+    """Reloading an on profile is not a user toggle, even for a shared light."""
     await setup_lights(hass)
-    entry, switch = await setup_switch(
-        hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1],
-            CONF_AUTORESET_CONTROL: 60,
-            CONF_INITIAL_TRANSITION: 0,
-            CONF_TRANSITION: 0,
-            CONF_MIN_BRIGHTNESS: 50,
-            CONF_MAX_BRIGHTNESS: 50,
-        },
-    )
+    settings = {
+        CONF_LIGHTS: [ENTITY_LIGHT_1],
+        CONF_AUTORESET_CONTROL: 60,
+        CONF_INITIAL_TRANSITION: 0,
+        CONF_TRANSITION: 0,
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+        CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_ALL,
+    }
+    entry, switch = await setup_switch(hass, settings)
+    profiles = []
+    if shared:
+        _, sibling = await setup_switch(hass, {**settings, CONF_NAME: "sibling"})
+        profiles.append(sibling)
+
     await hass.services.async_call(
         LIGHT_DOMAIN,
         SERVICE_TURN_ON,
@@ -1037,32 +1042,94 @@ async def test_reload_cancels_old_manual_reset_and_keeps_service_tracking(hass):
         blocking=True,
     )
     await hass.async_block_till_done()
-    old_timer = switch.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
-    assert old_timer.is_running()
+    timer = switch.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
+    task = timer.task
+    freezer.tick(10)
+    calls = _track_adaptive_light_calls(hass)
+
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert not old_timer.is_running()
-    new_switch = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert reloaded is not switch
+    for profile in [reloaded, *profiles]:
+        state = hass.states.get(profile.entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes["manual_control_brightness"] == [ENTITY_LIGHT_1]
+        assert state.attributes["manual_control_color"] == []
+    assert hass.states.get(reloaded.entity_id).attributes[
+        "autoreset_time_remaining"
+    ] == {ENTITY_LIGHT_1: 50}
+    assert reloaded.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1] is timer
+    assert timer.task is task
+    assert timer.is_running()
+    assert not calls
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 77
+
+    # Explicit toggles must still release manual control and adapt the light.
+    for service in (SERVICE_TURN_OFF, SERVICE_TURN_ON):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: reloaded.entity_id},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+    state = hass.states.get(reloaded.entity_id)
+    assert state.attributes["manual_control"] == []
+    assert state.attributes["autoreset_time_remaining"] == {}
+    assert not timer.is_running()
     assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
 
-    events = []
-    remove_listener = hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+@pytest.mark.parametrize(("old_delay", "new_delay"), [(60, 60), (60, 0), (0, 0)])
+async def test_options_reload_drops_removed_light(hass, cleanup, old_delay, new_delay):
+    """Only retained lights keep their flags and any still-enabled auto-reset."""
+    await setup_lights(hass)
+    entry, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2],
+            CONF_AUTORESET_CONTROL: old_delay,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+        },
+    )
     await hass.services.async_call(
-        LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT_1, ATTR_BRIGHTNESS: 99},
+        DOMAIN,
+        SERVICE_SET_MANUAL_CONTROL,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_MANUAL_CONTROL: "color"},
         blocking=True,
     )
+    timers = dict(switch.manager.auto_reset_manual_control_timers)
+
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_AUTORESET_CONTROL: new_delay,
+            CONF_MIN_BRIGHTNESS: 40,
+            CONF_MAX_BRIGHTNESS: 40,
+        },
+    )
     await hass.async_block_till_done()
-    remove_listener()
-    assert len(events) == 1
-    assert events[0].data[SWITCH_DOMAIN] == new_switch.entity_id
-    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 99
-    assert hass.states.get(new_switch.entity_id).attributes[
-        "manual_control_brightness"
-    ] == [ENTITY_LIGHT_1]
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
+
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert reloaded is not switch
+    attrs = hass.states.get(reloaded.entity_id).attributes
+    assert attrs["manual_control_brightness"] == []
+    assert attrs["manual_control_color"] == [ENTITY_LIGHT_1]
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 102
+    assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == 128
+    assert reloaded.manager.lights == {ENTITY_LIGHT_1}
+    assert ENTITY_LIGHT_2 not in reloaded.manager.manual_control
+    assert ENTITY_LIGHT_2 not in reloaded.manager.auto_reset_manual_control_times
+    expected_timers = {ENTITY_LIGHT_1: timers[ENTITY_LIGHT_1]} if new_delay else {}
+    assert reloaded.manager.auto_reset_manual_control_timers == expected_timers
+    if old_delay:
+        assert not timers[ENTITY_LIGHT_2].is_running()
+        assert timers[ENTITY_LIGHT_1].is_running() == bool(new_delay)
 
 
 @pytest.mark.parametrize("sibling_delay", [0, 600])
@@ -1107,7 +1174,19 @@ async def test_reload_off_profile_preserves_shared_light_timer(
 
     events = []
     remove_listener = hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
-    assert await hass.config_entries.async_reload(entry.entry_id)
+    forward_setups = hass.config_entries.async_forward_entry_setups
+
+    async def refresh_sibling_before_setup(entry, platforms):
+        # A sibling's interval can tick while the resetting profile is absent.
+        await sibling._async_update_at_interval_action()
+        await forward_setups(entry, platforms)
+
+    with patch.object(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        side_effect=refresh_sibling_before_setup,
+    ):
+        assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     remove_listener()
 
@@ -2752,8 +2831,10 @@ def test_is_our_context():
 
 async def test_unload_switch(hass):
     """Test removing Adaptive Lighting."""
-    entry, switch = await setup_switch(hass, {})
-    switch.manager.set_auto_reset_manual_control_times([ENTITY_LIGHT_1], 60)
+    entry, switch = await setup_switch(
+        hass,
+        {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_AUTORESET_CONTROL: 60},
+    )
     switch.manager.set_manual_control_attributes(ENTITY_LIGHT_1)
     timer = switch.manager.auto_reset_manual_control_timers[ENTITY_LIGHT_1]
     assert timer.is_running()
@@ -9167,6 +9248,7 @@ async def test_unloading_one_profile_retires_only_its_exclusive_lights(hass):
         manager.set_proactively_adapting(context.id, light)
         manager.set_manual_control_attributes(light)
     assert await hass.config_entries.async_unload(first.entry_id)
+    await hass.async_block_till_done()
     assert ENTITY_LIGHT_1 not in manager.lights
     assert not manager.is_proactively_adapting(context.id, ENTITY_LIGHT_1)
     assert not manager.get_manual_control_attributes(ENTITY_LIGHT_1)

@@ -1146,7 +1146,10 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self._set_intensity(number.native_value)
         is_new_entry = last_state is None  # newly added to HA
         if is_new_entry or last_state.state == STATE_ON:  # type: ignore[union-attr]
-            await self.async_turn_on(adapt_lights=not self._only_once)
+            await self.async_turn_on(
+                adapt_lights=not self._only_once,
+                reset_manual_control=is_new_entry,
+            )
         else:
             self._state = False
             assert not self.remove_listeners
@@ -1189,6 +1192,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 if switch is not self and switch._auto_reset_manual_control_time
                 for light in switch._resolve_lights()
             }
+            # Another profile can be between unload and setup during a reload.
+            # Let its replacement register its settings before canceling timers.
+            for entry_id, lights in self.manager.pending_light_retirements.items():
+                if entry_id != self._config_entry.entry_id:
+                    still_reset.update(lights)
             canceled_lights = []
             for light in candidates - still_reset:
                 times.pop(light, None)
@@ -1352,6 +1360,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     async def async_turn_on(  # type: ignore[override]
         self,
         adapt_lights: bool = True,
+        *,
+        reset_manual_control: bool = True,
     ) -> None:
         """Turn on adaptive lighting."""
         _LOGGER.debug(
@@ -1362,7 +1372,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if self.is_on:
             return
         self._state = True
-        self.manager.reset(*self.lights)
+        self.manager.reset(*self.lights, reset_manual_control=reset_manual_control)
         await self._setup_listeners()
         if adapt_lights:
             await self._update_attrs_and_maybe_adapt_lights(
@@ -2097,6 +2107,7 @@ class AdaptiveLightingManager:
         assert hass is not None
         self.hass = hass
         self.lights: set[str] = set()
+        self.pending_light_retirements: dict[str, set[str]] = {}
 
         # Tracks 'light.turn_off' service calls
         self.turn_off_event: dict[str, Event[EventCallServiceData]] = {}
@@ -2927,9 +2938,16 @@ class AdaptiveLightingManager:
         if reset_manual_control:
             self._schedule_manual_control_state_update(*lights)
 
+    def retire_pending_entry_lights(self, entry_id: str) -> None:
+        """Retire a departing profile's lights not claimed by a loaded profile."""
+        if lights := self.pending_light_retirements.pop(entry_id, None):
+            self.remove_unowned_lights(lights)
+
     def remove_unowned_lights(self, lights: Iterable[str]) -> None:
-        """Retire removed targets unless another loaded profile still owns them."""
+        """Retire removed targets unless another profile owns or may reclaim them."""
         unowned = set(lights)
+        for pending in self.pending_light_retirements.values():
+            unowned.difference_update(pending)
         for switch in _loaded_switches(self.hass):
             unowned.difference_update(switch._resolve_lights())
         self.remove_lights(*unowned)
