@@ -1,4 +1,4 @@
-import { colorTemperatureToRgb, simulateDay } from './lighting.js';
+import { simulateDay } from './lighting.js';
 
 const DAY = 1440;
 const LEFT = 47;
@@ -17,10 +17,9 @@ const FALLBACK_THEME = {
 };
 
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
-const clock = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+const clock = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(Math.floor(minute % 60)).padStart(2, '0')}`;
 const wrap = (minute) => ((minute % DAY) + DAY) % DAY;
 const rgb = (channels) => `rgb(${channels.join(', ')})`;
-const kelvinColor = (value) => rgb(colorTemperatureToRgb(value));
 
 function throughMidnight(series) {
   // Some sampling intervals end just before midnight. Close the display at 24:00.
@@ -185,7 +184,7 @@ function dot(ctx, x, y, radius, color, outline) {
   ctx.stroke();
 }
 
-function plot(ctx, p, theme, series, config, ranges, references) {
+function plot(ctx, p, theme, series, config, ranges, references, evaluateAtMinute) {
   const { kind, left, right, top, bottom, x, y } = p;
   ctx.save();
   ctx.beginPath();
@@ -204,7 +203,7 @@ function plot(ctx, p, theme, series, config, ranges, references) {
     }
   } else {
     const temperature = kind === 'color_temp';
-    const color = temperature ? spectrum(ctx, p, series, (s) => kelvinColor(s.color_temp_kelvin)) : AMBER;
+    const color = temperature ? spectrum(ctx, p, series, (s) => rgb(s.rgb_color)) : AMBER;
     fill(ctx, p, series, bottom, temperature ? color : fade(ctx, top, bottom, color), temperature ? 0.25 : 0.52);
     for (const [mode, data] of references) {
       const [tint, dash] = MODES[mode] ?? ['text', [2, 5]];
@@ -218,7 +217,12 @@ function plot(ctx, p, theme, series, config, ranges, references) {
       const strength = clamp(+(config.intensity ?? 100), 0, 100) / 100;
       for (const range of ranges) {
         const value = min + (max - min) * (range.dark ? 0.05 : 0.95);
-        dot(ctx, x(wrap(range.anchor)), y(floor + (value - floor) * strength), 2.8, theme.surface, AMBER);
+        const at = wrap(range.anchor);
+        const anchorValue = floor + (value - floor) * strength;
+        // Overlapping dawn/dusk ramps can hide an anchor on the inactive branch.
+        if (Math.abs(evaluateAtMinute(at).brightness_pct - anchorValue) < 1e-7) {
+          dot(ctx, x(at), y(anchorValue), 2.8, theme.surface, AMBER);
+        }
       }
     }
   }
@@ -236,7 +240,7 @@ function readout(ctx, p, theme, minute, sample) {
   if (!Number.isFinite(value)) return;
   const { x, y, right, top, bottom, kind, sx } = p;
   const px = x(minute), py = clamp(y(value), top, bottom);
-  const tint = kind === 'color_temp' ? kelvinColor(value) : kind === 'sun' && value < 0 ? theme.night : AMBER;
+  const tint = kind === 'color_temp' ? rgb(sample.rgb_color) : kind === 'sun' && value < 0 ? theme.night : AMBER;
   ctx.strokeStyle = theme.text;
   ctx.lineWidth = 1 / sx;
   ctx.globalAlpha = 0.48;
@@ -267,8 +271,9 @@ export function createCharts(onScrub) {
     const cache = document.createElement('canvas');
     return { kind, field, canvas, cache, ctx: canvas.getContext('2d'), staticCtx: cache.getContext('2d') };
   });
-  let config, series, events, theme, minute, sample;
+  let config, series, events, evaluateAtMinute, theme, minute, sample;
   let references = {};
+  let queued = false;
   function paint(chart) {
     const { ctx, p, cache } = chart;
     if (!p) return;
@@ -280,9 +285,12 @@ export function createCharts(onScrub) {
   }
   function rebuild() {
     if (!series?.length) return;
-    for (const chart of charts) {
+    const style = getComputedStyle(charts[0].canvas);
+    theme = Object.fromEntries(Object.entries(FALLBACK_THEME).map(([key, value]) => [key, style.getPropertyValue(`--${key}`).trim() || value]));
+    const dimensions = charts.map(({ canvas }) => canvas.getBoundingClientRect());
+    for (const [i, chart] of charts.entries()) {
       const { canvas, cache, staticCtx: ctx, kind, field } = chart;
-      const { width, height } = canvas.getBoundingClientRect();
+      const { width, height } = dimensions[i];
       if (width <= LEFT + RIGHT || height < 65) { chart.p = null; continue; }
       const dpr = window.devicePixelRatio || 1;
       const dw = Math.round(width * dpr), dh = Math.round(height * dpr);
@@ -301,31 +309,39 @@ export function createCharts(onScrub) {
       const guides = new Map();
       if (kind !== 'sun') {
         const defaults = kind === 'color_temp' ? [5500, 2000, 1000] : [100, 1, 1];
+        const toSleep = config.transition_until_sleep || (config.intensity < 100 && config.intensity_floor === 'sleep');
         for (const [i, key] of ['max', 'min', 'sleep'].entries()) {
+          if (key === 'sleep' && !config.sleep_mode && !toSleep) continue;
           const value = +(config[`${key}_${kind}`] ?? defaults[i]);
           guides.set(value, [guides.get(value), key.toUpperCase()].filter(Boolean).join(' / '));
         }
       }
       const values = [...guides.keys(), ...series.map((point) => point[field])];
+      for (const [, reference] of references[kind] ?? []) values.push(...reference.map((point) => point[field]));
       const [min, max, step] = domain(kind, values);
       const x = (m) => left + (right - left) * m / DAY;
       const y = (v) => bottom - (bottom - top) * (v - min) / (max - min);
       const p = chart.p = { left, right, top, bottom, x, y, min, max, step, kind, field, sx, sy };
       const ranges = windows(config, events, kind);
       grid(ctx, p, theme, events, ranges, [...guides].sort(([a], [b]) => b - a));
-      plot(ctx, p, theme, series, config, ranges, references[kind] ?? []);
+      plot(ctx, p, theme, series, config, ranges, references[kind] ?? [], evaluateAtMinute);
       paint(chart);
     }
   }
   function refreshTheme() {
-    const style = getComputedStyle(charts[0].canvas);
-    theme = Object.fromEntries(Object.entries(FALLBACK_THEME).map(([key, value]) => [key, style.getPropertyValue(`--${key}`).trim() || value]));
-    rebuild();
+    // A config edit, resize and font/theme update can arrive in the same frame.
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      rebuild();
+    });
   }
   function update(nextConfig, day, comparison = {}) {
     config = nextConfig;
     series = throughMidnight(day.series);
     events = day.events;
+    evaluateAtMinute = day.evaluateAtMinute;
     const modes = new Map();
     const normal = !config.sleep_mode && config.intensity < 100
       ? throughMidnight(simulateDay({ ...config, intensity: 100 }).series) : null;
@@ -339,25 +355,24 @@ export function createCharts(onScrub) {
         data.push([mode, modes.get(mode)]);
       }
     }
-    rebuild();
+    refreshTheme();
   }
   function scrub(nextMinute, nextSample) {
-    minute = clamp(Math.round(nextMinute), 0, DAY);
+    minute = clamp(nextMinute, 0, DAY);
     sample = nextSample;
     charts.forEach(paint);
   }
-  const observer = new ResizeObserver(rebuild);
+  const observer = new ResizeObserver(refreshTheme);
   for (const { canvas } of charts) observer.observe(canvas);
   // A display move can change DPR without changing CSS dimensions.
   function watchDpr() {
     matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => {
-      rebuild();
+      refreshTheme();
       watchDpr();
     }, { once: true });
   }
   watchDpr();
   for (const chart of charts) bindPointer(chart, (next) => { if (next !== minute) onScrub(next); });
-  refreshTheme();
   return { update, scrub, refreshTheme };
 }
 
@@ -367,7 +382,7 @@ function bindPointer(chart, onScrub) {
   function seek(event) {
     if (!chart.p) return;
     const x = event.clientX - canvas.getBoundingClientRect().left;
-    onScrub(clamp(Math.round(DAY * (x - chart.p.left) / (chart.p.right - chart.p.left)), 0, DAY - 1));
+    onScrub(clamp(Math.round(DAY * (x - chart.p.left) / (chart.p.right - chart.p.left)), 0, DAY));
   }
   canvas.style.touchAction = 'pan-y pinch-zoom';
   canvas.addEventListener('pointerdown', (event) => {
