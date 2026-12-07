@@ -1706,6 +1706,17 @@
         "ideas",
         "test"
       ]
+    },
+    {
+      "login": "backcountrymountains",
+      "name": "backcountrymountains",
+      "avatar_url": "https://avatars.githubusercontent.com/u/29560911?v=4",
+      "profile": "https://github.com/backcountrymountains",
+      "contributions": [
+        "code",
+        "doc",
+        "test"
+      ]
     }
   ],
   "contributorsPerLine": 7,
