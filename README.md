@@ -1,7 +1,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-184-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-185-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting: Enhance Your Home's Atmosphere with Smart, Sun-Synchronized Lighting 🌙
@@ -1196,6 +1196,7 @@ Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/HoneyBearTech"><img src="https://avatars.githubusercontent.com/u/31805425?v=4&size=100" width="100px" height="100px" alt="Sean Stoube"/><br /><sub><b>Sean Stoube</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=HoneyBearTech" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=HoneyBearTech" title="Tests">⚠️</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/BrawnyBravo"><img src="https://avatars.githubusercontent.com/u/121905397?v=4&size=100" width="100px" height="100px" alt="BrawnyBravo"/><br /><sub><b>BrawnyBravo</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=BrawnyBravo" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3ABrawnyBravo" title="Bug reports">🐛</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=BrawnyBravo" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/colin-kiegel"><img src="https://avatars.githubusercontent.com/u/7691186?v=4&size=100" width="100px" height="100px" alt="Colin Kiegel"/><br /><sub><b>Colin Kiegel</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=colin-kiegel" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=colin-kiegel" title="Documentation">📖</a> <a href="#ideas-colin-kiegel" title="Ideas, Planning, & Feedback">🤔</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=colin-kiegel" title="Tests">⚠️</a></td>
     </tr>
   </tbody>
   <tfoot>
