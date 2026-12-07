@@ -38,7 +38,7 @@
   </svg>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="../" aria-label="Adaptive Lighting documentation">
+      <a class="brand" href="https://adaptive-lighting.nijho.lt/" aria-label="Adaptive Lighting documentation">
         <img src="./sun.svg" alt="" width="29" height="29"><span>Adaptive Lighting</span><span class="badge simulator-badge">Simulator</span>
       </a>
       <div class="header-actions">
@@ -61,7 +61,7 @@
         <span class="header-divider"></span>
         <button class="button icon-button" id="theme" type="button" aria-label="Change color theme" title="Change color theme"><svg class="icon"><use href="#i-moon"/></svg></button>
         <nav class="header-links" aria-label="Project links">
-          <a href="../">Docs</a><a href="https://github.com/basnijholt/adaptive-lighting">GitHub <svg class="icon"><use href="#i-arrow"/></svg></a>
+          <a href="https://adaptive-lighting.nijho.lt/">Docs</a><a href="https://github.com/basnijholt/adaptive-lighting">GitHub <svg class="icon"><use href="#i-arrow"/></svg></a>
         </nav>
       </div>
     </div>
@@ -144,18 +144,18 @@
         <section class="card chart-card" aria-labelledby="temperature-title">
           <header class="chart-heading"><div class="chart-title"><h2 id="temperature-title">Color temperature</h2><span class="badge mode" id="temperature-mode">Default</span></div><button class="compare" id="compare-temperature" type="button" aria-pressed="false"><span class="compare-glyph" aria-hidden="true"></span>Compare modes</button></header>
           <div class="chart-description"><span><i class="spectrum-key"></i> True-color spectrum</span><span>Light temperature through the day, in Kelvin</span></div>
-          <canvas class="plot temperature-plot" id="temperature-chart" aria-label="Color temperature and true RGB spectrum over 24 hours. Use the time slider to inspect values."></canvas>
+          <canvas role="img" class="plot temperature-plot" id="temperature-chart" aria-label="Color temperature and true RGB spectrum over 24 hours. Use the time slider to inspect values."></canvas>
           <div class="chart-legend" id="temperature-legend" hidden></div>
         </section>
         <section class="card chart-card" aria-labelledby="brightness-title">
           <header class="chart-heading"><div class="chart-title"><h2 id="brightness-title">Brightness</h2><span class="badge mode" id="brightness-mode">Default</span></div><button class="compare" id="compare-brightness" type="button" aria-pressed="false"><span class="compare-glyph" aria-hidden="true"></span>Compare modes</button></header>
           <div class="chart-description"><span><i class="brightness-key"></i> Adaptive brightness</span><span>Light output as a percentage</span></div>
-          <canvas class="plot brightness-plot" id="brightness-chart" aria-label="Brightness over 24 hours. Use the time slider to inspect values."></canvas>
+          <canvas role="img" class="plot brightness-plot" id="brightness-chart" aria-label="Brightness over 24 hours. Use the time slider to inspect values."></canvas>
           <div class="chart-legend" id="brightness-legend" hidden></div>
         </section>
         <section class="card chart-card" aria-labelledby="sun-title">
           <header class="chart-heading"><div class="chart-title"><h2 id="sun-title">Sun position</h2><span class="badge mode">Solar cycle</span></div><span class="micro sun-chart-note">HORIZON REFERENCE</span></header>
-          <canvas class="plot sun-plot" id="sun-chart" aria-label="Sun position over 24 hours, above and below the horizon. Use the time slider to inspect values."></canvas>
+          <canvas role="img" class="plot sun-plot" id="sun-chart" aria-label="Sun position over 24 hours, above and below the horizon. Use the time slider to inspect values."></canvas>
         </section>
       </div>
       <aside class="sidebar" aria-label="Lighting controls">
@@ -190,7 +190,7 @@
         </form>
       </aside>
     </div>
-    <footer class="footer"><span>Adaptive Lighting Simulator · Built for Home Assistant</span><span><a href="../">Documentation</a> <b>·</b> <a href="https://github.com/basnijholt/adaptive-lighting">Source on GitHub</a></span></footer>
+    <footer class="footer"><span>Adaptive Lighting Simulator · Built for Home Assistant</span><span><a href="https://adaptive-lighting.nijho.lt/">Documentation</a> <b>·</b> <a href="https://github.com/basnijholt/adaptive-lighting">Source on GitHub</a></span></footer>
   </main>
   <dialog class="export-dialog" id="yaml-dialog" aria-labelledby="yaml-title">
     <div class="dialog-heading"><div><p class="eyebrow"><span class="signal"></span> HOME ASSISTANT</p><h2 id="yaml-title">Export YAML</h2></div><form method="dialog"><button type="submit" class="button icon-button" aria-label="Close export"><svg class="icon"><use href="#i-close"/></svg></button></form></div>
