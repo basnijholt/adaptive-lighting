@@ -41,8 +41,9 @@ CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES = (
 )
 DOCS[CONF_DETECT_NON_HA_CHANGES] = (
     "Adapts lights that go from `off` to `on` without a matching Home Assistant "
-    "`light.turn_on` context (e.g., from a physical switch, vendor app, Siri, or "
-    "Google Assistant), unless `manual_control_on_external_turn_on` is enabled. "
+    "turn-on (`light.turn_on` or `light.toggle` from `off`), unless "
+    "`manual_control_on_external_turn_on` is enabled. This can happen with a "
+    "physical switch, vendor app, Siri, or Google Assistant. "
     "Reconnecting from `unavailable` is handled separately. "
     "Pauses adaptation and marks manual control when it detects external changes "
     "to an already-on light. "
