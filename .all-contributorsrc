@@ -1630,6 +1630,17 @@
         "code",
         "maintenance"
       ]
+    },
+    {
+      "login": "gjohansson-ST",
+      "name": "G Johansson",
+      "avatar_url": "https://avatars.githubusercontent.com/u/62932417?v=4",
+      "profile": "https://github.com/gjohansson-ST",
+      "contributions": [
+        "code",
+        "doc",
+        "maintenance"
+      ]
     }
   ],
   "contributorsPerLine": 7,
