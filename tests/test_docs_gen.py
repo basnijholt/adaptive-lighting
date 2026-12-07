@@ -1,7 +1,10 @@
 """Tests for links in README sections imported into the documentation site."""
 
 import pytest
-from homeassistant.components.adaptive_lighting.docs_gen import _transform_readme_links
+from homeassistant.components.adaptive_lighting.docs_gen import (
+    _transform_readme_links,
+    make_graph_extension,
+)
 
 
 @pytest.mark.parametrize(
@@ -33,3 +36,27 @@ def test_transform_readme_asset_links(page, asset_dir):
         .replace("](docs/assets/", f"]({asset_dir}/")
     )
     assert _transform_readme_links(content, page=page) == expected
+
+
+def test_graph_extension_resolves_nested_page_assets():
+    """Apply Zensical's real directory-URL resolver to raw picture markup."""
+    links = pytest.importorskip("zensical.extensions.links")
+    markdown = pytest.importorskip("markdown")
+    md = markdown.Markdown(extensions=[make_graph_extension()])
+    links.LinksExtension(
+        path="advanced/brightness-modes.md",
+        use_directory_urls=True,
+    ).extendMarkdown(md)
+
+    html = md.convert("""\
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/chart-dark.png" />
+  <img alt="Chart" src="../assets/graphs/chart-light.png" />
+</picture>
+
+<img alt="Unrelated raw HTML" src="../assets/graphs/unrelated.png" />
+""")
+
+    assert 'srcset="../../assets/graphs/chart-dark.png"' in html
+    assert 'src="../../assets/graphs/chart-light.png"' in html
+    assert 'src="../assets/graphs/unrelated.png"' in html

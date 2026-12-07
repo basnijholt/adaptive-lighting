@@ -32,8 +32,9 @@ DAY_WIDTH = WIDTH - LEFT - RIGHT
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOURS = np.linspace(0, 24, 24 * 60 + 1)
 TIMES = [START + timedelta(hours=h) for h in HOURS]
-EVENTS = ((6, "Sunrise"), (12, "Solar noon"), (18, "Sunset"))
-CLOCK = "Sunrise 06:00  ·  Sunset 18:00"
+SUNRISE, SUNSET = 6, 18
+NOON = (SUNRISE + SUNSET) // 2
+EVENTS = ((SUNRISE, "Sunrise"), (NOON, "Solar noon"), (SUNSET, "Sunset"))
 
 BASE = SunLightSettings(
     name="Documentation example",
@@ -47,10 +48,10 @@ BASE = SunLightSettings(
     sleep_rgb_or_color_temp=const.DEFAULT_SLEEP_RGB_OR_COLOR_TEMP,
     sleep_color_temp=const.DEFAULT_SLEEP_COLOR_TEMP,
     sleep_rgb_color=tuple(const.DEFAULT_SLEEP_RGB_COLOR),
-    sunrise_time=time(6),
+    sunrise_time=time(SUNRISE),
     min_sunrise_time=None,
     max_sunrise_time=None,
-    sunset_time=time(18),
+    sunset_time=time(SUNSET),
     min_sunset_time=None,
     max_sunset_time=None,
     brightness_mode_time_dark=timedelta(
@@ -68,6 +69,18 @@ BASE = SunLightSettings(
 )
 
 
+def _clock(hour):
+    return f"{START + timedelta(hours=hour):%H:%M}"
+
+
+def _brightness_range(settings):
+    return f"{settings.min_brightness}–{settings.max_brightness}%"
+
+
+def _kelvin_range(settings):
+    return f"{settings.min_color_temp}–{settings.max_color_temp} K"
+
+
 @dataclass(frozen=True)
 class _Theme:
     canvas: str
@@ -81,6 +94,10 @@ class _Theme:
     green: str
     night: str
     intensity: tuple[str, str, str, str]
+
+    @property
+    def ramp_colors(self):
+        return self.muted, self.sky, self.coral
 
 
 THEMES = {
@@ -141,7 +158,7 @@ def _text(fig, x, y, text, **style):
     return fig.text(x / WIDTH, y / fig.get_figheight(), text, **style)
 
 
-def _figure(theme, height, number, title, subtitle):
+def _figure(theme, height, number, title, *details):
     fig = Figure(figsize=(WIDTH, height), dpi=DPI, facecolor=theme.canvas)
     FigureCanvasAgg(fig)
     _text(
@@ -154,6 +171,8 @@ def _figure(theme, height, number, title, subtitle):
         color=theme.muted,
     )
     _text(fig, LEFT, height - 0.76, title, fontsize=27, fontweight="bold")
+    clock = f"Sunrise {_clock(SUNRISE)}  ·  Sunset {_clock(SUNSET)}"
+    subtitle = "  ·  ".join((clock, *details))
     _text(fig, LEFT, height - 1.06, subtitle, fontsize=13, color=theme.muted)
     return fig
 
@@ -168,8 +187,8 @@ def _panel(fig, theme, y, h, ylim, ticks, *, x=LEFT, w=DAY_WIDTH, compact=False)
     ax.set(xlim=(0, 24), ylim=ylim, yticks=ticks)
     ax.set_xticks(range(0, 25, 3), [f"{h:02}:00" for h in range(0, 25, 3)])
     ax.tick_params(axis="both", length=0, pad=7, labelsize=11 if compact else 12)
-    ax.axvspan(0, 6, color=theme.night, lw=0, zorder=0)
-    ax.axvspan(18, 24, color=theme.night, lw=0, zorder=0)
+    ax.axvspan(0, SUNRISE, color=theme.night, lw=0, zorder=0)
+    ax.axvspan(SUNSET, 24, color=theme.night, lw=0, zorder=0)
     ax.set_axisbelow(True)
     ax.grid(axis="y", color=theme.hairline, linewidth=0.8)
     for hour, label in EVENTS:
@@ -203,25 +222,30 @@ def _dot(ax, theme, x, y, color):
     )
 
 
-def _callout(ax, theme, point, label, offset, *, ha="left", size=12):
-    ax.annotate(
-        label,
-        xy=point,
-        xytext=offset,
-        textcoords="offset points",
-        color=theme.ink,
-        ha=ha,
-        va="center",
-        fontsize=size,
-        arrowprops={
-            "arrowstyle": "->",
-            "mutation_scale": 9,
-            "color": theme.muted,
-            "lw": 0.8,
-            "shrinkB": 5,
-        },
-        zorder=8,
-    )
+def _callouts(ax, theme, series, notes, *, dot=None, size=12):
+    """Place labels with optional dots at the sampled targets."""
+    for hour, label, offset, align in notes:
+        point = hour, _at(series, hour)
+        if dot:
+            _dot(ax, theme, *point, dot)
+        ax.annotate(
+            label,
+            xy=point,
+            xytext=offset,
+            textcoords="offset points",
+            color=theme.ink,
+            ha=align,
+            va="center",
+            fontsize=size,
+            arrowprops={
+                "arrowstyle": "->",
+                "mutation_scale": 9,
+                "color": theme.muted,
+                "lw": 0.8,
+                "shrinkB": 5,
+            },
+            zorder=8,
+        )
 
 
 def _rgb_strip(fig, rgb, x, y, w, h):
@@ -239,6 +263,21 @@ def _rgb_strip(fig, rgb, x, y, w, h):
     )
     ax.set_xlim(0, 24)
     ax.set_axis_off()
+
+
+def _preview(fig, theme, rgb, y, height, heading, detail):
+    baseline = y + height + 0.13
+    _text(fig, LEFT, baseline, heading, fontsize=12, fontweight="bold")
+    _text(
+        fig,
+        WIDTH - RIGHT,
+        baseline,
+        detail,
+        fontsize=11,
+        ha="right",
+        color=theme.muted,
+    )
+    _rgb_strip(fig, rgb, LEFT, y, DAY_WIDTH, height)
 
 
 def _gradient(ax, series, base, rgba):
@@ -268,74 +307,52 @@ def _legend(fig, labels, colors, styles, y):
 
 
 def _sun_position(theme, day):
-    fig = _figure(
-        theme,
-        5.7,
-        1,
-        "Sun position",
-        f"{CLOCK}  ·  Normalized position, −1 to +1",
-    )
+    fig = _figure(theme, 5.7, 1, "Sun position", "Normalized position, −1 to +1")
     ax = _panel(fig, theme, 0.56, 3.55, (-1.23, 1.26), (-1, -0.5, 0, 0.5, 1))
     ax.set_ylabel("Normalized sun position", labelpad=12)
     ax.axhspan(0, 1.26, color=theme.amber, alpha=0.065, lw=0, zorder=1)
     ax.axhspan(-1.23, 0, color=theme.sky, alpha=0.046, lw=0, zorder=1)
     ax.axhline(0, color=theme.muted, alpha=0.7, lw=1.25, zorder=2.1)
     _curve(ax, day.sun, theme.amber)
-    for x, y, label, offset, ha in (
-        (0, day.sun[0], "Solar midnight (−1)", (20, 64), "left"),
-        (6, _at(day.sun, 6), "Sunrise (0)", (10, -24), "left"),
-        (12, _at(day.sun, 12), "Solar noon (+1)", (0, -27), "center"),
-        (18, _at(day.sun, 18), "Sunset (0)", (-10, -24), "right"),
+    notes = (
+        (0, "Solar midnight (−1)", (20, 64), "left"),
+        (SUNRISE, "Sunrise (0)", (10, -24), "left"),
+        (NOON, "Solar noon (+1)", (0, -27), "center"),
+        (SUNSET, "Sunset (0)", (-10, -24), "right"),
+    )
+    _callouts(ax, theme, day.sun, notes, dot=theme.amber)
+    for x, y, note, align in (
+        (0.55, 0.73, "Above horizon (k = +1)\nDrives color temperature", "left"),
+        (12, -0.81, "Below horizon (k = −1)\nDrives brightness dimming", "center"),
     ):
-        _dot(ax, theme, x, y, theme.amber)
-        _callout(ax, theme, (x, y), label, offset, ha=ha)
-    ax.text(
-        0.55,
-        0.73,
-        "Above horizon (k = +1)\nDrives color temperature",
-        color=theme.muted,
-        fontsize=13,
-        linespacing=1.5,
-    )
-    ax.text(
-        12,
-        -0.81,
-        "Below horizon (k = −1)\nDrives brightness dimming",
-        color=theme.muted,
-        ha="center",
-        fontsize=13,
-        linespacing=1.5,
-    )
+        ax.text(x, y, note, color=theme.muted, ha=align, fontsize=13, linespacing=1.5)
     return fig
 
 
 def _color_temperature(theme, day):
+    low, high = BASE.min_color_temp, BASE.max_color_temp
     fig = _figure(
         theme,
         6.65,
         2,
         "Color temperature",
-        f"{CLOCK}  ·  Default mode  ·  2000–5500 K",
+        "Default mode",
+        _kelvin_range(BASE),
     )
-    _text(fig, LEFT, 5.21, "True-color light preview", fontsize=12, fontweight="bold")
-    _text(
+    _preview(
         fig,
-        WIDTH - RIGHT,
-        5.21,
+        theme,
+        day.rgb,
+        4.74,
+        0.34,
+        "True-color light preview",
         "RGB target · brightness not shown",
-        fontsize=11,
-        ha="right",
-        color=theme.muted,
     )
-    _rgb_strip(fig, day.rgb, LEFT, 4.74, DAY_WIDTH, 0.34)
-    ax = _panel(fig, theme, 0.56, 3.82, (1500, 6100), (2000, 3000, 4000, 5000, 5500))
+    ax = _panel(fig, theme, 0.56, 3.82, (1500, 6100), (low, 3000, 4000, 5000, high))
     ax.set_ylabel("Color temperature (K)", labelpad=11)
     rgba = np.column_stack((day.rgb / 255, np.full(len(HOURS), 0.42)))
-    _gradient(ax, day.kelvin, BASE.min_color_temp, rgba[None, :, :])
-    for level, name in (
-        (BASE.min_color_temp, "min_color_temp"),
-        (BASE.max_color_temp, "max_color_temp"),
-    ):
+    _gradient(ax, day.kelvin, low, rgba[None, :, :])
+    for level, name in ((low, "min_color_temp"), (high, "max_color_temp")):
         ax.axhline(level, color=theme.muted, alpha=0.7, lw=1.15, ls=":", zorder=2.2)
         ax.text(
             23.6,
@@ -346,74 +363,54 @@ def _color_temperature(theme, day):
             color=theme.muted,
         )
     _curve(ax, day.kelvin, theme.amber)
-    for x, label, offset, ha in (
-        (3, "Night plateau · 2000 K", (-102, 35), "left"),
-        (12, "12:00 · 5500 K", (0, -43), "center"),
-    ):
-        y = _at(day.kelvin, x)
-        _dot(ax, theme, x, y, theme.amber)
-        _callout(ax, theme, (x, y), label, offset, ha=ha)
+    notes = (
+        (3, f"Night plateau · {low} K", (-102, 35), "left"),
+        (NOON, f"{_clock(NOON)} · {high} K", (0, -43), "center"),
+    )
+    _callouts(ax, theme, day.kelvin, notes, dot=theme.amber)
     return fig
 
 
 def _brightness(theme, day):
-    fig = _figure(theme, 5.7, 3, "Brightness", f"{CLOCK}  ·  Default mode  ·  1–100%")
-    ax = _panel(fig, theme, 0.56, 3.55, (-7, 112), (1, 25, 50, 75, 100))
+    low, high = BASE.min_brightness, BASE.max_brightness
+    fig = _figure(theme, 5.7, 3, "Brightness", "Default mode", _brightness_range(BASE))
+    ax = _panel(fig, theme, 0.56, 3.55, (-7, 112), (low, 25, 50, 75, high))
     ax.set_ylabel("Brightness (%)", labelpad=12)
     rgba = np.ones((256, 1, 4))
     rgba[:, :, :3] = to_rgb(theme.amber)
     rgba[:, 0, 3] = np.linspace(0.02, 0.29, len(rgba))
-    _gradient(ax, day.brightness, BASE.min_brightness, rgba)
-    # Leave the dashed event marks visible through the luminance wash.
+    _gradient(ax, day.brightness, low, rgba)
     _curve(ax, day.brightness, theme.amber)
-    _dot(ax, theme, 12, _at(day.brightness, 12), theme.amber)
-    _callout(
-        ax,
-        theme,
-        (12, _at(day.brightness, 12)),
-        "Daytime plateau · max_brightness = 100%\nHeld while the sun is above the horizon",
-        (0, -49),
-        ha="center",
+    plateau = f"Daytime plateau · max_brightness = {high}%\nHeld while the sun is above the horizon"
+    endpoints = (
+        (NOON, plateau, (0, -49), "center"),
+        (0, f"Solar midnight\nmin_brightness = {low}%", (27, 160), "left"),
     )
-    _dot(ax, theme, 0, day.brightness[0], theme.amber)
-    _callout(
-        ax,
-        theme,
-        (0, day.brightness[0]),
-        "Solar midnight\nmin_brightness = 1%",
-        (27, 160),
+    night = (
+        (20.5, "Parabolic dimming\nFollows 1 + sun_position", (-64, -37), "right"),
+        (3.35, "Parabolic brightening", (45, -29), "left"),
     )
-    _callout(
-        ax,
-        theme,
-        (20.5, _at(day.brightness, 20.5)),
-        "Parabolic dimming\nFollows 1 + sun_position",
-        (-64, -37),
-        ha="right",
-    )
-    _callout(
-        ax,
-        theme,
-        (3.35, _at(day.brightness, 3.35)),
-        "Parabolic brightening",
-        (45, -29),
-    )
+    _callouts(ax, theme, day.brightness, endpoints, dot=theme.amber)
+    _callouts(ax, theme, day.brightness, night)
     return fig
 
 
 def _transition(theme, day):
+    ct = replace(BASE, adapt_until_sleep=True)
+    rgb = replace(ct, sleep_rgb_or_color_temp="rgb_color")
+    low, high, sleep = ct.min_color_temp, ct.max_color_temp, ct.sleep_color_temp
+    ember = list(rgb.sleep_rgb_color)
     fig = _figure(
         theme,
         7.85,
         4,
         "Transition until sleep",
-        f"{CLOCK}  ·  Default color mode  ·  2000–5500 K  ·  Sleep 1000 K / RGB [255, 56, 0]",
+        "Default color mode",
+        _kelvin_range(ct),
+        f"Sleep {sleep} K / RGB {ember}",
     )
-    ct_sleep = _sample(replace(BASE, adapt_until_sleep=True))
-    rgb_sleep = _sample(
-        replace(BASE, adapt_until_sleep=True, sleep_rgb_or_color_temp="rgb_color"),
-    )
-    ax = _panel(fig, theme, 2.34, 3.7, (650, 5950), (1000, 2000, 3000, 4000, 5500))
+    ct_sleep = _sample(ct)
+    ax = _panel(fig, theme, 2.34, 3.7, (650, 5950), (sleep, low, 3000, 4000, high))
     ax.set_ylabel("Color temperature (K)", labelpad=11)
     ax.fill_between(
         HOURS,
@@ -433,54 +430,38 @@ def _transition(theme, day):
         (dashed, "-"),
         6.49,
     )
-    _dot(ax, theme, 0, ct_sleep.kelvin[0], theme.amber)
-    _callout(ax, theme, (0, ct_sleep.kelvin[0]), "Solar midnight · 1000 K", (29, 72))
-    _callout(
-        ax,
-        theme,
-        (21.1, BASE.min_color_temp),
-        "Without the blend,\ncolor holds at 2000 K",
+    midnight = (0, f"Solar midnight · {sleep} K", (29, 72), "left")
+    unblended = (
+        21.1,
+        f"Without the blend,\ncolor holds at {low} K",
         (14, 44),
-        ha="center",
+        "center",
     )
-    _callout(
-        ax,
-        theme,
-        (22.2, _at(ct_sleep.kelvin, 22.2)),
+    blended = (
+        22.2,
         "With the blend, color warms\ntoward the sleep target",
         (-101, -7),
-        ha="right",
+        "right",
     )
-    for y, rgb, mode, label in (
-        (1.37, ct_sleep.rgb, "color_temp", "Night: 2000 K → 1000 K"),
-        (0.49, rgb_sleep.rgb, "rgb_color", "Night: 2000 K → RGB [255, 56, 0] in HSV"),
+    _callouts(ax, theme, ct_sleep.kelvin, (midnight,), dot=theme.amber)
+    _callouts(ax, theme, day.kelvin, (unblended,))
+    _callouts(ax, theme, ct_sleep.kelvin, (blended,))
+    for y, preview_rgb, settings, target in (
+        (1.37, ct_sleep.rgb, ct, f"{sleep} K"),
+        (0.49, _sample(rgb).rgb, rgb, f"RGB {ember} in HSV"),
     ):
-        _text(
+        heading = f"sleep_rgb_or_color_temp: {settings.sleep_rgb_or_color_temp}"
+        _preview(
             fig,
-            LEFT,
-            y + 0.44,
-            f"sleep_rgb_or_color_temp: {mode}",
-            fontsize=12,
-            fontweight="bold",
+            theme,
+            preview_rgb,
+            y,
+            0.31,
+            heading,
+            f"Night: {low} K → {target}",
         )
-        _text(
-            fig,
-            WIDTH - RIGHT,
-            y + 0.44,
-            label,
-            ha="right",
-            fontsize=11,
-            color=theme.muted,
-        )
-        _rgb_strip(fig, rgb, LEFT, y, DAY_WIDTH, 0.31)
-    _text(
-        fig,
-        LEFT,
-        0.22,
-        "Strips show the RGB targets at the same times as the plot; brightness is not shown.",
-        fontsize=11,
-        color=theme.muted,
-    )
+    caption = "Strips show the RGB targets at the same times as the plot; brightness is not shown."
+    _text(fig, LEFT, 0.22, caption, fontsize=11, color=theme.muted)
     return fig
 
 
@@ -494,11 +475,11 @@ def _grid_panel(fig, theme, position, title, subtitle, *, kelvin):
     _text(fig, x, y + h + 0.39, subtitle, fontsize=11.5, color=theme.muted)
     if kelvin:
         ylim = (750, 5810)
-        ticks = (1000, 2000, 3500, 5500)
+        ticks = (BASE.sleep_color_temp, BASE.min_color_temp, 3500, BASE.max_color_temp)
         formatter = "{x:.0f} K"
     else:
         ylim = (-6, 107)
-        ticks = (0, 25, 50, 75, 100)
+        ticks = (0, 25, 50, 75, BASE.max_brightness)
         formatter = "{x:.0f}%"
     ax = _panel(fig, theme, y, h, ylim, ticks, x=x, w=w, compact=True)
     ax.yaxis.set_major_formatter(formatter)
@@ -512,16 +493,29 @@ def _grid_rgb(fig, ax, samples):
         _rgb_strip(fig, day.rgb, x, 0.95 - i * 0.115, w, 0.088)
 
 
-def _ramp_panel(fig, theme, position, title, subtitle, *, kelvin=False, **settings):
+MODES = ("default", "linear", "tanh")
+MODE_STYLES = ((0, (4, 3)), "-", (0, (5, 2)))
+
+
+def _ramp_caption(dark, light):
+    def duration(delta):
+        seconds = delta.total_seconds()
+        if not seconds % 3600:
+            return f"{seconds / 3600:g} h"
+        if not seconds % 60:
+            return f"{seconds / 60:g} min"
+        return f"{seconds:g} s"
+
+    return f"{duration(dark)} dark / {duration(light)} light"
+
+
+def _ramp_panel(fig, theme, position, title, subtitle, settings, *, kelvin=False):
     ax = _grid_panel(fig, theme, position, title, subtitle, kelvin=kelvin)
     mode_key = "color_temp_mode" if kelvin else "brightness_mode"
-    samples = [
-        _sample(replace(BASE, **settings, **{mode_key: mode}))
-        for mode in ("default", "linear", "tanh")
-    ]
-    colors = (theme.muted, theme.sky, theme.coral)
-    styles = ((0, (4, 3)), "-", (0, (5, 2)))
-    for i, (day, c, ls) in enumerate(zip(samples, colors, styles, strict=True)):
+    samples = [_sample(replace(settings, **{mode_key: mode})) for mode in MODES]
+    for i, (day, c, ls) in enumerate(
+        zip(samples, theme.ramp_colors, MODE_STYLES, strict=True),
+    ):
         _curve(
             ax,
             day.kelvin if kelvin else day.brightness,
@@ -532,105 +526,93 @@ def _ramp_panel(fig, theme, position, title, subtitle, *, kelvin=False, **settin
         )
     if kelvin:
         _grid_rgb(fig, ax, samples)
-    return ax, samples, colors, styles
+    return ax, samples
+
+
+def _comparison_figure(theme, number, title, settings):
+    return _figure(
+        theme,
+        9.4,
+        number,
+        title,
+        f"Brightness {_brightness_range(settings)}",
+        f"Color {_kelvin_range(settings)}",
+    )
+
+
+def _footnotes(fig, theme, y, first, second):
+    for baseline, note in ((y, first), (y - 0.23, second)):
+        _text(fig, LEFT, baseline, note, fontsize=11.5, color=theme.muted)
 
 
 def _custom_ramps(theme):
-    fig = _figure(
-        theme,
-        9.4,
-        5,
-        "Custom ramps",
-        f"{CLOCK}  ·  Brightness 1–100%  ·  Color 2000–5500 K",
+    fig = _comparison_figure(theme, 5, "Custom ramps", BASE)
+    asymmetric = replace(
+        BASE,
+        brightness_mode_time_dark=timedelta(hours=2),
+        brightness_mode_time_light=timedelta(minutes=30),
     )
-    for col, dark, light, title, subtitle in (
-        (
-            0,
-            15,
-            60,
-            "A · Brightness modes",
-            "Factory ramps  ·  15 min dark / 1 h light",
-        ),
-        (1, 120, 30, "B · Asymmetric brightness ramps", "2 h dark / 30 min light"),
-    ):
-        ax, samples, colors, styles = _ramp_panel(
-            fig,
-            theme,
-            (0, col),
-            title,
-            subtitle,
-            brightness_mode_time_dark=timedelta(minutes=dark),
-            brightness_mode_time_light=timedelta(minutes=light),
+    brightness_panels = (
+        (BASE, "A · Brightness modes"),
+        (asymmetric, "B · Asymmetric brightness ramps"),
+    )
+    for col, (settings, title) in enumerate(brightness_panels):
+        dark, light = (
+            settings.brightness_mode_time_dark,
+            settings.brightness_mode_time_light,
         )
-        windows = ((6 - dark / 60, 6 + light / 60), (18 - light / 60, 18 + dark / 60))
+        subtitle = _ramp_caption(dark, light)
+        if col == 0:
+            subtitle = f"Factory ramps  ·  {subtitle}"
+        ax, samples = _ramp_panel(fig, theme, (0, col), title, subtitle, settings)
+        dark_hours = dark.total_seconds() / 3600
+        light_hours = light.total_seconds() / 3600
+        windows = (
+            (SUNRISE - dark_hours, SUNRISE + light_hours),
+            (SUNSET - light_hours, SUNSET + dark_hours),
+        )
         for start, end in windows:
             ax.axvspan(start, end, color=theme.sky, alpha=0.12, lw=0, zorder=0.5)
             if col == 0:
                 for hour in (start, end):
-                    _dot(
-                        ax,
-                        theme,
-                        hour,
-                        _at(samples[2].brightness, hour),
-                        theme.coral,
-                    )
-    _legend(fig, ("default", "linear", "tanh"), colors, styles, 8.07)
+                    _dot(ax, theme, hour, _at(samples[2].brightness, hour), theme.coral)
+    _legend(fig, MODES, theme.ramp_colors, MODE_STYLES, 8.07)
+    dark, light = BASE.color_temp_mode_time_dark, BASE.color_temp_mode_time_light
     _ramp_panel(
         fig,
         theme,
         (1, 0),
         "C · Color temperature modes",
-        "Factory ramps  ·  15 min dark / 1 h light",
+        f"Factory ramps  ·  {_ramp_caption(dark, light)}",
+        BASE,
         kelvin=True,
     )
-    ax, samples, _, _ = _ramp_panel(
+    sleep = replace(BASE, adapt_until_sleep=True)
+    ax, samples = _ramp_panel(
         fig,
         theme,
         (1, 1),
         "D · Color modes + sleep blend",
-        "transition_until_sleep: true  ·  Sleep 1000 K",
+        f"transition_until_sleep: true  ·  Sleep {sleep.sleep_color_temp} K",
+        sleep,
         kelvin=True,
-        adapt_until_sleep=True,
     )
-    handoff = 18 + BASE.color_temp_mode_time_dark.total_seconds() / 3600
-    handoff_ct = _at(samples[2].kelvin, handoff)
-    _dot(ax, theme, handoff, handoff_ct, theme.green)
-    _callout(
-        ax,
-        theme,
-        (handoff, handoff_ct),
-        "18:15\nSleep blend starts",
-        (13, 33),
-        size=11,
-    )
-    _text(
+    handoff = SUNSET + sleep.color_temp_mode_time_dark.total_seconds() / 3600
+    note = (handoff, f"{_clock(handoff)}\nSleep blend starts", (13, 33), "left")
+    _callouts(ax, theme, samples[2].kelvin, (note,), dot=theme.green, size=11)
+    _footnotes(
         fig,
-        LEFT,
+        theme,
         0.40,
         "Shading marks brightness ramp windows. Dots in A mark 5% and 95% of the tanh range.",
-        fontsize=11.5,
-        color=theme.muted,
-    )
-    _text(
-        fig,
-        LEFT,
-        0.17,
         "RGB previews under C and D follow the legend order, top to bottom.",
-        fontsize=11.5,
-        color=theme.muted,
     )
     return fig
 
 
 def _intensity_scaling(theme):
-    fig = _figure(
-        theme,
-        9.4,
-        6,
-        "Intensity scales the daily curve",
-        f"{CLOCK}  ·  Brightness 25–100%  ·  Color 2200–5500 K",
-    )
-    settings = replace(BASE, min_brightness=25, min_color_temp=2200)
+    profile = replace(BASE, min_brightness=25, min_color_temp=2200)
+    fig = _comparison_figure(theme, 6, "Intensity scales the daily curve", profile)
     levels = (100, 70, 40, 0)
     styles = ("-", (0, (6, 2)), (0, (3, 2)), (0, (1.3, 1.7)))
     _legend(
@@ -640,65 +622,42 @@ def _intensity_scaling(theme):
         styles,
         8.07,
     )
-    for col, floor, name, brightness_floor, color_floor in (
-        (
-            0,
-            "sleep",
-            "Sleep floor",
-            "1% · sleep_brightness",
-            "1000 K · sleep_color_temp",
-        ),
-        (
-            1,
-            "minimum",
-            "Minimum floor",
-            "25% · min_brightness",
-            "2200 K · min_color_temp",
-        ),
-    ):
-        samples = [
-            _sample(replace(settings, intensity_floor=floor, intensity=level))
-            for level in levels
-        ]
-        for row, kind, endpoint in (
-            (0, "Brightness", brightness_floor),
-            (1, "Color temperature", color_floor),
+    for col, floor in enumerate(("sleep", "minimum")):
+        settings = replace(profile, intensity_floor=floor)
+        samples = [_sample(replace(settings, intensity=level)) for level in levels]
+        prefix = "sleep" if settings.intensity_floor_is_sleep else "min"
+        lines = list(zip(samples, theme.intensity, styles, strict=True))
+        for kelvin, kind, spec, unit in (
+            (False, "Brightness", "brightness", "%"),
+            (True, "Color temperature", "color_temp", " K"),
         ):
+            attr = f"{prefix}_{spec}"
+            title = f"{floor.capitalize()} floor · {kind}"
+            subtitle = f"{levels[-1]}% → {getattr(settings, attr)}{unit} · {attr}"
             ax = _grid_panel(
                 fig,
                 theme,
-                (row, col),
-                f"{name} · {kind}",
-                f"0% → {endpoint}",
-                kelvin=bool(row),
+                (int(kelvin), col),
+                title,
+                subtitle,
+                kelvin=kelvin,
             )
-            for day, color, style in reversed(
-                list(zip(samples, theme.intensity, styles, strict=True)),
-            ):
+            for day, color, style in reversed(lines):
                 _curve(
                     ax,
-                    day.kelvin if row else day.brightness,
+                    day.kelvin if kelvin else day.brightness,
                     color,
                     lw=2.4,
                     ls=style,
                 )
-            if row:
+            if kelvin:
                 _grid_rgb(fig, ax, samples)
-    _text(
+    _footnotes(
         fig,
-        LEFT,
+        theme,
         0.39,
-        "70% and 40% still follow the sun. With the minimum floor, every color curve meets at 2200 K overnight.",
-        fontsize=11.5,
-        color=theme.muted,
-    )
-    _text(
-        fig,
-        LEFT,
-        0.16,
-        "RGB previews follow the legend order, from 100% at the top to 0% at the bottom.",
-        fontsize=11.5,
-        color=theme.muted,
+        f"{levels[1]}% and {levels[2]}% still follow the sun. With the minimum floor, every color curve meets at {profile.min_color_temp} K overnight.",
+        f"RGB previews follow the legend order, from {levels[0]}% at the top to {levels[-1]}% at the bottom.",
     )
     return fig
 

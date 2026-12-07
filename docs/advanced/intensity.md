@@ -58,7 +58,7 @@ The `sleep` endpoint can go below `min_brightness`. It dims and warms the light 
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/intensity_scaling-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/intensity_scaling-light.png" />
-  <img alt="Brightness and color curves at 100%, 70%, 40%, and 0% intensity, comparing the lower sleep floor with the minimum floor." src="../assets/graphs/intensity_scaling-light.png" width="2646" height="1974" loading="lazy" />
+  <img alt="Brightness and color curves at 100%, 70%, 40%, and 0% intensity, comparing the lower sleep floor with the minimum floor." src="../assets/graphs/intensity_scaling-light.png" loading="lazy" />
 </picture>
 
 ## `transition_until_sleep` Overrides the Floor

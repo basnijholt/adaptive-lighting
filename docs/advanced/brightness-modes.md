@@ -38,7 +38,7 @@ Percentages for `tanh` are positions **within the range** from `min_brightness` 
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/custom_ramps-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/custom_ramps-light.png" />
-  <img alt="Four plots compare default, linear, and tanh brightness and color ramps, varying ramp durations and showing the nighttime sleep blend." src="../assets/graphs/custom_ramps-light.png" width="2646" height="1974" loading="lazy" />
+  <img alt="Four plots compare default, linear, and tanh brightness and color ramps, varying ramp durations and showing the nighttime sleep blend." src="../assets/graphs/custom_ramps-light.png" loading="lazy" />
 </picture>
 
 > Try different values in the [Interactive Simulator](https://adaptive-lighting.nijho.lt/simulator/).
@@ -128,7 +128,7 @@ These graphs use a fixed 06:00 sunrise and 18:00 sunset to show the daily cycle.
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/sun_position-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/sun_position-light.png" />
-  <img alt="Normalized sun position: −1 at midnight, 0 at sunrise and sunset, and +1 at solar noon." src="../assets/graphs/sun_position-light.png" width="2646" height="1197" loading="lazy" />
+  <img alt="Normalized sun position: −1 at midnight, 0 at sunrise and sunset, and +1 at solar noon." src="../assets/graphs/sun_position-light.png" loading="lazy" />
 </picture>
 
 ### :thermometer: Color Temperature
@@ -136,7 +136,7 @@ These graphs use a fixed 06:00 sunrise and 18:00 sunset to show the daily cycle.
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/color_temperature-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/color_temperature-light.png" />
-  <img alt="Default color temperature holds at 2000 K at night and peaks at 5500 K at noon, with a preview of the RGB targets." src="../assets/graphs/color_temperature-light.png" width="2646" height="1396" loading="lazy" />
+  <img alt="Default color temperature holds at 2000 K at night and peaks at 5500 K at noon, with a preview of the RGB targets." src="../assets/graphs/color_temperature-light.png" loading="lazy" />
 </picture>
 
 ### :high_brightness: Brightness
@@ -144,7 +144,7 @@ These graphs use a fixed 06:00 sunrise and 18:00 sunset to show the daily cycle.
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/brightness-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/brightness-light.png" />
-  <img alt="Default brightness stays at 100% from sunrise to sunset and dims toward 1% at solar midnight." src="../assets/graphs/brightness-light.png" width="2646" height="1197" loading="lazy" />
+  <img alt="Default brightness stays at 100% from sunrise to sunset and dims toward 1% at solar midnight." src="../assets/graphs/brightness-light.png" loading="lazy" />
 </picture>
 
 ### While using `transition_until_sleep: true`
@@ -152,7 +152,7 @@ These graphs use a fixed 06:00 sunrise and 18:00 sunset to show the daily cycle.
 <picture class="adaptive-graph">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/transition_until_sleep-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/transition_until_sleep-light.png" />
-  <img alt="With transition until sleep, nighttime color warms from 2000 K toward 1000 K or an RGB ember at midnight." src="../assets/graphs/transition_until_sleep-light.png" width="2646" height="1648" loading="lazy" />
+  <img alt="With transition until sleep, nighttime color warms from 2000 K toward 1000 K or an RGB ember at midnight." src="../assets/graphs/transition_until_sleep-light.png" loading="lazy" />
 </picture>
 
 <!-- OUTPUT:END -->
