@@ -1,7 +1,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![Version](https://img.shields.io/github/v/release/basnijholt/adaptive-lighting?style=for-the-badge)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-180-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-181-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting: Enhance Your Home's Atmosphere with Smart, Sun-Synchronized Lighting 🌙
@@ -1190,6 +1190,7 @@ Notice the values of `brightness_mode_time_light` and `brightness_mode_time_dark
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/paoloavezzano"><img src="https://avatars.githubusercontent.com/u/795633?v=4&size=100" width="100px" height="100px" alt="paoloavezzano"/><br /><sub><b>paoloavezzano</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=paoloavezzano" title="Code">💻</a> <a href="#maintenance-paoloavezzano" title="Maintenance">🚧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/gjohansson-ST"><img src="https://avatars.githubusercontent.com/u/62932417?v=4&size=100" width="100px" height="100px" alt="G Johansson"/><br /><sub><b>G Johansson</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=gjohansson-ST" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=gjohansson-ST" title="Documentation">📖</a> <a href="#maintenance-gjohansson-ST" title="Maintenance">🚧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/stefanbd"><img src="https://avatars.githubusercontent.com/u/12283808?v=4&size=100" width="100px" height="100px" alt="Stefan"/><br /><sub><b>Stefan</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=stefanbd" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Astefanbd" title="Bug reports">🐛</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=stefanbd" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/munitkala"><img src="https://avatars.githubusercontent.com/u/83668383?v=4&size=100" width="100px" height="100px" alt="Munit"/><br /><sub><b>Munit</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=munitkala" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/commits?author=munitkala" title="Tests">⚠️</a></td>
     </tr>
   </tbody>
   <tfoot>
