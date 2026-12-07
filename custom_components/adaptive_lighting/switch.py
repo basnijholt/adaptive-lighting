@@ -20,6 +20,8 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_MAX_COLOR_TEMP_KELVIN,
+    ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
@@ -700,9 +702,7 @@ def _is_light_group(state: State) -> bool:
     )
 
 
-def _supported_features(hass: HomeAssistant, light: str) -> set[str]:
-    state = hass.states.get(light)
-    assert state is not None
+def _supported_features(state: State) -> set[str]:
     supported_features = int(
         state.attributes.get(ATTR_SUPPORTED_FEATURES, 0),
     )  # type: ignore[arg-type]
@@ -740,6 +740,15 @@ def _supported_features(hass: HomeAssistant, light: str) -> set[str]:
         supported.add("brightness")
 
     return supported
+
+
+def _clamp_color_temp_kelvin(kelvin: float, state: State) -> float:
+    """Limit the temperature to the light's advertised Kelvin range."""
+    return clamp(
+        kelvin,
+        state.attributes[ATTR_MIN_COLOR_TEMP_KELVIN],
+        state.attributes[ATTR_MAX_COLOR_TEMP_KELVIN],
+    )
 
 
 # All comparisons should be done with RGB since
@@ -1436,7 +1445,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         # Build service data.
         service_data: dict[str, Any] = {ATTR_ENTITY_ID: light}
-        features = _supported_features(self.hass, light)
+        state = self.hass.states.get(light)
+        assert state is not None
+        features = _supported_features(state)
 
         # Check transition == 0 to fix #378
         use_transition = "transition" in features and transition > 0
@@ -1459,14 +1470,10 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             and not (self._settings["force_rgb_color"] and "color" in features)
         ):
             _LOGGER.debug("%s: Setting color_temp of light %s", self._name, light)
-            state = self.hass.states.get(light)
-            assert isinstance(state, State)
-            attributes = state.attributes
-            min_kelvin = attributes["min_color_temp_kelvin"]
-            max_kelvin = attributes["max_color_temp_kelvin"]
-            color_temp_kelvin = self._settings["color_temp_kelvin"]
-            color_temp_kelvin = clamp(color_temp_kelvin, min_kelvin, max_kelvin)
-            service_data[ATTR_COLOR_TEMP_KELVIN] = color_temp_kelvin
+            service_data[ATTR_COLOR_TEMP_KELVIN] = _clamp_color_temp_kelvin(
+                self._settings["color_temp_kelvin"],
+                state,
+            )
         elif "color" in features and adapt_color:
             _LOGGER.debug("%s: Setting rgb_color of light %s", self._name, light)
             service_data[ATTR_RGB_COLOR] = self._settings["rgb_color"]
@@ -2490,7 +2497,9 @@ class AdaptiveLightingManager:
         context_id: str,
     ) -> None:
         """Seed the comparison baseline for the shared first command."""
-        features = _supported_features(self.hass, light)
+        state = self.hass.states.get(light)
+        assert state is not None
+        features = _supported_features(state)
         # The shared command can contain attributes the other members don't support.
         target = {
             key: service_data[key]
@@ -2504,6 +2513,13 @@ class AdaptiveLightingManager:
         if not target:
             return
 
+        # A member can clamp the shared command to a different range than the
+        # first light. Only adjust its baseline, not the outgoing command.
+        if ATTR_COLOR_TEMP_KELVIN in target:
+            target[ATTR_COLOR_TEMP_KELVIN] = _clamp_color_temp_kelvin(
+                target[ATTR_COLOR_TEMP_KELVIN],
+                state,
+            )
         if "transition" in features and ATTR_TRANSITION in service_data:
             target[ATTR_TRANSITION] = service_data[ATTR_TRANSITION]
         self.record_adaptation_command(
