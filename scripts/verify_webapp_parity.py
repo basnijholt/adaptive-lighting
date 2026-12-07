@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ruff: noqa: S603, T201
-"""Compare the browser engine with Adaptive Lighting and real HA color utilities.
+"""Verify browser math and YAML exports against the Adaptive Lighting integration.
 
 Run from the repo root with the docs dependencies installed and Node on PATH:
     .venv/bin/python scripts/verify_webapp_parity.py
@@ -10,15 +10,18 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from dataclasses import fields
 from datetime import UTC, datetime, time, timedelta
-from importlib.util import module_from_spec, spec_from_file_location
 from itertools import product
 from pathlib import Path
 from shutil import which
 from unittest.mock import patch
 
+import voluptuous as vol
+import yaml
+from adaptive_lighting import color_and_brightness as engine
+from adaptive_lighting import const
+from adaptive_lighting.config import CONFIG_SCHEMA
 from astral import Observer
 from homeassistant.util.color import (
     color_RGB_to_xy,
@@ -57,12 +60,24 @@ TOLERANCES = {
     "rgb_color": 1,
     "sun_position": 1e-6,
 }
+CUSTOM_EXPORT = {
+    "min_sunrise_time": 345,
+    "max_sunrise_time": 390,
+    "min_sunset_time": 1050,
+    "max_sunset_time": 1105,
+    "sunrise_offset": -1800,
+    "sunset_offset": 2700,
+    "intensity": 42,
+    "sleep_mode": True,
+    "transition_until_sleep": True,
+}
 NODE = """
 import {readFileSync} from 'node:fs';
-const source = readFileSync(process.argv[1]);
-const {simulateDay, evaluateAtMinute, colorTemperatureToRgb} =
-  await import('data:text/javascript;base64,' + source.toString('base64'));
-const {cases, step, kelvins} = JSON.parse(readFileSync(0, 'utf8'));
+import {pathToFileURL} from 'node:url';
+const lightingUrl = pathToFileURL(process.argv[1]);
+const {simulateDay, evaluateAtMinute, colorTemperatureToRgb} = await import(lightingUrl);
+const {exportYaml, PRESETS} = await import(new URL('./codec.js', lightingUrl));
+const {cases, step, kelvins, customExport} = JSON.parse(readFileSync(0, 'utf8'));
 const results = cases.map(({config, minutes, invalid}) => {
   if (invalid) {
     try { simulateDay(config); }
@@ -80,20 +95,12 @@ const results = cases.map(({config, minutes, invalid}) => {
   return {series, events, points};
 });
 const defaults = simulateDay({}).series.map(({minute}) => minute);
-console.log(JSON.stringify({results, defaults, colors: kelvins.map(colorTemperatureToRgb)}));
+const exports = [
+  ['defaults', {}], ...Object.entries(PRESETS), ['custom', customExport],
+  ['next midnight', { sunset_time: 1440, sunset_offset: -900 }],
+].flatMap(([name, config]) => [false, true].map(full => ({name, config, full, yaml: exportYaml(config, full)})));
+console.log(JSON.stringify({results, defaults, colors: kelvins.map(colorTemperatureToRgb), exports}));
 """
-
-
-def _load_module(filename):
-    """Load the real file without initializing the HA integration package."""
-    path = ROOT / "custom_components" / "adaptive_lighting" / filename
-    spec = spec_from_file_location(f"_parity_{path.stem}", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class _FollowingMidnight(time):
@@ -106,14 +113,14 @@ def _clock(minute):
     return None if minute is None else (EPOCH + timedelta(minutes=minute)).time()
 
 
-def _python_config(engine, constants, case):
+def _python_config(case):
     options = {"name": "Webapp parity", "astral_observer": Observer()}
     for field in fields(engine.SunLightSettings):
         name = field.name
         if name in options:
             continue
         key = "transition_until_sleep" if name == "adapt_until_sleep" else name
-        default = getattr(constants, f"DEFAULT_{name.upper()}", field.default)
+        default = getattr(const, f"DEFAULT_{name.upper()}", field.default)
         if key.endswith("_time"):
             fixed = {"sunrise_time": 360, "sunset_time": 1080}
             options[name] = _clock(case.get(key, fixed.get(key)))
@@ -247,10 +254,47 @@ def _compare(actual, expected, label, worst):
     assert actual["color_temp_mired"] == 1_000_000 // actual["color_temp_kelvin"], label
 
 
+def _verify_exports(exports):
+    for export in exports:
+        name, full = export["name"], export["full"]
+        label = (name, "full" if full else "changed only")
+        document = yaml.safe_load(export["yaml"])
+        try:
+            validated = CONFIG_SCHEMA(document)
+        except vol.Invalid as error:
+            msg = f"YAML export {label} failed Home Assistant validation: {error}"
+            raise AssertionError(msg) from error
+        [profile] = document[const.DOMAIN]
+        [parsed] = validated[const.DOMAIN]
+        assert "intensity" not in profile, label
+        assert "sleep_mode" not in profile, label
+        for edge, event in product(("min", "max"), ("sunrise", "sunset")):
+            key = f"{edge}_{event}_time"
+            requested = export["config"].get(key)
+            if requested is None:
+                assert key not in profile, (label, key)
+            else:
+                assert parsed[key] == str(_clock(requested)), (label, key, parsed[key])
+        if name == "custom":
+            # Schedule adjustments require their fixed base times in both modes.
+            assert parsed["sunrise_time"] == "06:00:00", label
+            assert parsed["sunset_time"] == "18:00:00", label
+            for key in ("sunrise_offset", "sunset_offset", "transition_until_sleep"):
+                assert parsed[key] == CUSTOM_EXPORT[key], (label, key, parsed[key])
+        if name == "defaults":
+            if full:
+                assert profile["sunrise_time"] == "06:00:00", label
+                assert profile["sunset_time"] == "18:00:00", label
+            else:
+                assert profile == {"name": "Studio", "lights": []}, label
+        if name == "next midnight":
+            assert profile["sunset_time"] == "00:00:00", label
+            assert profile["sunset_offset"] == 86_400 - 900, label
+    print(f"YAML export passed: {len(exports)} documents validated by CONFIG_SCHEMA.")
+
+
 def main():
-    """Run the Python and JavaScript engines against the same fixed schedules."""
-    engine = _load_module("color_and_brightness.py")
-    constants = _load_module("const.py")
+    """Run browser schedule parity and YAML export validation."""
 
     class _FixedSunEvents(engine.SunEvents):
         def _replace_time(self, day, clock):
@@ -263,13 +307,13 @@ def main():
         patch.object(engine, "SunEvents", _FixedSunEvents),
         patch.object(engine._LOGGER, "disabled", new=True),
     ):
-        _run(engine, constants)
+        _run()
 
 
-def _run(engine, constants):
+def _run():
     cases, references = [], []
     for label, config in _cases():
-        reference = _python_config(engine, constants, config)
+        reference = _python_config(config)
         events = {
             name.value: (seconds / 60) % DAY
             for name, seconds in reference.sun.sun_events(EPOCH)
@@ -284,7 +328,7 @@ def _run(engine, constants):
         {"sunrise_offset": 130000},
     ):
         try:
-            _python_config(engine, constants, config).sun.sun_events(EPOCH)
+            _python_config(config).sun.sun_events(EPOCH)
         except ValueError as error:
             if "not in the expected order" not in str(error):
                 raise
@@ -298,7 +342,14 @@ def _run(engine, constants):
     assert node is not None, "Node is required for the browser parity check"
     response = subprocess.run(
         [node, "--input-type=module", "-e", NODE, ROOT / "webapp" / "lighting.js"],
-        input=json.dumps({"cases": cases, "step": STEP, "kelvins": KELVINS}),
+        input=json.dumps(
+            {
+                "cases": cases,
+                "step": STEP,
+                "kelvins": KELVINS,
+                "customExport": CUSTOM_EXPORT,
+            },
+        ),
         stdout=subprocess.PIPE,
         check=True,
         timeout=15,
@@ -341,6 +392,7 @@ def _run(engine, constants):
         f"Parity passed: {len(cases)} schedules ({invalid} invalid), {count:,} samples.",
     )
     print(f"Maximum absolute differences: {worst}")
+    _verify_exports(result["exports"])
 
 
 if __name__ == "__main__":

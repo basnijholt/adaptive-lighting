@@ -1,5 +1,6 @@
 import { colorTemperatureToRgb, DEFAULT_CONFIG, simulateDay } from './lighting.js';
 import { createCharts } from './charts.js';
+import { decodeHash, encodeHash, exportYaml, PRESETS, same } from './codec.js';
 
 const $ = (id) => document.getElementById(id);
 const DAY = 1440;
@@ -7,14 +8,6 @@ const PLAY_DURATION = 12000;
 const START_MINUTE = 870;
 const MODES = { default: 'Default', linear: 'Linear', tanh: 'Tanh' };
 const SEASONS = { equinox: [360, 1080], summer: [300, 1200], winter: [540, 900], arctic: [210, 1320] };
-const PRESETS = {
-  factory: {},
-  cozy: { max_color_temp: 4000, min_color_temp: 1900, min_brightness: 8, max_brightness: 85, intensity: 70 },
-  smooth: { brightness_mode: 'tanh', color_temp_mode: 'tanh', brightness_mode_time_light: 5400, color_temp_mode_time_light: 7200 },
-  night: { transition_until_sleep: true, sleep_color_temp: 1200, sleep_brightness: 5, color_temp_mode: 'tanh' },
-  ember: { transition_until_sleep: true, sleep_rgb_or_color_temp: 'rgb_color', sleep_rgb_color: [255, 40, 10], intensity: 35, sleep_brightness: 3 },
-  nordic: { sunrise_time: 210, sunset_time: 1320 },
-};
 const PRESET_TIMES = { cozy: 1155, night: 1350, ember: 1395 };
 const numberFormat = new Intl.NumberFormat('en-US');
 const number = (value) => numberFormat.format(value);
@@ -27,10 +20,6 @@ const duration = (seconds) => {
 };
 const rgb = (channels) => `rgb(${channels.join(',')})`;
 const hex = (channels) => `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
-const same = (left, right) => Array.isArray(left)
-  ? Array.isArray(right) && left.length === right.length && left.every((channel, i) => channel === right[i])
-  : left === right;
-const changes = (values) => Object.entries(values).filter(([key, value]) => !same(value, DEFAULT_CONFIG[key]));
 const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 const fields = new Map();
@@ -113,28 +102,6 @@ const timeInput = $('time-scrubber');
 const markerLabels = { sunrise: 'Sunrise', solar_noon: 'Noon', sunset: 'Sunset' };
 const markers = $('time-markers');
 let markerKey;
-const runtime = new Set(['sleep_mode', 'intensity']);
-
-function decodeHash() {
-  const source = new URLSearchParams(location.hash.slice(1)).get('setup');
-  if (!source) return {};
-  const input = JSON.parse(source);
-  const result = {};
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid setup');
-  for (const [key, value] of Object.entries(input)) {
-    if (!fields.has(key)) continue;
-    const { type, options } = fields.get(key);
-    let valid;
-    if (type === 'range') valid = Number.isFinite(value) && value >= options.min && value <= options.max && (value - options.min) % options.step === 0;
-    if (type === 'choices') valid = typeof value === 'string' && Object.hasOwn(options, value);
-    if (type === 'checkbox') valid = typeof value === 'boolean';
-    if (type === 'time') valid = value === null || (Number.isInteger(value) && value >= 0 && value < DAY);
-    if (type === 'color') valid = Array.isArray(value) && value.length === 3 && value.every((x) => Number.isInteger(x) && x >= 0 && x <= 255);
-    if (!valid) throw new Error('Invalid setup');
-    result[key] = value;
-  }
-  return result;
-}
 
 function showToast(message) {
   const toast = $('toast');
@@ -256,13 +223,13 @@ function renderDay() {
     if (day) {
       $('play').disabled = timeInput.disabled = true;
       $('compare-brightness').disabled = $('compare-temperature').disabled = true;
-      $('export').disabled = true;
+      $('export').disabled = $('share').disabled = true;
       return;
     }
     activeConfig = DEFAULT_CONFIG;
     day = makeDay(activeConfig);
   }
-  $('play').disabled = timeInput.disabled = $('export').disabled = !scheduleValid;
+  $('play').disabled = timeInput.disabled = $('export').disabled = $('share').disabled = !scheduleValid;
   setChartData(activeConfig);
   timeInput.style.setProperty('--range-track', `linear-gradient(90deg,${day.series.filter((sample, i) => i % 4 === 0 || sample.minute === DAY)
     .map((sample) => `${rgb(sample.rgb_color)} ${sample.minute / DAY * 100}%`).join(',')})`);
@@ -426,31 +393,10 @@ $('theme').addEventListener('click', () => {
 });
 prefersDark.addEventListener('change', ({ matches }) => { if (!manualTheme) setTheme(matches ? 'dark' : 'light'); });
 
-function yamlConfig(full) {
-  const options = { ...config };
-  const baseline = { ...DEFAULT_CONFIG };
-  for (const event of ['sunrise', 'sunset']) {
-    const key = `${event}_time`;
-    if (options[key] === DAY) {
-      // HA's clock parser takes HH:MM:SS, not 24:00. Keep next-day semantics via the offset.
-      options[key] = 0;
-      options[`${event}_offset`] += 86400;
-    }
-    // Offsets/clamps depend on whether the base time is fixed or astronomical.
-    if (options[`${event}_offset`] || options[`min_${event}_time`] !== null || options[`max_${event}_time`] !== null) baseline[key] = null;
-  }
-  const entries = Object.entries(options).filter(([key, value]) => !runtime.has(key) && (full || !same(value, baseline[key])));
-  const lines = entries.map(([key, value]) => {
-    const formatted = key.endsWith('_time') ? JSON.stringify(value === null ? 'None' : `${clock(value)}:00`) : JSON.stringify(value);
-    return `    ${key}: ${formatted}`;
-  });
-  return ['adaptive_lighting:', '  - name: "Studio"', '    lights: []  # Add your light entities', ...lines].join('\n') + '\n';
-}
-
 const yamlDialog = $('yaml-dialog');
 function renderYaml() {
   const full = yamlDialog.querySelector('[name="export-scope"]:checked').value === 'full';
-  $('yaml-output').value = yamlConfig(full);
+  $('yaml-output').value = exportYaml(config, full);
   const notes = [full ? 'Full config includes every simulator option accepted in YAML.' : 'Compares against simulator defaults. Unchanged sun times use local astronomy in Home Assistant.'];
   if (config.sleep_mode) notes.push('Turn on the Sleep Mode switch in Home Assistant.');
   if (config.intensity !== 100) notes.push(`Set the Intensity number entity to ${config.intensity}%.`);
@@ -479,14 +425,13 @@ $('copy-yaml').addEventListener('click', async () => {
 });
 $('share').addEventListener('click', async () => {
   const url = new URL(location.href);
-  const delta = changes(config);
-  url.hash = delta.length ? new URLSearchParams({ setup: JSON.stringify(Object.fromEntries(delta)) }).toString() : '';
+  url.hash = encodeHash(config);
   history.replaceState(null, '', url);
   showToast(await copy(url.href) ? 'Share link copied to clipboard' : 'Copy the share link from the address bar');
 });
 
 function loadHash() {
-  try { config = { ...DEFAULT_CONFIG, ...decodeHash() }; }
+  try { config = { ...DEFAULT_CONFIG, ...decodeHash(location.hash, fields) }; }
   catch { config = { ...DEFAULT_CONFIG }; showToast('This share link was invalid. Factory defaults loaded.'); }
   renderControls();
   renderDay();

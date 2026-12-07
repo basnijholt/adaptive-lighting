@@ -66,6 +66,7 @@ button, summary, input[type=range], input[type=color], select { cursor: pointer;
   background: var(--surface); color: var(--text); font-weight: 600; font-size: 12px; white-space: nowrap;
 }
 .button:hover, .preset-picker:hover, .compare:hover, .seasons button:hover { background: var(--subtle); border-color: var(--muted); }
+.button:disabled { opacity: .55; cursor: not-allowed; }
 .button .icon { color: var(--muted); }
 .icon-button { width: 35px; padding: 0; }
 .preset-picker { position: relative; justify-content: flex-start; width: 198px; padding: 0; color: var(--accent); background: var(--accent-tint); }

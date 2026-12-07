@@ -42,7 +42,7 @@ jobs:
       - name: Copy simulator into docs
         run: |
           mkdir -p site/simulator
-          cp webapp/*.html webapp/*.css webapp/*.js webapp/*.svg site/simulator/
+          cp webapp/{index.html,styles.css,app.js,charts.js,codec.js,lighting.js,sun.svg} site/simulator/
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5.0.0

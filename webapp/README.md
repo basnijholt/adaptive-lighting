@@ -12,7 +12,7 @@ Open [localhost:8000](http://localhost:8000/). Scrub the timeline or any chart t
 
 The YAML export covers the simulator's configuration options. Add your own light entities. Sleep Mode and Intensity are entity settings in Home Assistant, not YAML keys; the export dialog calls out any changes to them separately.
 
-## Verify Python and JavaScript parity
+## Verify math parity and YAML export
 
 With [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer installed, run from the repository root:
 
@@ -20,4 +20,4 @@ With [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer installed, run fro
 uv run --group docs python scripts/verify_webapp_parity.py
 ```
 
-The verifier runs the same fixed-clock scenarios against the integration's Python code and the simulator's JavaScript engine. The docs workflow checks parity and copies only runtime files into `site/simulator/`.
+The verifier compares fixed-clock scenarios against the integration’s Python code and validates the simulator’s YAML exports with Home Assistant’s configuration schema. The docs workflow checks parity and copies only runtime files into `site/simulator/`.
