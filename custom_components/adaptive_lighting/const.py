@@ -585,7 +585,12 @@ def replace_none_str(value: Any, replace_with: Any | None = None) -> Any:
 _yaml_validation_tuples = [
     (key, default, maybe_coerce(key, validation))
     for key, default, validation in VALIDATION_TUPLES
-] + [(CONF_NAME, DEFAULT_NAME, cv.string)]
+    if key != CONF_INTERVAL
+] + [
+    (CONF_NAME, DEFAULT_NAME, cv.string),
+    # The YAML validator checks the minimum separately, once the name is known.
+    (CONF_INTERVAL, DEFAULT_INTERVAL, vol.All(cv.time_period, timedelta_as_int)),
+]
 
 _DOMAIN_SCHEMA = vol.Schema(
     {

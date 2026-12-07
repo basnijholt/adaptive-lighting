@@ -17,6 +17,7 @@ from .const import (  # pylint: disable=unused-import
     EXTRA_VALIDATION,
     NONE_STR,
     VALIDATION_TUPLES,
+    validate_interval,
 )
 from .switch import validate
 
@@ -50,6 +51,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 entry = self.hass.config_entries.async_get_entry(entry_id)
                 if entry:
                     self.source_options = dict(entry.options)
+                    if (interval := self.source_options.get(CONF_INTERVAL)) is not None:
+                        self.source_options[CONF_INTERVAL] = validate_interval(
+                            interval,
+                            fallback_to_default=True,
+                        ).total_seconds()
             return await self.async_step_wait_for_name()
 
         entries = self._async_current_entries()

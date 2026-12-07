@@ -374,10 +374,15 @@ async def test_menu_create_new_instance(hass):
     assert result["options"] == {}
 
 
-async def test_menu_duplicate_instance(hass):
+@pytest.mark.parametrize("interval", [0, 30])
+async def test_menu_duplicate_instance(hass, interval):
     """Test duplicating an existing instance through the menu."""
     # Create an existing entry with custom options
-    source_options = {"min_brightness": 20, "max_brightness": 80}
+    source_options = {
+        "min_brightness": 20,
+        "max_brightness": 80,
+        CONF_INTERVAL: interval,
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="source",
@@ -411,5 +416,9 @@ async def test_menu_duplicate_instance(hass):
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "duplicated"
-    # Duplicated instance should have copied options
-    assert result["options"] == source_options
+    # Preserve valid options but don't save a new zero interval.
+    assert result["options"] == {
+        **source_options,
+        CONF_INTERVAL: interval or DEFAULT_INTERVAL,
+    }
+    assert entry.options[CONF_INTERVAL] == interval
