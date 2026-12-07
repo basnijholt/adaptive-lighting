@@ -176,7 +176,7 @@ Adaptive Lighting also fires events that you can use in automations.
 
 ### adaptive_lighting.manual_control
 
-Fired when a light is marked as "manually controlled" due to a detected manual change.
+Fired when Adaptive Lighting detects a manual change to an already-on light or `adaptive_lighting.set_manual_control` marks a light as manual. See [manual control events](advanced/manual-control.md#events) for when it does not fire.
 
 **Event Data:**
 

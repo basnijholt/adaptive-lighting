@@ -49,6 +49,8 @@ Sleep mode is configured through the main Adaptive Lighting configuration. See t
 | `sleep_transition` | 1 | Transition duration in seconds |
 | `transition_until_sleep` | false | [Blend nighttime color](brightness-modes.md#brightness-color-temperature-formulas) toward the configured sleep color at solar midnight without changing the unscaled brightness curve |
 
+With `color_temp_mode: linear` or `tanh`, the night must leave room between the dark ramps and solar midnight on both sides. If either side is too short, Adaptive Lighting uses the ramps without a separate sleep-color blend.
+
 ## Automation Examples
 
 See [Automation Examples](../automation-examples.md) for sleep mode automation recipes, including:

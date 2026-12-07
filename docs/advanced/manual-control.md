@@ -18,10 +18,10 @@ With `take_over_control` enabled, Adaptive Lighting can pause adaptation when yo
 
 With `take_over_control` on, enabling `detect_non_ha_changes` does two things:
 
-- **Adapts new external turn-ons.** A light turned on by a physical switch, vendor app, Siri, or Google Assistant can adapt even without a matching Home Assistant `light.turn_on` call. Enable `manual_control_on_external_turn_on` to keep those turn-ons under manual control instead.
-- **Pauses adaptation for external changes to already-on lights.** Adaptive Lighting compares reported brightness and color with the last settings it applied and marks manual control when it detects a significant change. It pauses both attributes or only the changed ones, depending on `take_over_control_mode`. This detection still works with `manual_control_on_external_turn_on` enabled.
+- **Adapts external turn-ons.** A light that goes from `off` to `on` without a matching Home Assistant `light.turn_on` context can still adapt. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Enable `manual_control_on_external_turn_on` to leave those turn-ons under manual control instead. A light returning from `unavailable` to `on` follows a separate reconnection path.
+- **Pauses adaptation for external changes to already-on lights.** Once Adaptive Lighting has adapted a light, it compares reported brightness and color with the settings it last applied. If it detects a significant change, it marks the light as manually controlled and pauses both attributes or only the changed ones, depending on `take_over_control_mode`. This detection still works with `manual_control_on_external_turn_on` enabled.
 
-When a light is marked as manually controlled, Adaptive Lighting fires `adaptive_lighting.manual_control` for use in automations.
+Adaptive Lighting fires `adaptive_lighting.manual_control` when it detects a manual change to an already-on light (including through `light.turn_on`) or when `adaptive_lighting.set_manual_control` marks a light as manual. Unmatched `off` → `on` turn-ons do not fire this event.
 
 With `expand_light_groups: false`, manual control belongs to the group. A direct member change cannot pause adaptation for only that member; use group-level manual control or enable expansion for individual tracking.
 Explicit member targets in Adaptive Lighting services stay individual targets and do not mark or command the whole group.
@@ -84,8 +84,10 @@ Enable `detect_non_ha_changes` with `take_over_control` when your lights report 
 
 | External action | What Adaptive Lighting does |
 | --- | --- |
-| You turn on a light with a physical switch, vendor app, Siri, or Google Assistant | Applies adaptive settings even without a matching Home Assistant `light.turn_on` call. Enable [`manual_control_on_external_turn_on`](#manual_control_on_external_turn_on) to leave these turn-ons under manual control instead. |
-| You change the brightness or color of a light that is already on | Compares the reported values with its last applied settings. A significant change marks manual control and pauses adaptation according to `take_over_control_mode`, even if `manual_control_on_external_turn_on` is enabled. |
+| A light goes from `off` to `on` without a matching Home Assistant `light.turn_on` context | Applies adaptive settings. Enable [`manual_control_on_external_turn_on`](#manual_control_on_external_turn_on) to leave these turn-ons under manual control instead. |
+| You change the brightness or color of a light that is already on | Once Adaptive Lighting has adapted the light, it compares reported values with the settings it last applied. A significant change marks manual control and pauses adaptation according to `take_over_control_mode`, even if `manual_control_on_external_turn_on` is enabled. |
+
+A light changing from `unavailable` to `on` follows a separate reconnection path, not the external turn-on rule.
 
 > [!WARNING]
 > This option calls `homeassistant.update_entity` every `interval`. Some lights may falsely report an "on" state and turn on unexpectedly when Adaptive Lighting acts on that report. Disable this option if that happens.
@@ -127,7 +129,7 @@ adaptive_lighting:
 
 ### manual_control_on_external_turn_on
 
-When enabled, a turn-on without a state-change context matching the latest recorded Home Assistant `light.turn_on` is treated as manual control. This pauses brightness and color adaptation until manual control resets, rather than skipping just the first adjustment. The usual off/on, explicit reset, and configured timeout rules apply. A later unmatched turn-on marks the light manually controlled again.
+When enabled, an `off` → `on` change is treated as manual control if its context does not match the latest recorded Home Assistant `light.turn_on`. This pauses brightness and color adaptation until manual control resets, rather than skipping just the first adjustment. The usual off/on, explicit reset, and configured timeout rules apply. A later unmatched turn-on marks the light manually controlled again.
 
 Manual-control flags are shared by profiles controlling the same light. Use the same turn-on policy on those profiles; mixed policies can allow an earlier profile to adapt before another marks the light manually controlled.
 
@@ -178,7 +180,7 @@ See [Automation Examples](../automation-examples.md) for automation recipes that
 
 ## Events
 
-When a light is marked as manually controlled, Adaptive Lighting fires an event:
+The event fires for manual changes Adaptive Lighting detects on already-on lights (including through `light.turn_on`) and for takeovers via `adaptive_lighting.set_manual_control`. It does not fire for unmatched `off` → `on` turn-ons.
 
 **Event type:** `adaptive_lighting.manual_control`
 

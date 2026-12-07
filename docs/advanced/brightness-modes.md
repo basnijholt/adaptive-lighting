@@ -248,7 +248,7 @@ Here `fraction` is the **ramp** weight: it falls to 0 at solar midnight. With `s
 output = floor_value + (adaptive_value - floor_value) * intensity / 100
 ```
 
-[Intensity](intensity.md) scales the resulting brightness and color toward the configured floor. For an RGB sleep floor, color is blended in HSV. Scaling is skipped at 100% and in sleep mode.
+[Intensity](intensity.md) scales the resulting brightness and color toward the configured floor. Interpolated color temperature is rounded to the nearest whole Kelvin. For an RGB sleep floor, color is blended in HSV. Scaling is skipped at 100% and in sleep mode.
 
 <!-- OUTPUT:END -->
 

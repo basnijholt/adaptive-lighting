@@ -40,11 +40,12 @@ CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES = (
     False,
 )
 DOCS[CONF_DETECT_NON_HA_CHANGES] = (
-    "Adapts lights turned on outside Home Assistant (e.g., via a physical switch, "
-    "vendor app, Siri, or Google Assistant), unless "
-    "`manual_control_on_external_turn_on` is enabled. When an already-on light "
-    "is changed outside Home Assistant, marks it as manually controlled and "
-    "pauses adaptation. "
+    "Adapts lights that go from `off` to `on` without a matching Home Assistant "
+    "`light.turn_on` context (e.g., from a physical switch, vendor app, Siri, or "
+    "Google Assistant), unless `manual_control_on_external_turn_on` is enabled. "
+    "Reconnecting from `unavailable` is handled separately. "
+    "Pauses adaptation and marks manual control when it detects external changes "
+    "to an already-on light. "
     "Needs `take_over_control` enabled. 🕵️ "
     "Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result "
     "in lights turning on unexpectedly. "
@@ -274,7 +275,9 @@ CONF_ADAPT_UNTIL_SLEEP, DEFAULT_ADAPT_UNTIL_SLEEP = (
 )
 DOCS[CONF_ADAPT_UNTIL_SLEEP] = (
     "Blend nighttime color toward the configured sleep color at solar midnight. "
-    "Does not change the unscaled brightness curve. Forces the `sleep` intensity floor. 🌙"
+    "Custom color ramps only blend if the dark ramp leaves room on both sides of "
+    "solar midnight. Does not change the unscaled brightness curve. "
+    "Forces the `sleep` intensity floor. 🌙"
 )
 
 CONF_INTENSITY_FLOOR, DEFAULT_INTENSITY_FLOOR = "intensity_floor", "sleep"
