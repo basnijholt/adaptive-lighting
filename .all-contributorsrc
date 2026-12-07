@@ -1719,6 +1719,15 @@
         "doc",
         "test"
       ]
+    },
+    {
+      "login": "pankrusheff",
+      "name": "Dima Pankrushev",
+      "avatar_url": "https://avatars.githubusercontent.com/u/15006105?v=4",
+      "profile": "https://github.com/pankrusheff",
+      "contributions": [
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
