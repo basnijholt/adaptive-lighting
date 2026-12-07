@@ -36,15 +36,13 @@ jobs:
       - name: Build documentation
         run: uv run zensical build
 
-      - name: Build webapp (simulator)
-        run: uv run shinylive export webapp webapp-site
+      - name: Verify simulator matches Adaptive Lighting
+        run: uv run --group docs python scripts/verify_webapp_parity.py
 
-      - name: Integrate webapp into docs
+      - name: Copy simulator into docs
         run: |
-          # Copy webapp into docs site at /simulator/
           mkdir -p site/simulator
-          cp -r webapp-site/* site/simulator/
-          echo "Webapp integrated at site/simulator/"
+          cp webapp/{index.html,styles.css,app.js,charts.js,codec.js,lighting.js,sun.svg} site/simulator/
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5.0.0

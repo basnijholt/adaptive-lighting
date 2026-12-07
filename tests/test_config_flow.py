@@ -311,7 +311,7 @@ async def test_options_flow_for_yaml_import(hass):
     assert result.get("data_schema") is None
     assert result["description_placeholders"] == {
         "docs_url": "https://github.com/basnijholt/adaptive-lighting#readme",
-        "webapp_url": "https://basnijholt.github.io/adaptive-lighting",
+        "webapp_url": "https://adaptive-lighting.nijho.lt/simulator/",
     }
 
 
