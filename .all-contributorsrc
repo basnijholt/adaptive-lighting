@@ -1683,6 +1683,17 @@
         "code",
         "test"
       ]
+    },
+    {
+      "login": "BrawnyBravo",
+      "name": "BrawnyBravo",
+      "avatar_url": "https://avatars.githubusercontent.com/u/121905397?v=4",
+      "profile": "https://github.com/BrawnyBravo",
+      "contributions": [
+        "code",
+        "bug",
+        "test"
+      ]
     }
   ],
   "contributorsPerLine": 7,
