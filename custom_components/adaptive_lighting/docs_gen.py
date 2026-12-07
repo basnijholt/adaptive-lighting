@@ -7,10 +7,11 @@ Used by markdown-code-runner to generate documentation pages from README content
 from __future__ import annotations
 
 import posixpath
+import re
 
 
 def _transform_readme_links(content: str, *, page: str = "") -> str:
-    """Relink README anchors from a page path relative to the docs root."""
+    """Relink README anchors and assets relative to a docs page."""
     link_map = {
         "#bulb-features": "index.md#features",
         "#rocket-installation--quick-start": "getting-started.md#installation",
@@ -53,4 +54,61 @@ def _transform_readme_links(content: str, *, page: str = "") -> str:
             f"]({relative_path}{separator}{fragment})",
         )
 
-    return content
+    assets = posixpath.relpath("assets", posixpath.dirname(page))
+
+    # HACS keeps the absolute <img> fallback when it drops the <picture> sources.
+    raw_assets = "https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/"
+    asset_prefix = rf"(?:docs/assets/|{re.escape(raw_assets)}(?=graphs/))"
+
+    def rewrite_asset_attribute(match: re.Match[str]) -> str:
+        attribute, quote, urls = match.groups()
+        urls = re.sub(rf"(^|,\s*){asset_prefix}", rf"\g<1>{assets}/", urls)
+        return f"{attribute}{quote}{urls}{quote}"
+
+    return re.sub(
+        r"""(\s(?:src|srcset)=)(["'])(.*?)\2""",
+        rewrite_asset_attribute,
+        re.sub(rf"\]\({asset_prefix}", f"]({assets}/", content),
+    )
+
+
+def make_graph_extension() -> object:
+    """Resolve graph picture URLs that Zensical's Markdown pass cannot see."""
+    from xml.etree.ElementTree import Element
+
+    from markdown import Extension
+    from markdown.postprocessors import Postprocessor
+
+    class GraphLinks(Postprocessor):
+        """Apply Zensical's page-relative asset resolver to raw graph HTML."""
+
+        def run(self, text: str) -> str:
+            resolver = self.md.treeprocessors["zrelpath"]
+
+            def resolve_url(match: re.Match[str]) -> str:
+                attribute, path = match.groups()
+                image = Element("img", src=path)
+                resolver.run(image)
+                return f'{attribute}="{image.attrib["src"]}"'
+
+            def resolve_picture(match: re.Match[str]) -> str:
+                return re.sub(
+                    r'\b(src|srcset)="((?:\.\./)*assets/graphs/[\w.-]+\.png)"',
+                    resolve_url,
+                    match[0],
+                )
+
+            return re.sub(
+                r'<picture class="adaptive-graph">.*?</picture>',
+                resolve_picture,
+                text,
+                flags=re.DOTALL,
+            )
+
+    class GraphExtension(Extension):
+        """Register the graph link pass after Markdown restores raw HTML."""
+
+        def extendMarkdown(self, md):  # noqa: N802 -- Python-Markdown's extension API
+            md.postprocessors.register(GraphLinks(md), "adaptive-graph-links", 25)
+
+    return GraphExtension()

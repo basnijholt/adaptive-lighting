@@ -108,23 +108,39 @@ For either install method, turn on the profile's main Adaptive Lighting switch, 
 <!-- SECTION:graphs:START -->
 ## :bar_chart: How It Works: Graphs, Formulas & Custom Ramps
 
-These graphs show Adaptive Lighting's calculated sun position, color temperature, and brightness over a day.
+These graphs use a fixed 06:00 sunrise and 18:00 sunset to show the daily cycle. They show the integration's calculated targets, before the limits of any individual light are applied.
 
 ### :sunny: Sun Position
 
-![Sun position over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/6/5/657ff98beb65a94598edeb4bdfd939095db1a22c.PNG)
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/sun_position-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/sun_position-light.png" />
+  <img alt="Normalized sun position: −1 at midnight, 0 at sunrise and sunset, and +1 at solar noon." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/sun_position-light.png" loading="lazy" />
+</picture>
 
 ### :thermometer: Color Temperature
 
-![Default color temperature over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/9/59e84263cbecd8e428cb08777a0413672c48dfcd.PNG)
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/color_temperature-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/color_temperature-light.png" />
+  <img alt="Default color temperature holds at 2000 K at night and peaks at 5500 K at noon, with a preview of the RGB targets." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/color_temperature-light.png" loading="lazy" />
+</picture>
 
 ### :high_brightness: Brightness
 
-![Default brightness over a day](https://community-home-assistant-assets.s3.dualstack.us-west-2.amazonaws.com/original/3X/5/8/58ebd994b62a8b1abfb3497a5288d923ff4e2330.PNG)
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/brightness-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/brightness-light.png" />
+  <img alt="Default brightness stays at 100% from sunrise to sunset and dims toward 1% at solar midnight." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/brightness-light.png" loading="lazy" />
+</picture>
 
 ### While using `transition_until_sleep: true`
 
-![Nighttime color temperature with transition until sleep enabled](https://user-images.githubusercontent.com/2219836/228949675-f9699624-8abc-466c-bb04-250ce0f495b8.png)
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/transition_until_sleep-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/transition_until_sleep-light.png" />
+  <img alt="With transition until sleep, nighttime color warms from 2000 K toward 1000 K or an RGB ember at midnight." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/transition_until_sleep-light.png" loading="lazy" />
+</picture>
 <!-- SECTION:graphs:END -->
 
 <!-- SECTION:curve-formulas:START -->
@@ -238,20 +254,11 @@ Percentages for `tanh` are positions **within the range** from `min_brightness` 
 
 `color_temp_mode` supports the same `default`, `linear`, and `tanh` choices. Use `color_temp_mode_time_dark` and `color_temp_mode_time_light` to set independent durations for the color ramps.
 
-<details markdown="1">
-<summary>Compare example brightness ramps</summary>
-
-Compare `brightness_mode_time_light` and `brightness_mode_time_dark` in each screenshot to see how changing the durations shifts the ramps.
-
-![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/15143580-13cd-4ab2-a603-89f2b7830afd)
-
-![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/f61fdac9-6d47-48c9-84ed-cbb451d5de5d)
-
-![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/e5fc5d27-3c37-4e3d-93d1-6e7cf4b48e7c)
-
-![Simulator screenshot showing a custom brightness ramp](https://github.com/basnijholt/adaptive-lighting/assets/6897215/3dcbdc42-63c4-49df-8651-d2fae53dd08d)
-
-</details>
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/custom_ramps-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/custom_ramps-light.png" />
+  <img alt="Four plots compare default, linear, and tanh brightness and color ramps, varying ramp durations and showing the nighttime sleep blend." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/custom_ramps-light.png" loading="lazy" />
+</picture>
 
 > Try different values in the [Interactive Simulator](https://adaptive-lighting.nijho.lt/simulator/).
 <!-- SECTION:brightness-modes:END -->
@@ -310,6 +317,12 @@ The floor is set per configuration with `intensity_floor`:
 
 - `sleep` (the default) interpolates towards `sleep_brightness` and the configured sleep color, so 0% matches what sleep mode would do. Color-capable lights use `sleep_rgb_color` when configured; CT-only lights use `sleep_color_temp`.
 - `minimum` interpolates towards `min_brightness` and `min_color_temp`. Both endpoints stay within the adaptive range. If you use an inverted brightness curve (`min_brightness > max_brightness`), lowering intensity can increase brightness. With `color_temp_mode: default` and `transition_until_sleep` disabled, the color temperature is already `min_color_temp` after sunset, so the dial leaves color alone then.
+
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/graphs/intensity_scaling-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/graphs/intensity_scaling-light.png" />
+  <img alt="Brightness and color curves at 100%, 70%, 40%, and 0% intensity, comparing the lower sleep floor with the minimum floor." src="https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/graphs/intensity_scaling-light.png" loading="lazy" />
+</picture>
 
 Enabling `transition_until_sleep` forces the `sleep` floor whatever `intensity_floor` says.
 With warmer sleep settings, the adaptive color after sunset goes below `min_color_temp`; using the minimum endpoint could then make dial-down cool the light.
