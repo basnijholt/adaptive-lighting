@@ -1673,6 +1673,16 @@
         "bug",
         "test"
       ]
+    },
+    {
+      "login": "HoneyBearTech",
+      "name": "Sean Stoube",
+      "avatar_url": "https://avatars.githubusercontent.com/u/31805425?v=4",
+      "profile": "https://github.com/HoneyBearTech",
+      "contributions": [
+        "code",
+        "test"
+      ]
     }
   ],
   "contributorsPerLine": 7,
