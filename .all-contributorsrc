@@ -1608,6 +1608,18 @@
       "contributions": [
         "design"
       ]
+    },
+    {
+      "login": "geoffdavis",
+      "name": "Geoff Davis",
+      "avatar_url": "https://avatars.githubusercontent.com/u/146506?v=4",
+      "profile": "https://geoffdavis.com",
+      "contributions": [
+        "code",
+        "bug",
+        "test",
+        "maintenance"
+      ]
     }
   ],
   "contributorsPerLine": 7,
