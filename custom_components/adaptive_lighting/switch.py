@@ -96,6 +96,7 @@ from .adaptation_utils import (
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
     prepare_adaptation_data,
+    rgb_comparison_target,
 )
 from .color_and_brightness import SunLightSettings
 from .const import (
@@ -1570,41 +1571,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
-            attributes = get_light_control_attributes(service_data)
-            self.manager.invalidate_manual_control_state(light, attributes)
-            last_service_data = self.manager.last_service_data.get(light, {}).copy()
-            if LightControlAttributes.COLOR in attributes:
-                state = self.hass.states.get(light)
-                if state is not None and state.state == STATE_ON:
-                    self.manager.state_before_color_command[light] = state
-                # Replace the color target but retain brightness for split commands.
-                for key in COLOR_ATTRS:
-                    last_service_data.pop(key, None)
-            last_service_data.update(service_data)
-            self.manager.last_service_data[light] = last_service_data
-            # Start the transition timer now instead of only when the light
-            # reports the new state, so an interval update in between doesn't
-            # compare the new target with the old state, see #1655. Lights can
-            # report late; later split calls get no grace to avoid skipping a tick.
-            # The first report for this context restarts the timer without grace.
-            # Only start a timer for commands with a transition; `last_service_data`
-            # may still hold the transition of an earlier command.
-            # Send redundant commands as configured, but don't block other
-            # profiles waiting for a state change that won't come.
-            started_timer_task = None
-            if ATTR_TRANSITION in service_data and (
-                (current_state := self.hass.states.get(light)) is None
-                or current_state.state == STATE_OFF
-                or get_light_control_attributes(
-                    _remove_redundant_attributes(service_data, current_state),
-                ).has_any()
-            ):
-                grace = SEND_TRANSITION_GRACE if is_first_call else 0
-                started_timer_task = self.manager.start_transition_timer(
-                    light,
-                    grace,
-                    pending_context_id=data.context.id,
-                )
+            started_timer_task = self.manager.record_adaptation_command(
+                service_data,
+                data.context.id,
+                transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+            )
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -2520,8 +2491,7 @@ class AdaptiveLightingManager:
     ) -> None:
         """Seed the comparison baseline for the shared first command."""
         features = _supported_features(self.hass, light)
-        # Use canonical command keys and only compare targets the light supports
-        # directly. HA may emulate an unsupported color request in another mode.
+        # The shared command can contain attributes the other members don't support.
         target = {
             key: service_data[key]
             for key, feature in (
@@ -2536,15 +2506,11 @@ class AdaptiveLightingManager:
 
         if "transition" in features and ATTR_TRANSITION in service_data:
             target[ATTR_TRANSITION] = service_data[ATTR_TRANSITION]
-        # The reset before interception cleared the old target. Split follow-ups
-        # go through the normal executor, which merges with this first target.
-        self.last_service_data[light] = {ATTR_ENTITY_ID: light, **target}
-        if target.get(ATTR_TRANSITION):
-            self.start_transition_timer(
-                light,
-                SEND_TRANSITION_GRACE,
-                pending_context_id=context_id,
-            )
+        self.record_adaptation_command(
+            {ATTR_ENTITY_ID: light, **target},
+            context_id,
+            transition_grace=SEND_TRANSITION_GRACE,
+        )
 
     async def _service_interceptor_turn_on_single_light_handler(
         self,
@@ -2638,6 +2604,47 @@ class AdaptiveLightingManager:
         # Remove tasks that are done
         if done_tasks := [t for t in self.adaptation_tasks if t.done()]:
             self.adaptation_tasks.difference_update(done_tasks)
+
+    def record_adaptation_command(
+        self,
+        service_data: ServiceData,
+        context_id: str,
+        *,
+        transition_grace: float,
+    ) -> asyncio.Task[None] | None:
+        """Store comparison targets and start any transition before dispatch."""
+        light = service_data[ATTR_ENTITY_ID]
+        state = self.hass.states.get(light)
+        attributes = get_light_control_attributes(service_data)
+        self.invalidate_manual_control_state(light, attributes)
+        baseline = self.last_service_data.get(light, {}).copy()
+        if LightControlAttributes.COLOR in attributes:
+            if state is not None and state.state == STATE_ON:
+                self.state_before_color_command[light] = state
+            # Replace the color target but retain brightness for split commands.
+            for key in COLOR_ATTRS:
+                baseline.pop(key, None)
+        baseline.update(service_data)
+        if state is not None and (rgb := service_data.get(ATTR_RGB_COLOR)) is not None:
+            baseline[ATTR_RGB_COLOR] = rgb_comparison_target(rgb, state.attributes)
+        self.last_service_data[light] = baseline
+
+        # Don't compare the new target with the old state before the first report
+        # (#1655). Don't wait for a report on redundant commands, or reuse a
+        # transition from an earlier command in the merged baseline.
+        if service_data.get(ATTR_TRANSITION) and (
+            state is None
+            or state.state == STATE_OFF
+            or get_light_control_attributes(
+                _remove_redundant_attributes(service_data, state),
+            ).has_any()
+        ):
+            return self.start_transition_timer(
+                light,
+                transition_grace,
+                pending_context_id=context_id,
+            )
+        return None
 
     def _handle_timer(
         self,

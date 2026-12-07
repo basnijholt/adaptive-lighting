@@ -1,7 +1,7 @@
 """Utility functions for adaptation commands."""
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from enum import IntFlag, auto
 from typing import Any
@@ -30,10 +30,12 @@ from homeassistant.components.light import (
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.util.color import (
+    color_hs_to_RGB,
     color_RGB_to_hs,
     color_rgb_to_rgbw,
     color_rgb_to_rgbww,
     color_RGB_to_xy,
+    color_xy_to_RGB,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -158,6 +160,29 @@ def _is_valid_rgb_color(color: Any) -> bool:
     )
 
 
+def _rgb_target_mode(attributes: Mapping[str, Any]) -> ColorMode | None:
+    supported_modes = attributes.get(ATTR_SUPPORTED_COLOR_MODES)
+    if isinstance(supported_modes, (list, tuple, set, frozenset)):
+        return next(
+            (mode for mode in _RGB_TARGET_MODE_PRECEDENCE if mode in supported_modes),
+            None,
+        )
+    return None
+
+
+def rgb_comparison_target(
+    rgb: tuple[int, int, int] | list[int],
+    attributes: Mapping[str, Any],
+) -> tuple[int, int, int] | list[int]:
+    """Match HA's synthesized RGB when the target mode drops RGB intensity."""
+    mode = _rgb_target_mode(attributes)
+    if mode == ColorMode.HS:
+        return color_hs_to_RGB(*color_RGB_to_hs(*rgb))
+    if mode == ColorMode.XY:
+        return color_xy_to_RGB(*color_RGB_to_xy(*rgb))
+    return rgb
+
+
 def _is_rgb_white_color_satisfied(
     value: Any,
     attributes: dict[str, Any],
@@ -206,13 +231,7 @@ def _is_rgb_color_satisfied(value: Any, attributes: dict[str, Any]) -> bool:
     current_rgb = tuple(current) if _is_valid_rgb_color(current) else None
     rgb_matches = tuple(value) == current_rgb
 
-    target_mode = active_mode
-    supported_modes = attributes.get(ATTR_SUPPORTED_COLOR_MODES)
-    if isinstance(supported_modes, (list, tuple, set, frozenset)):
-        target_mode = next(
-            (mode for mode in _RGB_TARGET_MODE_PRECEDENCE if mode in supported_modes),
-            active_mode,
-        )
+    target_mode = _rgb_target_mode(attributes) or active_mode
     if target_mode in (ColorMode.RGBW, ColorMode.RGBWW):
         # Keep mode switches to native white channels the light isn't reporting.
         return (

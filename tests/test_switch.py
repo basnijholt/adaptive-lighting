@@ -6855,6 +6855,51 @@ async def test_detect_non_ha_changes_after_intercepted_turn_on(hass, split, clea
     assert light.brightness == 200
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
+async def test_detect_color_change_after_intercepted_rgb_turn_on(hass, split, cleanup):
+    """Compare with the HS light's effective target, not the requested RGB values."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_3],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_TAKE_OVER_CONTROL: True,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: "rgb_color",
+            CONF_SLEEP_RGB_COLOR: [80, 0, 0],
+            CONF_INTERVAL: 3600,
+        },
+    )
+    set_light_color_mode(light, ColorMode.HS)
+    await switch.sleep_mode_switch.async_turn_on()
+    await hass.async_block_till_done()
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id)
+    await asyncio.gather(*switch.manager.adaptation_tasks)
+    await hass.async_block_till_done()
+    assert hass.states.get(light.entity_id).attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+
+    async def report_color(_hass, _entity_id):
+        light.async_write_ha_state()
+
+    with patch(UPDATE_ENTITY, side_effect=report_color) as update_entity:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        update_entity.assert_awaited_once_with(hass, light.entity_id)
+        assert not switch.manager.get_manual_control_attributes(light.entity_id)
+
+        # Change hue without calling a Home Assistant light service.
+        light._attr_hs_color = (240, 100)
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+
+    assert (
+        switch.manager.get_manual_control_attributes(light.entity_id)
+        == LightControlAttributes.COLOR
+    )
+    assert hass.states.get(light.entity_id).attributes[ATTR_RGB_COLOR] == (0, 0, 255)
+
+
 @pytest.mark.parametrize(
     ("repeat_bare_turn_on", "mode", "intercept"),
     [

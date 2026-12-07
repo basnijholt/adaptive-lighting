@@ -16,6 +16,7 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
     prepare_adaptation_data,
+    rgb_comparison_target,
 )
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -37,7 +38,12 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, State
-from homeassistant.util.color import color_hs_to_RGB, color_hs_to_xy, color_RGB_to_xy
+from homeassistant.util.color import (
+    color_hs_to_RGB,
+    color_hs_to_xy,
+    color_RGB_to_xy,
+    color_xy_to_RGB,
+)
 
 
 @pytest.mark.parametrize(
@@ -88,6 +94,22 @@ from homeassistant.util.color import color_hs_to_RGB, color_hs_to_xy, color_RGB_
 async def test_split_service_call_data(input_data, expected_data_list):
     """Test splitting of service call data."""
     assert _split_service_call_data(input_data) == expected_data_list
+
+
+@pytest.mark.parametrize(
+    ("supported_modes", "expected"),
+    [
+        ([ColorMode.XY], color_xy_to_RGB(*color_RGB_to_xy(80, 0, 0))),
+        ([ColorMode.XY, ColorMode.HS], (255, 0, 0)),
+        ([ColorMode.HS, ColorMode.RGB], (80, 0, 0)),
+    ],
+)
+def test_rgb_comparison_target(supported_modes, expected):
+    """Use the same native mode that HA selects to send the RGB target."""
+    assert (
+        rgb_comparison_target((80, 0, 0), {ATTR_SUPPORTED_COLOR_MODES: supported_modes})
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
