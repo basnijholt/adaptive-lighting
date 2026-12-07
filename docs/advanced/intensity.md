@@ -55,6 +55,12 @@ The `minimum` endpoints are within the adaptive range. If the brightness curve i
 
 The `sleep` endpoint can go below `min_brightness`. It dims and warms the light only when the sleep settings are dimmer and warmer than the current adaptive target. If you configured a brighter or cooler sleep setting, lowering intensity instead moves toward that setting. Intensity 0 means the configured endpoint, not off.
 
+<picture class="adaptive-graph">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/graphs/intensity_scaling-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/graphs/intensity_scaling-light.png" />
+  <img alt="Brightness and color curves at 100%, 70%, 40%, and 0% intensity, comparing the lower sleep floor with the minimum floor." src="../assets/graphs/intensity_scaling-light.png" loading="lazy" />
+</picture>
+
 ## `transition_until_sleep` Overrides the Floor
 
 With [`transition_until_sleep`](sleep-mode.md) enabled, the adaptive color after sunset moves toward the sleep color. When sleep is warmer than `min_color_temp`, using the minimum endpoint could make dial-down cool the light during that period.

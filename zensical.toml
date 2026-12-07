@@ -6,6 +6,8 @@ site_name = "Adaptive Lighting"
 site_description = "Automatically adjust brightness and color of lights based on the sun position"
 site_author = "Bas Nijholt"
 site_url = "https://adaptive-lighting.nijho.lt/"
+extra_css = ["stylesheets/graphs.css"]
+extra_javascript = ["assets/javascripts/graph-theme.js"]
 copyright = "Copyright &copy; 2020-2026 Bas Nijholt"
 
 repo_url = "https://github.com/basnijholt/adaptive-lighting"
@@ -95,6 +97,9 @@ link = "https://github.com/basnijholt/adaptive-lighting"
 [[project.extra.social]]
 icon = "fontawesome/brands/discord"
 link = "https://discord.gg/home-assistant"
+
+# Resolve asset paths in the raw HTML picture blocks shared with the README.
+[project.markdown_extensions."adaptive_lighting.docs_gen:make_graph_extension"]
 
 # Enable GitHub-style admonitions (> [!NOTE], > [!TIP], etc.)
 [project.markdown_extensions.gfm_admonition]

@@ -4,22 +4,22 @@ icon: lucide/moon
 
 # Sleep Mode
 
-Sleep mode is a special operating mode that sets your lights to minimal brightness and very warm color, perfect for winding down at night without disrupting your circadian rhythm.
+Sleep mode uses your configured sleep brightness and color instead of following the sun. Set them to dim, warm values if you want softer light at night.
 
 ## Activating Sleep Mode
 
 Each Adaptive Lighting configuration creates a sleep mode switch:
 
 ```
-switch.adaptive_lighting_sleep_mode_<name>
+switch.adaptive_lighting_<name>_sleep_mode
 ```
 
-Turn it on to activate sleep mode:
+Older profiles may use IDs such as `switch.adaptive_lighting_sleep_mode_living_room`. Turn on your profile's sleep mode switch to activate it:
 
 ```yaml
 service: switch.turn_on
 target:
-  entity_id: switch.adaptive_lighting_sleep_mode_living_room
+  entity_id: switch.adaptive_lighting_living_room_sleep_mode
 ```
 
 Sleep mode stays active until this switch is turned off. It does not turn off
@@ -47,7 +47,9 @@ Sleep mode is configured through the main Adaptive Lighting configuration. See t
 | `sleep_color_temp` | 1000 | Color temperature in Kelvin for sleep mode |
 | `sleep_rgb_color` | `[255, 56, 0]` | RGB color for sleep mode |
 | `sleep_transition` | 1 | Transition duration in seconds |
-| `transition_until_sleep` | false | Gradually transition to sleep settings after sunset |
+| `transition_until_sleep` | false | [Blend nighttime color](brightness-modes.md#brightness-color-temperature-formulas) toward the configured sleep color at solar midnight without changing the unscaled brightness curve |
+
+With `color_temp_mode: linear` or `tanh`, the night must leave room between the dark ramps and solar midnight on both sides. If either side is too short, Adaptive Lighting uses the ramps without a separate sleep-color blend.
 
 ## Automation Examples
 
