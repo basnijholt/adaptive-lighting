@@ -4,15 +4,13 @@ import logging
 from functools import partial
 from typing import Any
 
-import homeassistant.helpers.config_validation as cv
-import voluptuous as vol
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_SOURCE, MAJOR_VERSION, MINOR_VERSION, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import service
 
+from .config import CONFIG_SCHEMA as CONFIG_SCHEMA
 from .const import (
-    _DOMAIN_SCHEMA,  # pyright: ignore[reportPrivateUsage]
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_NAME,
     DOMAIN,
@@ -45,20 +43,6 @@ def _entry_result(*, ok: bool) -> bool | None:
     if ok and _ENTRY_METHODS_RETURN_NONE:
         return None
     return ok
-
-
-def _all_unique_names(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Validate that all entities have a unique profile name."""
-    hosts = [device[CONF_NAME] for device in value]
-    schema = vol.Schema(vol.Unique())
-    schema(hosts)
-    return value
-
-
-CONFIG_SCHEMA = vol.Schema(
-    {DOMAIN: vol.All(cv.ensure_list, [_DOMAIN_SCHEMA], _all_unique_names)},
-    extra=vol.ALLOW_EXTRA,
-)
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:

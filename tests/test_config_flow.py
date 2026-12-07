@@ -17,9 +17,11 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
+    CONF_INTERVAL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
+    DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
     DOMAIN,
@@ -28,7 +30,7 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_NAME
-from homeassistant.data_entry_flow import FlowResultType, section
+from homeassistant.data_entry_flow import FlowResultType, InvalidData, section
 from homeassistant.helpers import config_validation as cv
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
@@ -193,6 +195,36 @@ async def test_options_schema_has_each_setting_once(hass):
     ) - BASIC_OPTIONS
 
 
+async def test_options_interval_minimum(hass):
+    """Show a safe default for legacy zero and require at least one second to save."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: DEFAULT_NAME},
+        options={CONF_INTERVAL: 0},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]
+    assert _schema_defaults(schema)[CONF_INTERVAL] == DEFAULT_INTERVAL
+    fields = to_field_list(schema, custom_serializer=cv.custom_serializer)
+    interval_field = next(field for field in fields if field["name"] == CONF_INTERVAL)
+    assert interval_field["valueMin"] == 1
+
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
+        )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_INTERVAL: 1, "advanced": ADVANCED_DATA},
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_INTERVAL] == 1
+
+
 @pytest.mark.parametrize("lights", [[], ["light.missing"]])
 async def test_incorrect_options(hass, lights):
     """Test updating incorrect options in advanced section."""
@@ -344,10 +376,15 @@ async def test_menu_create_new_instance(hass):
     assert result["options"] == {}
 
 
-async def test_menu_duplicate_instance(hass):
+@pytest.mark.parametrize("interval", [0, 30])
+async def test_menu_duplicate_instance(hass, interval):
     """Test duplicating an existing instance through the menu."""
     # Create an existing entry with custom options
-    source_options = {"min_brightness": 20, "max_brightness": 80}
+    source_options = {
+        "min_brightness": 20,
+        "max_brightness": 80,
+        CONF_INTERVAL: interval,
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="source",
@@ -381,5 +418,9 @@ async def test_menu_duplicate_instance(hass):
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "duplicated"
-    # Duplicated instance should have copied options
-    assert result["options"] == source_options
+    # Preserve valid options but don't save a new zero interval.
+    assert result["options"] == {
+        **source_options,
+        CONF_INTERVAL: interval or DEFAULT_INTERVAL,
+    }
+    assert entry.options[CONF_INTERVAL] == interval

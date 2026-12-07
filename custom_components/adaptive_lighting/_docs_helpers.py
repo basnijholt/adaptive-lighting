@@ -19,6 +19,7 @@ def _format_voluptuous_instance(instance: vol.All) -> str:
     coerce_type = None
     min_val = None
     max_val = None
+    min_op, max_op = ">=", "<="
 
     for validator in instance.validators:
         if isinstance(validator, vol.Coerce):
@@ -26,13 +27,15 @@ def _format_voluptuous_instance(instance: vol.All) -> str:
         elif isinstance(validator, vol.Clamp | vol.Range):
             min_val = validator.min
             max_val = validator.max
+            min_op = ">=" if getattr(validator, "min_included", True) else ">"
+            max_op = "<=" if getattr(validator, "max_included", True) else "<"
 
     if min_val is not None and max_val is not None:
         return f"`{coerce_type}` {min_val}-{max_val}"
     if min_val is not None:
-        return f"`{coerce_type} > {min_val}`"
+        return f"`{coerce_type} {min_op} {min_val}`"
     if max_val is not None:
-        return f"`{coerce_type} < {max_val}`"
+        return f"`{coerce_type} {max_op} {max_val}`"
     return f"`{coerce_type}`"
 
 

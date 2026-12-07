@@ -11,11 +11,13 @@ from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .const import (  # pylint: disable=unused-import
     BASIC_OPTIONS,
+    CONF_INTERVAL,
     CONF_LIGHTS,
     DOMAIN,
     EXTRA_VALIDATION,
     NONE_STR,
     VALIDATION_TUPLES,
+    validate_interval,
 )
 from .switch import validate
 
@@ -49,6 +51,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 entry = self.hass.config_entries.async_get_entry(entry_id)
                 if entry:
                     self.source_options = dict(entry.options)
+                    if (interval := self.source_options.get(CONF_INTERVAL)) is not None:
+                        self.source_options[CONF_INTERVAL] = validate_interval(
+                            interval,
+                            fallback_to_default=True,
+                        ).total_seconds()
             return await self.async_step_wait_for_name()
 
         entries = self._async_current_entries()
@@ -143,13 +150,18 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         """Handle options flow with collapsible sections."""
         conf = self.config_entry
         data = validate(conf)
-        form_data = {**conf.data, **conf.options}
         if conf.source == config_entries.SOURCE_IMPORT:
             return self.async_show_form(
                 step_id="init",
                 data_schema=None,
                 description_placeholders=OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS,
             )
+
+        form_data = {**conf.data, **conf.options}
+        # Prefill the effective interval rather than a rejected legacy value.
+        if (interval := data[CONF_INTERVAL]) is not None:
+            form_data[CONF_INTERVAL] = interval.total_seconds()
+
         errors: dict[str, str] = {}
         if user_input is not None:
             flat_input = self._flatten_section_input(user_input)

@@ -171,6 +171,7 @@ from .const import (
     TakeOverControlMode,
     change_switch_settings_schema,
     replace_none_str,
+    validate_interval,
 )
 from .hass_utils import (
     async_check_target_permissions,
@@ -636,7 +637,11 @@ def validate(
     data = {key: replace_none_str(value) for key, value in data.items()}
     for key, (validate_value, _) in EXTRA_VALIDATION.items():
         value = data.get(key)
-        if value is not None:
+        if value is None:
+            continue
+        if key == CONF_INTERVAL and config_entry is not None:
+            data[key] = validate_interval(value, fallback_to_default=True)
+        else:
             data[key] = validate_value(value)  # Fix the types of the inputs
     return data
 

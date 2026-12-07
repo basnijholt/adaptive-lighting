@@ -1,6 +1,7 @@
 """Tests for Adaptive Lighting integration."""
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -8,8 +9,10 @@ import voluptuous.error
 from homeassistant.components import adaptive_lighting
 from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    CONF_INTERVAL,
     CONF_LIGHTS,
     CONF_TURN_ON_LIGHTS,
+    DEFAULT_INTERVAL,
     DEFAULT_NAME,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
@@ -17,7 +20,7 @@ from homeassistant.components.adaptive_lighting.const import (
     UNDO_UPDATE_LISTENER,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
+from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry, service
@@ -52,6 +55,53 @@ async def test_setup_with_config(hass):
     assert adaptive_lighting.DOMAIN in hass.data
 
 
+@pytest.mark.parametrize("interval", [0, -1, 0.5, "00:00:00", {"milliseconds": 500}])
+async def test_yaml_rejects_short_interval(hass, caplog, interval):
+    """Do not import new YAML profiles with intervals below one second."""
+    domain = adaptive_lighting.DOMAIN
+    assert not await async_setup_component(
+        hass,
+        domain,
+        {domain: {CONF_INTERVAL: interval}},
+    )
+    assert "interval must be at least 1 second" in caplog.text
+    assert not hass.config_entries.async_entries(domain)
+
+
+@pytest.mark.parametrize(("saved_interval", "yaml_interval"), [(30, 0), (0, 0.5)])
+async def test_yaml_rejects_changed_short_interval(
+    hass,
+    caplog,
+    saved_interval,
+    yaml_interval,
+):
+    """An existing profile can keep its legacy interval, but not set a new one."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(
+        domain=domain,
+        source=SOURCE_IMPORT,
+        unique_id=DEFAULT_NAME,
+        data={CONF_NAME: DEFAULT_NAME, CONF_INTERVAL: saved_interval},
+    )
+    entry.add_to_hass(hass)
+
+    assert not await async_setup_component(
+        hass,
+        domain,
+        {domain: {CONF_INTERVAL: yaml_interval}},
+    )
+    assert "interval must be at least 1 second" in caplog.text
+    assert entry.data[CONF_INTERVAL] == saved_interval
+
+
+@pytest.mark.parametrize("interval", [1, "00:00:01", {"seconds": 1}])
+def test_yaml_accepts_minimum_interval(interval):
+    """Keep accepting HA time period formats at the one-second boundary."""
+    domain = adaptive_lighting.DOMAIN
+    config = adaptive_lighting.CONFIG_SCHEMA({domain: {CONF_INTERVAL: interval}})
+    assert config[domain][0][CONF_INTERVAL] == 1
+
+
 async def test_successful_config_entry(hass):
     """Test that Adaptive Lighting is configured successfully."""
     entry = MockConfigEntry(
@@ -65,6 +115,82 @@ async def test_successful_config_entry(hass):
     assert entry.state == ConfigEntryState.LOADED
 
     assert UNDO_UPDATE_LISTENER in hass.data[adaptive_lighting.DOMAIN][entry.entry_id]
+
+
+@pytest.mark.parametrize(
+    ("data", "options"),
+    [
+        pytest.param({}, {CONF_INTERVAL: 0}, id="ui-options"),
+        pytest.param({CONF_INTERVAL: 0}, {}, id="ui-data"),
+    ],
+)
+async def test_legacy_zero_interval_uses_default_cadence(hass, data, options):
+    """Load saved zero intervals without registering half-second recurring updates."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(
+        domain=domain,
+        unique_id=DEFAULT_NAME,
+        data={CONF_NAME: DEFAULT_NAME, **data},
+        options=options,
+    )
+    entry.add_to_hass(hass)
+    switch_module = "homeassistant.components.adaptive_lighting.switch"
+    with (
+        patch(
+            f"{switch_module}.AdaptiveSwitch._stagger_offset",
+            return_value=timedelta(),
+        ),
+        patch(f"{switch_module}.async_track_time_interval") as track_interval,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state == ConfigEntryState.LOADED
+    track_interval.assert_called_once()
+    assert track_interval.call_args.kwargs["interval"] == timedelta(
+        seconds=DEFAULT_INTERVAL + 0.5,
+    )
+
+
+@pytest.mark.parametrize("source", [SOURCE_IMPORT, SOURCE_USER])
+async def test_legacy_zero_interval_yaml_startup(hass, caplog, source):
+    """Keep loading unchanged legacy YAML without overwriting its saved value."""
+    domain = adaptive_lighting.DOMAIN
+    # An import can update a same-name UI entry's data without changing its source.
+    legacy = MockConfigEntry(
+        domain=domain,
+        source=source,
+        unique_id=DEFAULT_NAME,
+        data={CONF_NAME: DEFAULT_NAME, CONF_INTERVAL: 0},
+    )
+    legacy.add_to_hass(hass)
+    ui = MockConfigEntry(
+        domain=domain,
+        source=SOURCE_USER,
+        unique_id="ui",
+        data={CONF_NAME: "ui"},
+    )
+    ui.add_to_hass(hass)
+    config = {
+        domain: [{CONF_INTERVAL: "00:00:00"}, {CONF_NAME: "sibling", CONF_INTERVAL: 1}],
+    }
+
+    assert await async_setup_component(hass, domain, config)
+    await hass.async_block_till_done()
+
+    entries = {
+        entry.unique_id: entry for entry in hass.config_entries.async_entries(domain)
+    }
+    assert entries.keys() == {DEFAULT_NAME, "sibling", "ui"}
+    assert entries[DEFAULT_NAME] is legacy
+    assert entries["ui"] is ui
+    assert all(entry.state == ConfigEntryState.LOADED for entry in entries.values())
+    assert legacy.data[CONF_INTERVAL] == 0
+    assert hass.data[domain][legacy.entry_id][SWITCH_DOMAIN]._interval == timedelta(
+        seconds=DEFAULT_INTERVAL,
+    )
+    assert entries["sibling"].data[CONF_INTERVAL] == 1
+    assert f"'{DEFAULT_NAME}' has YAML interval 0" in caplog.text
 
 
 async def test_unload_entry(hass):
