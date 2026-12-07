@@ -56,15 +56,19 @@ def _transform_readme_links(content: str, *, page: str = "") -> str:
 
     assets = posixpath.relpath("assets", posixpath.dirname(page))
 
+    # HACS keeps the absolute <img> fallback when it drops the <picture> sources.
+    raw_assets = "https://raw.githubusercontent.com/basnijholt/adaptive-lighting/main/docs/assets/"
+    asset_prefix = rf"(?:docs/assets/|{re.escape(raw_assets)}(?=graphs/))"
+
     def rewrite_asset_attribute(match: re.Match[str]) -> str:
         attribute, quote, urls = match.groups()
-        urls = re.sub(r"(^|,\s*)docs/assets/", rf"\g<1>{assets}/", urls)
+        urls = re.sub(rf"(^|,\s*){asset_prefix}", rf"\g<1>{assets}/", urls)
         return f"{attribute}{quote}{urls}{quote}"
 
     return re.sub(
         r"""(\s(?:src|srcset)=)(["'])(.*?)\2""",
         rewrite_asset_attribute,
-        content.replace("](docs/assets/", f"]({assets}/"),
+        re.sub(rf"\]\({asset_prefix}", f"]({assets}/", content),
     )
 
 

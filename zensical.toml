@@ -6,7 +6,7 @@ site_name = "Adaptive Lighting"
 site_description = "Automatically adjust brightness and color of lights based on the sun position"
 site_author = "Bas Nijholt"
 site_url = "https://adaptive-lighting.nijho.lt/"
-extra_css = ["assets/stylesheets/extra.css"]
+extra_css = ["stylesheets/graphs.css"]
 extra_javascript = ["assets/javascripts/graph-theme.js"]
 copyright = "Copyright &copy; 2020-2026 Bas Nijholt"
 
