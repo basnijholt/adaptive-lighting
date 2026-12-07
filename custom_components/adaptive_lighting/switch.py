@@ -953,6 +953,8 @@ def _attributes_have_changed(
 class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     """Representation of a Adaptive Lighting switch."""
 
+    _unrecorded_attributes = frozenset({"configuration", "sun_position"})
+
     _attr_has_entity_name = True
 
     def __init__(
