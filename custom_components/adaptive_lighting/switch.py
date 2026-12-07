@@ -2585,6 +2585,7 @@ class AdaptiveLightingManager:
                 for key in (ATTR_BRIGHTNESS, ATTR_TRANSITION)
                 if key in params
             }
+            # Don't make other lights or their follow-up tasks wait for a driver.
             for kelvin, group in clamped_targets.items():
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -2594,7 +2595,7 @@ class AdaptiveLightingManager:
                         ATTR_ENTITY_ID: group,
                         ATTR_COLOR_TEMP_KELVIN: kelvin,
                     },
-                    blocking=True,
+                    blocking=False,
                     context=clamped_context,
                 )
 

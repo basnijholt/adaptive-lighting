@@ -160,6 +160,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers import target as target_helper
 from homeassistant.helpers.entity_platform import async_get_platforms
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.setup import async_setup_component
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
@@ -7445,6 +7446,65 @@ async def test_multi_light_intercept_detects_kelvin_changes(
         LightControlAttributes.COLOR
     )
     assert narrow.color_temp_kelvin == changed
+
+
+async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
+    """A slow Kelvin outlier must not hold up other lights in a bare turn-on."""
+    _, _, shared, slow, fast = await setup_lights(hass, with_group=True)
+    targets = [shared.entity_id, slow.entity_id, fast.entity_id]
+    # The first entity supplies the shared target; the next two clamp it differently.
+    for light, minimum in ((shared, 2000), (slow, 3100), (fast, 3500)):
+        light._attr_min_color_temp_kelvin = minimum
+        light.async_write_ha_state()
+
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: targets,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_COLOR_TEMP: 2500,
+            CONF_MAX_COLOR_TEMP: 2500,
+        },
+    )
+    slow_started = asyncio.Event()
+    release_slow = asyncio.Event()
+    peers_on = asyncio.Event()
+    turn_on_slow = slow.async_turn_on
+
+    async def blocked_turn_on(**kwargs):
+        slow_started.set()
+        await release_slow.wait()
+        await turn_on_slow(**kwargs)
+
+    @callback
+    def track_peers(_event):
+        if all(
+            hass.states.get(light.entity_id).state == STATE_ON
+            for light in (fast, shared)
+        ):
+            peers_on.set()
+
+    unsubscribe = async_track_state_change_event(
+        hass,
+        [fast.entity_id, shared.entity_id],
+        track_peers,
+    )
+    with patch.object(slow, "async_turn_on", side_effect=blocked_turn_on):
+        turning_on = asyncio.create_task(_call_light(hass, SERVICE_TURN_ON, targets))
+        try:
+            async with asyncio.timeout(2):
+                await slow_started.wait()
+                await peers_on.wait()
+            assert hass.states.get(slow.entity_id).state == STATE_OFF
+            assert fast.color_temp_kelvin == 3500
+            assert shared.color_temp_kelvin == 2500
+        finally:
+            unsubscribe()
+            release_slow.set()
+            await turning_on
+            await hass.async_block_till_done()
 
 
 async def test_multi_light_intercept_records_supported_targets(hass):
