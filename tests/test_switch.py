@@ -1128,8 +1128,13 @@ async def test_reload_keeps_physical_change_detection(hass, cleanup, freezer, mo
     assert light.brightness == 35
 
 
-async def test_options_reload_disabling_takeover_keeps_only_shared_pause(hass):
-    """Disabling takeover releases exclusive lights without undoing shared control."""
+@pytest.mark.parametrize(
+    "sibling_takeover",
+    [True, False],
+    ids=["sibling-takeover", "last-takeover"],
+)
+async def test_options_reload_disabling_takeover(hass, sibling_takeover):
+    """Release a pause only if no other profile has takeover enabled for the light."""
     await setup_lights(hass)
     settings = {
         CONF_INITIAL_TRANSITION: 0,
@@ -1143,7 +1148,12 @@ async def test_options_reload_disabling_takeover_keeps_only_shared_pause(hass):
     )
     _, sibling = await setup_switch(
         hass,
-        {**settings, CONF_NAME: "sibling", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+        {
+            **settings,
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [ENTITY_LIGHT_2],
+            CONF_TAKE_OVER_CONTROL: sibling_takeover,
+        },
     )
     for light in (ENTITY_LIGHT_1, ENTITY_LIGHT_2):
         await hass.services.async_call(
@@ -1166,12 +1176,16 @@ async def test_options_reload_disabling_takeover_keeps_only_shared_pause(hass):
 
     reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
     assert reloaded is not switch
+    expected_manual = [ENTITY_LIGHT_2] if sibling_takeover else []
     for profile in (reloaded, sibling):
-        assert profile.extra_state_attributes["manual_control_brightness"] == [
-            ENTITY_LIGHT_2,
-        ]
+        assert (
+            profile.extra_state_attributes["manual_control_brightness"]
+            == expected_manual
+        )
     assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 128
-    assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == 77
+    assert hass.states.get(ENTITY_LIGHT_2).attributes[ATTR_BRIGHTNESS] == (
+        77 if sibling_takeover else 128
+    )
 
 
 @pytest.mark.parametrize(("old_delay", "new_delay"), [(60, 60), (60, 0), (0, 0)])

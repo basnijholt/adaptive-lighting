@@ -1140,10 +1140,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             and previous._take_over_control
             and not self._take_over_control
         ):
-            # Keep shared overrides: another profile may still rely on them.
+            # Keep the pause only where another profile still enables takeover.
             retained = set(self.lights).intersection(previous.lights)
             self.manager.reset(
-                *self.manager.unowned_lights(retained, exclude_entry_id=entry_id),
+                *self.manager.unowned_lights(
+                    retained,
+                    exclude_entry_id=entry_id,
+                    owner_filter=lambda owner: owner._take_over_control,
+                ),
             )
         if self.hass.is_running:
             await self._setup_listeners()
@@ -1202,7 +1206,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             for light in self.manager.unowned_lights(
                 candidates,
                 exclude_entry_id=self._config_entry.entry_id,
-                autoreset_only=True,
+                owner_filter=lambda owner: bool(owner._auto_reset_manual_control_time),
             ):
                 times.pop(light, None)
                 if timer := timers.pop(light, None):
@@ -2967,16 +2971,16 @@ class AdaptiveLightingManager:
         lights: Iterable[str],
         *,
         exclude_entry_id: str | None = None,
-        autoreset_only: bool = False,
+        owner_filter: Callable[[AdaptiveSwitch], bool] | None = None,
     ) -> set[str]:
-        """Find lights without another owner, including owners between unload and setup."""
+        """Find lights without a matching owner, including owners still reloading."""
         unowned = set(lights)
         for switch in chain(
             _loaded_switches(self.hass),
             self.departing_switches.values(),
         ):
             if switch._config_entry.entry_id == exclude_entry_id or (
-                autoreset_only and not switch._auto_reset_manual_control_time
+                owner_filter is not None and not owner_filter(switch)
             ):
                 continue
             unowned.difference_update(
