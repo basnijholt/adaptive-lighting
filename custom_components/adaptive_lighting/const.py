@@ -40,7 +40,11 @@ CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES = (
     False,
 )
 DOCS[CONF_DETECT_NON_HA_CHANGES] = (
-    "Detects and halts adaptations for non-`light.turn_on` state changes. "
+    "Adapts lights turned on outside Home Assistant (e.g., via a physical switch, "
+    "vendor app, Siri, or Google Assistant), unless "
+    "`manual_control_on_external_turn_on` is enabled. When an already-on light "
+    "is changed outside Home Assistant, marks it as manually controlled and "
+    "pauses adaptation. "
     "Needs `take_over_control` enabled. 🕵️ "
     "Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result "
     "in lights turning on unexpectedly. "
@@ -269,8 +273,8 @@ CONF_ADAPT_UNTIL_SLEEP, DEFAULT_ADAPT_UNTIL_SLEEP = (
     False,
 )
 DOCS[CONF_ADAPT_UNTIL_SLEEP] = (
-    "When enabled, Adaptive Lighting will treat sleep settings as the minimum, "
-    "transitioning to these values after sunset. 🌙"
+    "Blend nighttime color toward the configured sleep color at solar midnight. "
+    "Does not change the unscaled brightness curve. Forces the `sleep` intensity floor. 🌙"
 )
 
 CONF_INTENSITY_FLOOR, DEFAULT_INTENSITY_FLOOR = "intensity_floor", "sleep"

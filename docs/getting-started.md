@@ -85,14 +85,14 @@ adaptive_lighting:
 
 ## Verifying Installation
 
-After configuration, you should see new switches in Home Assistant:
+A new profile named `Main Lights` typically creates these switches in Home Assistant:
 
 - `switch.adaptive_lighting_main_lights`
-- `switch.adaptive_lighting_sleep_mode_main_lights`
-- `switch.adaptive_lighting_adapt_brightness_main_lights`
-- `switch.adaptive_lighting_adapt_color_main_lights`
+- `switch.adaptive_lighting_main_lights_sleep_mode`
+- `switch.adaptive_lighting_main_lights_adapt_brightness`
+- `switch.adaptive_lighting_main_lights_adapt_color`
 
-Turn on `switch.adaptive_lighting_main_lights` to start adapting your lights!
+Older profiles may use different entity IDs. Turn on your profile’s main Adaptive Lighting switch, then turn on one of its lights to see it adapt.
 
 ## Next Steps
 
