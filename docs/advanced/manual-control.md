@@ -118,7 +118,7 @@ adaptive_lighting:
 
 ### adapt_only_on_bare_turn_on
 
-When enabled, Adaptive Lighting only adapts lights when `light.turn_on` is called without specifying brightness or color. This is useful when you want scenes to work without interference.
+When enabled, brightness or color specified in `light.turn_on` is marked as manually controlled only if that adaptation is enabled on the profile. This preserves values set by scenes; with `pause_changed`, other enabled attributes can still adapt. For example, if **Adapt Brightness** is off, a turn-on that specifies only brightness won't pause color adaptation.
 
 ```yaml
 adaptive_lighting:

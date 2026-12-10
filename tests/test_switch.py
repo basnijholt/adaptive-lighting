@@ -2405,10 +2405,47 @@ async def test_shared_profiles_track_manual_brightness(
             color_temp_kelvin=3000,
         )
         await hass.async_block_till_done()
-        assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
-            LightControlAttributes.ALL,
-        ]
+        assert len(events) == 2
+        assert {
+            event.data[SWITCH_DOMAIN]: event.data[CONF_MANUAL_CONTROL]
+            for event in events
+        } == {
+            profiles["brightness"].entity_id: LightControlAttributes.BRIGHTNESS,
+            profiles["color"].entity_id: LightControlAttributes.COLOR,
+        }
     remove_events()
+
+
+async def test_shared_brightness_change_notifies_each_eligible_profile(hass):
+    """Two brightness profiles see the event, but shared tracking is updated once."""
+    switch, (light, *_) = await setup_lights_and_switch(hass)
+    _, sibling = await setup_switch(
+        hass,
+        {CONF_NAME: "sibling", CONF_LIGHTS: [light.entity_id]},
+    )
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    manager = switch.manager
+    with patch.object(
+        manager,
+        "add_manual_control_attributes",
+        wraps=manager.add_manual_control_attributes,
+    ) as add_manual:
+        await _call_light(hass, SERVICE_TURN_ON, light.entity_id, brightness=77)
+        await hass.async_block_till_done()
+    add_manual.assert_called_once_with(
+        light.entity_id,
+        LightControlAttributes.BRIGHTNESS,
+    )
+    assert len(events) == 2
+    assert {event.data[SWITCH_DOMAIN] for event in events} == {
+        switch.entity_id,
+        sibling.entity_id,
+    }
+    assert all(
+        event.data[CONF_MANUAL_CONTROL] == LightControlAttributes.BRIGHTNESS
+        for event in events
+    )
 
 
 @pytest.mark.parametrize("disabled_axis", ["brightness", "color"])
@@ -2540,6 +2577,32 @@ async def test_reenabling_adaptation_keeps_sibling_brightness_baseline(hass):
         blocking=True,
     )
     assert sibling.manager.last_service_data[light.entity_id][ATTR_BRIGHTNESS] == 128
+
+
+async def test_reenable_brightness_preserves_manual_timeout(hass, freezer, cleanup):
+    """Re-enabling brightness keeps the baseline of its existing manual pause."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {CONF_AUTORESET_CONTROL: 3600},
+    )
+    eid = light.entity_id
+    await _call_light(hass, SERVICE_TURN_ON, eid, brightness=77)
+    await hass.async_block_till_done()
+    manager = switch.manager
+    timer = manager.auto_reset_manual_control_timers[eid]
+    await switch.adapt_brightness_switch.async_turn_off()
+    freezer.tick(90)
+    assert timer.remaining_time() == 3510
+
+    await switch.adapt_brightness_switch.async_turn_on()
+    set_light_brightness(light, 200)
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert (
+        manager.get_manual_control_attributes(eid) == LightControlAttributes.BRIGHTNESS
+    )
+    assert timer.remaining_time() == 3600
 
 
 async def test_manual_control_state_ignores_incomplete_entries(hass):
@@ -7281,6 +7344,88 @@ async def test_turn_on_preserves_ignored_brightness(hass, intercept, bare_only):
     )
 
 
+async def test_non_bare_turn_on_preserves_scene_with_unmatched_context(hass):
+    """Protect explicit scene brightness even when the device loses the call context."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_INTERCEPT: True,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+        all_lights=True,
+    )
+    device_context = Context()
+    turn_on = light.async_turn_on
+
+    async def report_with_new_context(**params):
+        if params.get(ATTR_BRIGHTNESS) == 77:
+            light.async_set_context(device_context)
+        await turn_on(**params)
+
+    with patch.object(light, "async_turn_on", side_effect=report_with_new_context):
+        await _call_light(hass, SERVICE_TURN_ON, light.entity_id, brightness=77)
+        await hass.async_block_till_done()
+
+    manager = switch.manager
+    assert manager.off_to_on_event[light.entity_id].context == device_context
+    assert (
+        manager.get_manual_control_attributes(light.entity_id)
+        == LightControlAttributes.BRIGHTNESS
+    )
+    assert light.brightness == 77
+    assert light.color_temp_kelvin == pytest.approx(4000, abs=25)
+
+
+@pytest.mark.parametrize(
+    ("brightness_args", "expected_brightness", "brightness_enabled"),
+    [
+        ({"brightness": 77}, 77, False),
+        ({"brightness_step": 77}, 77, False),
+        ({"brightness_step_pct": 20}, 51, True),
+    ],
+)
+async def test_intercepted_color_target_tracks_first_physical_change(
+    hass,
+    brightness_args,
+    expected_brightness,
+    brightness_enabled,
+):
+    """Only the injected, non-conflicting color target seeds the baseline."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_INTERCEPT: True,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: not brightness_enabled,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+        all_lights=True,
+    )
+    if not brightness_enabled:
+        await switch.adapt_brightness_switch.async_turn_off()
+    eid = light.entity_id
+    await _call_light(hass, SERVICE_TURN_ON, eid, **brightness_args)
+    await hass.async_block_till_done()
+    assert light.brightness == expected_brightness
+    manager = switch.manager
+    baseline = manager.last_service_data[eid]
+    assert baseline[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert ATTR_BRIGHTNESS not in baseline
+
+    await light.async_turn_on(color_temp_kelvin=3000)
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert manager.get_manual_control_attributes(eid) == LightControlAttributes.COLOR
+
+
 @pytest.mark.parametrize("second_profile_adapts_brightness", [False, True])
 async def test_multi_profile_non_bare_turn_on(hass, second_profile_adapts_brightness):
     """Keep caller brightness on both profiles, including when forwarding the call."""
@@ -7329,6 +7474,10 @@ async def test_multi_profile_non_bare_turn_on(hass, second_profile_adapts_bright
         assert states[LightControlAttributes.BRIGHTNESS][ATTR_BRIGHTNESS] == 77
     else:
         assert not manager.get_manual_control_attributes(scene)
+        assert (
+            manager.off_to_on_event[scene].context
+            == manager.off_to_on_event[color_only].context
+        )
 
 
 @pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
@@ -7831,6 +7980,40 @@ async def test_multi_light_intercept_adapts_every_member(
         assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
+async def test_multi_light_turn_on_preserves_partial_pause(hass):
+    """Do not send a shared full payload to a light whose brightness is paused."""
+    first, paused = (await setup_lights(hass))[:2]
+    targets = [first.entity_id, paused.entity_id]
+    await _call_light(hass, SERVICE_TURN_OFF, targets)
+    set_light_brightness(paused, 77)
+    paused.async_write_ha_state()
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: targets,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+    )
+    switch.manager.set_manual_control_attributes(
+        paused.entity_id,
+        LightControlAttributes.BRIGHTNESS,
+    )
+
+    await _call_light(hass, SERVICE_TURN_ON, targets)
+    await hass.async_block_till_done()
+    assert first.brightness == 128
+    assert paused.brightness == 77
+    assert first.color_temp_kelvin == pytest.approx(4000, abs=25)
+    assert paused.color_temp_kelvin == pytest.approx(4000, abs=25)
+
+
 @pytest.mark.parametrize("manual_change", [False, True], ids=["untouched", "blue"])
 async def test_multi_light_intercept_detects_converted_color_changes(
     hass,
@@ -7883,6 +8066,7 @@ async def test_multi_light_intercept_detects_converted_color_changes(
 
 
 @pytest.mark.parametrize("driver_clamps", [False, True], ids=["optimistic", "clamping"])
+@pytest.mark.parametrize("brightness_step", [False, True], ids=["bare", "step"])
 @pytest.mark.parametrize(
     ("service", "requested", "limit"),
     [(SERVICE_TURN_ON, 2500, 3125), (SERVICE_TOGGLE, 5000, 4000)],
@@ -7893,6 +8077,7 @@ async def test_multi_light_intercept_detects_kelvin_changes(
     requested,
     limit,
     driver_clamps,
+    brightness_step,
 ):
     """Both drivers start at the same limit without claiming manual control."""
     lights = await setup_lights(hass, with_group=True)
@@ -7925,6 +8110,8 @@ async def test_multi_light_intercept_detects_kelvin_changes(
             "force_rgb_color": False,
         },
     )
+    if brightness_step:
+        await switch.adapt_brightness_switch.async_turn_off()
     turn_on = narrow.async_turn_on
 
     async def turn_on_with_clamp(**kwargs):
@@ -7941,12 +8128,15 @@ async def test_multi_light_intercept_detects_kelvin_changes(
         else contextlib.nullcontext()
     )
     with driver:
-        await _call_light(hass, service, switch.lights)
+        caller_params = {"brightness_step": 77} if brightness_step else {}
+        await _call_light(hass, service, switch.lights, **caller_params)
         await asyncio.gather(*switch.manager.adaptation_tasks)
         await hass.async_block_till_done()
 
     assert wide.color_temp_kelvin == requested
     initial_narrow_temp = narrow.color_temp_kelvin
+    expected_brightness = 77 if brightness_step else 128
+    assert wide.brightness == narrow.brightness == expected_brightness
 
     manager = switch.manager
     with patch(UPDATE_ENTITY) as update_entity:
