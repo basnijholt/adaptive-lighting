@@ -82,6 +82,8 @@ Each profile creates four switches and an optional intensity dial. For a new pro
 | `number.adaptive_lighting_living_room_intensity` | Scales the adaptive range toward a configurable floor; disabled by default. |
 
 Older profiles may still have child IDs such as `switch.adaptive_lighting_sleep_mode_living_room`.
+
+On your profile's device, turn off **Adapt Brightness** for color-only adaptation, or turn off **Adapt Color** for brightness-only adaptation. The profile stops adjusting and ignores manual changes to the disabled attribute. The brightness and color limits only set a range when that adaptation is on.
 <!-- SECTION:features:END -->
 
 ## :rocket: Installation & Quick Start
@@ -269,6 +271,8 @@ Percentages for `tanh` are positions **within the range** from `min_brightness` 
 ### :control_knobs: Regain Manual Control
 
 With `take_over_control` enabled, Adaptive Lighting can pause adaptation when you or an automation changes a light. Turn the light off and back on or call [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control) with `manual_control: false` to resume. Set `autoreset_control_seconds` if you want it to resume after a timeout.
+
+Turn off **Adapt Brightness** or **Adapt Color** on the profile's device to stop adapting and ignore manual changes to that attribute. For example, with **Adapt Brightness** off, manually dimming a light won't pause color adaptation, even in `pause_all` mode.
 
 With `take_over_control` on, enabling `detect_non_ha_changes` does two things:
 

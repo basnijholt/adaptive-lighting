@@ -893,7 +893,7 @@ async def test_manual_control(
     assert not manual_control[ENTITY_LIGHT_1]
     await switch.adapt_brightness_switch.async_turn_off()
     await turn_light(True, brightness=increased_brightness())
-    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.BRIGHTNESS
+    assert not manual_control[ENTITY_LIGHT_1]
     mired_range = (light.min_color_temp_kelvin, light.max_color_temp_kelvin)
     kelvin_range = (
         color_temperature_mired_to_kelvin(mired_range[1]),
@@ -904,7 +904,7 @@ async def test_manual_control(
         True,
         color_temp_kelvin=(light._attr_color_temp + 100) % ptp_kelvin,
     )
-    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.COLOR
     await switch.adapt_brightness_switch.async_turn_on()  # turn on again
 
     # Check that when 'adapt_color' is off, changing the color
@@ -915,9 +915,9 @@ async def test_manual_control(
     assert not manual_control[ENTITY_LIGHT_1]
     await switch.adapt_color_switch.async_turn_off()
     await turn_light(True, color_temp_kelvin=increased_color_temp())
-    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.COLOR
+    assert not manual_control[ENTITY_LIGHT_1]
     await turn_light(True, brightness=increased_brightness())
-    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.BRIGHTNESS
 
     # Check that when 'adapt_color' adapt_brightness are both off
     # nothing marks it as manually controlled
@@ -933,7 +933,7 @@ async def test_manual_control(
         color_temp_kelvin=increased_color_temp(),
         brightness=increased_brightness(),
     )
-    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+    assert not manual_control[ENTITY_LIGHT_1]
     # Turn switches on again
     await switch.adapt_color_switch.async_turn_on()
     await switch.adapt_brightness_switch.async_turn_on()
@@ -2268,7 +2268,7 @@ async def test_manual_control_state_updates_shared_switches(hass):
             TakeOverControlMode.PAUSE_CHANGED,
             77,
             1,
-            ["brightness", "color"],
+            ["brightness"],
         ),
         (
             True,
@@ -2276,10 +2276,10 @@ async def test_manual_control_state_updates_shared_switches(hass):
             True,
             TakeOverControlMode.PAUSE_ALL,
             77,
-            0,
-            ["brightness", "color"],
+            1,
+            ["brightness"],
         ),
-        (False, True, True, TakeOverControlMode.PAUSE_CHANGED, 77, 1, ["color"]),
+        (False, True, True, TakeOverControlMode.PAUSE_CHANGED, 128, 1, []),
         (True, False, True, TakeOverControlMode.PAUSE_CHANGED, 77, 1, ["brightness"]),
         (False, False, True, TakeOverControlMode.PAUSE_CHANGED, 128, 1, []),
         (False, True, False, TakeOverControlMode.PAUSE_CHANGED, 128, 0, []),
@@ -2360,7 +2360,6 @@ async def test_shared_profiles_track_manual_brightness(
             await switch._async_update_at_interval_action()
     await hass.async_block_till_done()
     remove_calls()
-    remove_events()
 
     light_calls = [
         event.data["service_data"]
@@ -2379,10 +2378,9 @@ async def test_shared_profiles_track_manual_brightness(
         hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS]
         == expected_brightness
     )
-    # Independent profiles may publish their events in either order.
-    assert sorted(event.data[SWITCH_DOMAIN] for event in events) == sorted(
+    assert [event.data[SWITCH_DOMAIN] for event in events] == [
         profiles[name].entity_id for name in event_profiles
-    )
+    ]
     assert all(event.context == context for event in events)
     assert all(
         event.data[CONF_MANUAL_CONTROL] == LightControlAttributes.BRIGHTNESS
@@ -2396,6 +2394,152 @@ async def test_shared_profiles_track_manual_brightness(
             [ENTITY_LIGHT_1] if event_profiles else []
         )
         assert attrs["manual_control_color"] == []
+
+    if brightness_takeover and color_takeover and color_enabled:
+        events.clear()
+        await _call_light(
+            hass,
+            SERVICE_TURN_ON,
+            ENTITY_LIGHT_1,
+            brightness=80,
+            color_temp_kelvin=3000,
+        )
+        await hass.async_block_till_done()
+        assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
+            LightControlAttributes.ALL,
+        ]
+    remove_events()
+
+
+@pytest.mark.parametrize("disabled_axis", ["brightness", "color"])
+async def test_pause_all_ignores_manual_flag_for_disabled_axis(hass, disabled_axis):
+    """An explicit flag remains visible, but cannot pause the enabled axis."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_ALL},
+    )
+    await getattr(switch, f"adapt_{disabled_axis}_switch").async_turn_off()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_MANUAL_CONTROL,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_LIGHTS: [light.entity_id],
+            CONF_MANUAL_CONTROL: disabled_axis,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    manual_lights = switch.extra_state_attributes[f"manual_control_{disabled_axis}"]
+    assert manual_lights == [light.entity_id]
+    enabled = LightControlAttributes.ALL ^ LightControlAttributes[disabled_axis.upper()]
+    assert (
+        switch.manager.get_adaption_control_attributes(switch, light.entity_id)
+        == enabled
+    )
+
+
+async def test_ignored_brightness_neither_pauses_nor_renews(hass, freezer, cleanup):
+    """A disabled-axis command is not a manual change or a timer keepalive."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_ALL,
+            CONF_AUTORESET_CONTROL: 3600,
+            CONF_DETECT_NON_HA_CHANGES: False,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+    )
+    await switch.adapt_brightness_switch.async_turn_off()
+    eid = light.entity_id
+    manager = switch.manager
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    await light.async_turn_on(color_temp_kelvin=2600)
+    light.async_write_ha_state()
+    await _call_light(hass, SERVICE_TURN_ON, eid, brightness=77)
+    await hass.async_block_till_done()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert light.brightness == 77
+    assert light.color_temp_kelvin == pytest.approx(4000, abs=25)
+    assert not manager.get_manual_control_attributes(eid)
+    assert eid not in manager.auto_reset_manual_control_timers
+    assert eid not in manager.last_manual_control_state
+    assert eid not in manager.pending_manual_control_state
+    assert not events
+
+    await _call_light(hass, SERVICE_TURN_ON, eid, color_temp_kelvin=3000)
+    await hass.async_block_till_done()
+    timer = manager.auto_reset_manual_control_timers[eid]
+    task = timer.task
+    freezer.tick(30)
+    await _call_light(hass, SERVICE_TURN_ON, eid, brightness=99)
+    await hass.async_block_till_done()
+    assert timer.task is task
+    assert manager.get_manual_control_attributes(eid) == LightControlAttributes.COLOR
+    assert len(events) == 1
+
+
+async def test_physical_brightness_changes_ignored_until_axis_is_reenabled(hass):
+    """Resume brightness without comparing it to pre-disable targets."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+    )
+    manager = switch.manager
+    eid = light.entity_id
+    assert manager.last_service_data[eid][ATTR_BRIGHTNESS] == 128
+    await switch.adapt_brightness_switch.async_turn_off()
+    set_light_brightness(light, 77)
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert not manager.get_manual_control_attributes(eid)
+    assert light.brightness == 77
+
+    await light.async_turn_on(color_temp_kelvin=3000)
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert manager.get_manual_control_attributes(eid) == LightControlAttributes.COLOR
+
+    await switch.adapt_brightness_switch.async_turn_on()
+    assert manager.last_service_data[eid][ATTR_COLOR_TEMP_KELVIN] == 4000
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert manager.get_manual_control_attributes(eid) == LightControlAttributes.COLOR
+    assert light.brightness == 128
+
+
+async def test_reenabling_adaptation_keeps_sibling_brightness_baseline(hass):
+    """Do not discard an axis a sibling kept adapting while it was off here."""
+    switch, (light, *_) = await setup_lights_and_switch(hass)
+    await switch.adapt_brightness_switch.async_turn_off()
+    _, sibling = await setup_switch(
+        hass,
+        {
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [light.entity_id],
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: switch.adapt_brightness_switch.entity_id},
+        blocking=True,
+    )
+    assert sibling.manager.last_service_data[light.entity_id][ATTR_BRIGHTNESS] == 128
 
 
 async def test_manual_control_state_ignores_incomplete_entries(hass):
@@ -6906,14 +7050,17 @@ async def test_manual_control_on_external_turn_on_allows_tracked_service_call(
     (
         "manual_control_on_external_turn_on",
         "detect_non_ha_changes",
+        "enabled",
         "expected_manual_control",
         "expected_adaptation",
     ),
     [
-        (True, True, LightControlAttributes.ALL, False),
-        (True, False, LightControlAttributes.ALL, False),
-        (False, True, LightControlAttributes.NONE, True),
-        (False, False, LightControlAttributes.ALL, False),
+        (True, True, LightControlAttributes.ALL, LightControlAttributes.ALL, False),
+        (True, False, LightControlAttributes.ALL, LightControlAttributes.ALL, False),
+        (True, True, LightControlAttributes.COLOR, LightControlAttributes.COLOR, False),
+        (True, True, LightControlAttributes.NONE, LightControlAttributes.NONE, False),
+        (False, True, LightControlAttributes.ALL, LightControlAttributes.NONE, True),
+        (False, False, LightControlAttributes.ALL, LightControlAttributes.ALL, False),
     ],
 )
 async def test_manual_control_on_external_turn_on_external_state_change(
@@ -6922,6 +7069,7 @@ async def test_manual_control_on_external_turn_on_external_state_change(
     intercept,
     manual_control_on_external_turn_on,
     detect_non_ha_changes,
+    enabled,
     expected_manual_control,
     expected_adaptation,
 ):
@@ -6936,6 +7084,12 @@ async def test_manual_control_on_external_turn_on_external_state_change(
             CONF_MAX_BRIGHTNESS: 50,
         },
     )
+    if LightControlAttributes.BRIGHTNESS not in enabled:
+        await switch.adapt_brightness_switch.async_turn_off()
+    if LightControlAttributes.COLOR not in enabled:
+        await switch.adapt_color_switch.async_turn_off()
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
     external_attributes = dict(hass.states.get(ENTITY_LIGHT_1).attributes)
     external_attributes[ATTR_BRIGHTNESS] = 200
     hass.states.async_set(
@@ -6956,6 +7110,7 @@ async def test_manual_control_on_external_turn_on_external_state_change(
     )
     await hass.async_block_till_done()
 
+    assert not events
     assert (
         switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
         == expected_manual_control
@@ -7089,6 +7244,91 @@ async def test_adapt_only_on_bare_turn_on_respects_pause_changed_mode(hass, inte
         f"With take_over_control_mode=PAUSE_CHANGED and only brightness marked "
         f"as manually controlled, color_temp should still be adapted."
     )
+
+
+@pytest.mark.parametrize("intercept", [False, True])
+@pytest.mark.parametrize("bare_only", [False, True])
+async def test_turn_on_preserves_ignored_brightness(hass, intercept, bare_only):
+    """Brightness alone does not make a turn-on non-bare for a color-only profile."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_INTERCEPT: intercept,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: bare_only,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+        all_lights=True,
+    )
+    await switch.adapt_brightness_switch.async_turn_off()
+    eid = light.entity_id
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+    await _call_light(hass, SERVICE_TURN_ON, eid, brightness=77)
+    await hass.async_block_till_done()
+
+    assert light.brightness == 77
+    assert light.color_temp_kelvin == pytest.approx(4000, abs=25)
+    assert not switch.manager.get_manual_control_attributes(eid)
+    assert not events
+    assert (
+        switch.manager.is_proactively_adapting(
+            switch.manager.turn_on_event[eid].context.id,
+            eid,
+        )
+        == intercept
+    )
+
+
+@pytest.mark.parametrize("second_profile_adapts_brightness", [False, True])
+async def test_multi_profile_non_bare_turn_on(hass, second_profile_adapts_brightness):
+    """Keep caller brightness on both profiles, including when forwarding the call."""
+    await setup_lights(hass)
+    color_only, scene = ENTITY_LIGHT_1, ENTITY_LIGHT_2
+    profiles = []
+    for name, eid in (("color", color_only), ("scene", scene)):
+        _, switch = await setup_switch(
+            hass,
+            {
+                CONF_NAME: name,
+                CONF_LIGHTS: [eid],
+                CONF_INTERCEPT: True,
+                CONF_MULTI_LIGHT_INTERCEPT: True,
+                CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True,
+                CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+                CONF_MIN_COLOR_TEMP: 4000,
+                CONF_MAX_COLOR_TEMP: 4000,
+            },
+        )
+        profiles.append(switch)
+        await _call_light(hass, SERVICE_TURN_OFF, eid)
+    await hass.async_block_till_done()
+    color_profile, scene_profile = profiles
+    await color_profile.adapt_brightness_switch.async_turn_off()
+    manager = scene_profile.manager
+    if second_profile_adapts_brightness:
+        manager.set_manual_control_attributes(scene, LightControlAttributes.COLOR)
+    else:
+        await scene_profile.adapt_brightness_switch.async_turn_off()
+
+    await _call_light(hass, SERVICE_TURN_ON, [color_only, scene], brightness=77)
+    await hass.async_block_till_done()
+    assert not manager.get_manual_control_attributes(color_only)
+    for eid in (color_only, scene):
+        attrs = hass.states.get(eid).attributes
+        assert attrs[ATTR_BRIGHTNESS] == 77
+        if eid == color_only or not second_profile_adapts_brightness:
+            assert attrs[ATTR_COLOR_TEMP_KELVIN] == pytest.approx(4000, abs=25)
+    if second_profile_adapts_brightness:
+        assert (
+            manager.get_manual_control_attributes(scene) == LightControlAttributes.ALL
+        )
+        states = manager.last_manual_control_state[scene]
+        assert set(states) == {LightControlAttributes.BRIGHTNESS}
+        assert states[LightControlAttributes.BRIGHTNESS][ATTR_BRIGHTNESS] == 77
+    else:
+        assert not manager.get_manual_control_attributes(scene)
 
 
 @pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
