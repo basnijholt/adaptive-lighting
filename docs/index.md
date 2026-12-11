@@ -45,6 +45,8 @@ Each profile creates four switches and an optional intensity dial. For a new pro
 
 Older profiles may still have child IDs such as `switch.adaptive_lighting_sleep_mode_living_room`.
 
+On your profile's device, turn off **Adapt Brightness** for color-only adaptation, or turn off **Adapt Color** for brightness-only adaptation. The profile stops adjusting and ignores manual changes to the disabled attribute. The brightness and color limits only set a range when that adaptation is on.
+
 <!-- OUTPUT:END -->
 
 ## Quick Start
