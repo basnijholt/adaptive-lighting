@@ -140,6 +140,28 @@ async def test_planckian_xy_color_only_turn_on(hass, options, expected):
     assert xy.xy_color == expected
 
 
+async def test_planckian_xy_default_kelvin_sleep_turn_on(hass):
+    xy = _NativeColorLight("xy", ColorMode.XY)
+    await _setup_native_lights(hass, xy)
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [xy.entity_id],
+            CONF_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+        },
+    )
+    await switch.sleep_mode_switch.async_turn_on()
+    await hass.async_block_till_done()
+    await _call_light(hass, SERVICE_TURN_ON, xy.entity_id)
+    await hass.async_block_till_done()
+
+    expected = color_temperature_to_planckian_xy(DEFAULT_SLEEP_COLOR_TEMP)
+    assert hass.states.get(xy.entity_id).attributes[ATTR_XY_COLOR] == expected
+    assert switch.manager.last_service_data[xy.entity_id][ATTR_XY_COLOR] == expected
+
+
 async def test_runtime_planckian_option_and_diagnostics(hass):
     """Changing a live profile records XY; RGB sleep keeps its literal target."""
     xy = _NativeColorLight("xy", ColorMode.XY)
