@@ -1791,6 +1791,16 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "BTexier",
+      "name": "BTex",
+      "avatar_url": "https://avatars.githubusercontent.com/u/23233335?v=4",
+      "profile": "https://github.com/BTexier",
+      "contributions": [
+        "bug",
+        "ideas"
+      ]
     }
   ],
   "contributorsPerLine": 7,
