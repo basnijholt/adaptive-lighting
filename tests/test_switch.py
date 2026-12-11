@@ -2209,6 +2209,21 @@ async def test_manual_control_state_updates_without_adaptation(
     assert attrs["manual_control_color"] == []
 
 
+async def test_manual_control_event_reports_accumulated_axes(hass):
+    """The second manual adjustment reports both now-paused axes."""
+    _, (light, *_) = await setup_lights_and_switch(hass)
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id, brightness=77)
+    await hass.async_block_till_done()
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id, color_temp_kelvin=3000)
+    await hass.async_block_till_done()
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
+        LightControlAttributes.BRIGHTNESS,
+        LightControlAttributes.ALL,
+    ]
+
+
 async def test_manual_control_state_updates_shared_switches(hass):
     """Publish shared state on both profiles when one receives a service call."""
     switch, (light, *_) = await setup_lights_and_switch(hass)
@@ -7474,10 +7489,72 @@ async def test_multi_profile_non_bare_turn_on(hass, second_profile_adapts_bright
         assert states[LightControlAttributes.BRIGHTNESS][ATTR_BRIGHTNESS] == 77
     else:
         assert not manager.get_manual_control_attributes(scene)
-        assert (
-            manager.off_to_on_event[scene].context
-            == manager.off_to_on_event[color_only].context
+        replay = manager.off_to_on_event[scene].context
+        assert is_our_context(replay, "skipped")
+        assert replay.parent_id == manager.off_to_on_event[color_only].context.id
+
+
+@pytest.mark.parametrize(
+    ("disabled_axis", "params", "brightness", "kelvin"),
+    [
+        (None, {ATTR_BRIGHTNESS: 1}, 128, 4000),
+        ("brightness", {ATTR_BRIGHTNESS: 77}, 77, 4000),
+        ("brightness", {"brightness_step_pct": 20}, 51, 4000),
+        ("color", {ATTR_COLOR_TEMP_KELVIN: 3125}, 128, 3125),
+    ],
+)
+async def test_multi_profile_turn_on_preserves_transition(
+    hass,
+    cleanup,
+    disabled_axis,
+    params,
+    brightness,
+    kelvin,
+):
+    """Use the caller's fade and preserve values on disabled axes for each light."""
+    first, second = (await setup_lights(hass, with_group=True))[3:5]
+    for light in (first, second):
+        light._attr_supported_features |= LightEntityFeature.TRANSITION
+        light.async_write_ha_state()
+        _, switch = await setup_switch(
+            hass,
+            {
+                CONF_NAME: light.entity_id,
+                CONF_LIGHTS: [light.entity_id],
+                CONF_INTERCEPT: True,
+                CONF_MULTI_LIGHT_INTERCEPT: True,
+                CONF_INITIAL_TRANSITION: 1,
+                CONF_MIN_BRIGHTNESS: 50,
+                CONF_MAX_BRIGHTNESS: 50,
+                CONF_MIN_COLOR_TEMP: 4000,
+                CONF_MAX_COLOR_TEMP: 4000,
+            },
         )
+        if disabled_axis is not None:
+            await getattr(switch, f"adapt_{disabled_axis}_switch").async_turn_off()
+
+    with (
+        patch.object(first, "async_turn_on", wraps=first.async_turn_on) as first_call,
+        patch.object(
+            second,
+            "async_turn_on",
+            wraps=second.async_turn_on,
+        ) as second_call,
+    ):
+        await _call_light(
+            hass,
+            SERVICE_TURN_ON,
+            [first.entity_id, second.entity_id],
+            transition=30,
+            **params,
+        )
+        await hass.async_block_till_done()
+
+    for light, call in ((first, first_call), (second, second_call)):
+        call.assert_awaited_once()
+        assert call.await_args.kwargs[ATTR_TRANSITION] == 30
+        assert light.brightness == brightness
+        assert light.color_temp_kelvin == pytest.approx(kelvin, abs=25)
 
 
 @pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])

@@ -2414,11 +2414,10 @@ class AdaptiveLightingManager:
         If there is only one switch and 0 skipped lights, we just intercept the
         call directly.
 
-        For bare calls across multiple switches, adapt the first switch in place
-        and call `_adapt_light` for the others. If the caller supplied light
-        parameters, leave the whole multi-profile call to the off-to-on handler
-        so every light receives those parameters. Skipped lights receive the
-        original service with unmodified light parameters.
+        Across multiple switches, adapt the first switch in place and call
+        `_adapt_light` for the others, unless that would drop a caller-supplied
+        value for a disabled axis. Replay the original service for skipped
+        lights so they receive the caller's parameters.
 
         If there are only skipped lights, we can use the intercepted call
         directly.
@@ -2473,8 +2472,7 @@ class AdaptiveLightingManager:
             skipped,
         )
         original_params = service_data_copy[CONF_PARAMS]
-        if len(switch_to_eids) > 1 and original_params.keys() - {ATTR_TRANSITION}:
-            return
+        requested = get_light_control_attributes(original_params)
         _LOGGER.debug(
             "(2) _service_interceptor_turn_on_handler: switch_to_eids='%s', skipped='%s'",
             switch_to_eids,
@@ -2500,7 +2498,7 @@ class AdaptiveLightingManager:
         # Intercept the call for first switch and call _adapt_light for the rest
         has_intercepted = False  # Can only intercept a turn_on call once
         for switch, _entity_ids in switch_to_eids.items():
-            transition = service_data[CONF_PARAMS].get(
+            transition = original_params.get(
                 ATTR_TRANSITION,
                 switch.initial_transition,
             )
@@ -2517,6 +2515,11 @@ class AdaptiveLightingManager:
                     data=modify_service_data(service_data, _entity_ids),
                 )
                 has_intercepted = True
+                continue
+
+            if requested & ~switch.enabled_adaptation_attributes:
+                # Replay only profiles that need caller values _adapt_light would drop.
+                skipped.extend(_entity_ids)
                 continue
 
             for eid in _entity_ids:
@@ -2553,6 +2556,10 @@ class AdaptiveLightingManager:
                 context.id,
             )
             service_data = {ATTR_ENTITY_ID: skipped, **original_params}
+            if ATTR_COLOR_TEMP_KELVIN in service_data:
+                # HA may add the old mired key during preprocessing. The schema
+                # rejects both color temperature keys together on replay.
+                service_data.pop("color_temp", None)
             await self.hass.services.async_call(
                 LIGHT_DOMAIN,
                 call.service,
@@ -3532,14 +3539,19 @@ class AdaptiveLightingManager:
                 and (relevant := requested & switch.enabled_adaptation_attributes)
             ):
                 tracked |= relevant
-                eligible.append((switch, relevant))
+                eligible.append(switch)
         if not eligible:
             return
 
         self.mark_manual_control_state_pending(light, tracked, context.id)
         self.add_manual_control_attributes(light, tracked)
-        for switch, relevant in eligible:
-            switch.fire_manual_control_event(light, context, relevant)
+        manual = self.get_manual_control_attributes(light)
+        for switch in eligible:
+            switch.fire_manual_control_event(
+                light,
+                context,
+                manual & switch.enabled_adaptation_attributes,
+            )
 
     async def update_manually_controlled_from_untracked_change(
         self,
