@@ -65,6 +65,8 @@ Choose one of two configuration methods:
 
     Restart Home Assistant after changing the YAML configuration.
 
+For either setup, open your profile's device in **Settings** → **Devices & Services**. Turn off **Adapt Brightness** for color-only adaptation, or turn off **Adapt Color** for brightness-only adaptation. The profile stops adjusting and ignores manual changes to the disabled attribute. The limits in the configuration only set the range when adaptation is on.
+
 ## Basic YAML Configuration Example
 
 Here's a simple configuration to get you started:
