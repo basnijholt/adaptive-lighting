@@ -107,6 +107,7 @@ from .adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
     ServiceData,
+    _is_xy_color_satisfied,
     _remove_redundant_attributes,
     get_light_control_attributes,
     has_effect_attribute,
@@ -114,7 +115,7 @@ from .adaptation_utils import (
     prepare_adaptation_data,
     rgb_comparison_target,
 )
-from .color_and_brightness import SunLightSettings
+from .color_and_brightness import SunLightSettings, color_temperature_to_planckian_xy
 from .const import (
     ADAPT_BRIGHTNESS_SWITCH,
     ADAPT_COLOR_SWITCH,
@@ -171,6 +172,7 @@ from .const import (
     CONF_TRANSITION,
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
+    CONF_USE_XY_FOR_COLOR_TEMP,
     DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DEFAULT_INTENSITY,
     DOMAIN,
@@ -209,6 +211,8 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
     from homeassistant.helpers.typing import NoEventData
+
+    from .hass_utils import ServiceCallDispatch
 
     class EventCallServiceData(TypedDict):
         """Payload of Home Assistant's service call event."""
@@ -755,6 +759,9 @@ def _supported_features(state: State) -> set[str]:
     if ColorMode.COLOR_TEMP in supported_color_modes:
         supported.update({"color_temp", "brightness"})
 
+    if ColorMode.XY in supported_color_modes:
+        supported.add("xy")
+
     if ColorMode.BRIGHTNESS in supported_color_modes:
         supported.add("brightness")
 
@@ -864,6 +871,9 @@ def _has_color_mode_changed(
 
     if new_has_color_temp:
         new_mode = "color_temp"
+    elif old_mode == "xy" and new_has_xy:
+        # HA synthesizes RGB for XY reports, and XY for other color modes.
+        new_mode = new_attributes.get(ATTR_COLOR_MODE) or "xy"
     elif new_has_rgb:
         new_mode = "rgb"
     elif new_has_xy:
@@ -940,18 +950,27 @@ def _attributes_have_changed(
         new_attributes,
         context,
     ):
-        changed_attributes |= LightControlAttributes.COLOR
-
-    if LightControlAttributes.COLOR not in changed_attributes:
-        old_attributes, new_attributes = _add_missing_attributes(
-            old_attributes,
-            new_attributes,
-        )
+        return changed_attributes | LightControlAttributes.COLOR
 
     if (
-        LightControlAttributes.COLOR not in changed_attributes
-        and old_attributes.get(ATTR_COLOR_TEMP_KELVIN)
-        and new_attributes.get(ATTR_COLOR_TEMP_KELVIN)
+        (xy := old_attributes.get(ATTR_XY_COLOR)) is not None
+        and old_attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
+        and old_attributes.get(ATTR_RGB_COLOR) is None
+        and new_attributes.get(ATTR_XY_COLOR) is not None
+        and new_attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
+    ):
+        if _is_xy_color_satisfied(xy, new_attributes):
+            return changed_attributes
+        # Compare both XY values in the same RGB space for larger differences.
+        new_attributes = {**new_attributes, ATTR_RGB_COLOR: None}
+
+    old_attributes, new_attributes = _add_missing_attributes(
+        old_attributes,
+        new_attributes,
+    )
+
+    if old_attributes.get(ATTR_COLOR_TEMP_KELVIN) and new_attributes.get(
+        ATTR_COLOR_TEMP_KELVIN,
     ):
         last_color_temp = old_attributes[ATTR_COLOR_TEMP_KELVIN]
         current_color_temp = new_attributes[ATTR_COLOR_TEMP_KELVIN]
@@ -1094,6 +1113,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._sleep_transition = data[CONF_SLEEP_TRANSITION]
         self._only_once = data[CONF_ONLY_ONCE]
         self._prefer_rgb_color = data[CONF_PREFER_RGB_COLOR]
+        self._use_xy_for_color_temp = data[CONF_USE_XY_FOR_COLOR_TEMP]
         self._separate_turn_on_commands = data[CONF_SEPARATE_TURN_ON_COMMANDS]
         self._transition: int = data[CONF_TRANSITION]
         self._adapt_delay = data[CONF_ADAPT_DELAY]
@@ -1521,7 +1541,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
             return None
 
-        # The switch might be off and not have _settings set.
+        # Keep the profile settings independent of individual light capabilities.
         self._settings = self._sun_light_settings.get_settings(
             self.sleep_mode_switch.is_on,
             transition,
@@ -1542,27 +1562,22 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             brightness = round(255 * self._settings["brightness_pct"] / 100)
             service_data[ATTR_BRIGHTNESS] = brightness
 
-        sleep_rgb = (
-            self.sleep_mode_switch.is_on
-            and self._sun_light_settings.sleep_rgb_or_color_temp == "rgb_color"
-        )
-        if (
-            "color_temp" in features
-            and adapt_color
-            and not (prefer_rgb_color and "color" in features)
-            and not (sleep_rgb and "color" in features)
-            and not (self._settings["force_rgb_color"] and "color" in features)
-        ):
-            _LOGGER.debug("%s: Setting color_temp of light %s", self._name, light)
-            service_data[ATTR_COLOR_TEMP_KELVIN] = _clamp_color_temp_kelvin(
-                self._settings["color_temp_kelvin"],
-                state,
+        if adapt_color:
+            service_data.update(
+                self._color_adaptation_target(
+                    state,
+                    features,
+                    prefer_rgb_color,
+                    transition,
+                ),
             )
-        elif "color" in features and adapt_color:
-            _LOGGER.debug("%s: Setting rgb_color of light %s", self._name, light)
-            service_data[ATTR_RGB_COLOR] = self._settings["rgb_color"]
 
-        required_attrs = [ATTR_RGB_COLOR, ATTR_COLOR_TEMP_KELVIN, ATTR_BRIGHTNESS]
+        required_attrs = [
+            ATTR_RGB_COLOR,
+            ATTR_COLOR_TEMP_KELVIN,
+            ATTR_XY_COLOR,
+            ATTR_BRIGHTNESS,
+        ]
         if not any(attr in service_data for attr in required_attrs):
             _LOGGER.debug(
                 "%s: Skipping adaptation of %s because no relevant attributes"
@@ -1587,6 +1602,76 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             force=force,
             already_applied=already_applied,
         )
+
+    @property
+    def _sleep_rgb_active(self) -> bool:
+        return (
+            self.sleep_mode_switch.is_on
+            and self._sun_light_settings.sleep_rgb_or_color_temp == ATTR_RGB_COLOR
+        )
+
+    def _uses_planckian_xy(self, features: set[str], prefer_rgb_color: bool) -> bool:
+        return (
+            self._use_xy_for_color_temp
+            and "xy" in features
+            and "color_temp" not in features
+            and not prefer_rgb_color
+            and not self._sleep_rgb_active
+        )
+
+    def _color_adaptation_target(
+        self,
+        state: State,
+        features: set[str],
+        prefer_rgb_color: bool,
+        transition: int,
+    ) -> ServiceData:
+        """Select a native color target from the current adaptation settings."""
+        use_rgb = (
+            prefer_rgb_color
+            or self._sleep_rgb_active
+            or self._settings["force_rgb_color"]
+        )
+        if "color_temp" in features and not (use_rgb and "color" in features):
+            _LOGGER.debug(
+                "%s: Setting color_temp of light %s",
+                self._name,
+                state.entity_id,
+            )
+            return {
+                ATTR_COLOR_TEMP_KELVIN: _clamp_color_temp_kelvin(
+                    self._settings["color_temp_kelvin"],
+                    state,
+                ),
+            }
+        planckian_xy = self._uses_planckian_xy(features, prefer_rgb_color)
+        if planckian_xy and not use_rgb:
+            _LOGGER.debug(
+                "%s: Setting xy_color of light %s",
+                self._name,
+                state.entity_id,
+            )
+            return {
+                ATTR_XY_COLOR: color_temperature_to_planckian_xy(
+                    self._settings["color_temp_kelvin"],
+                ),
+            }
+        if "color" in features:
+            _LOGGER.debug(
+                "%s: Setting rgb_color of light %s",
+                self._name,
+                state.entity_id,
+            )
+            settings = self._settings
+            if planckian_xy and settings["force_rgb_color"]:
+                # Blending requires RGB, but only native XY recipients use the
+                # Planckian white point as the starting color.
+                settings = replace(
+                    self._sun_light_settings,
+                    use_xy_for_color_temp=True,
+                ).get_settings(self.sleep_mode_switch.is_on, transition)
+            return {ATTR_RGB_COLOR: settings["rgb_color"]}
+        return {}
 
     async def _adapt_light(
         self,
@@ -2427,7 +2512,7 @@ class AdaptiveLightingManager:
         self,
         call: ServiceCall,
         service_data: ServiceData,
-    ) -> None:
+    ) -> list[ServiceCallDispatch] | None:
         """Intercept `light.turn_on` and `light.toggle` service calls and adapt them.
 
         It is possible that the calls are made for multiple lights at once,
@@ -2456,13 +2541,13 @@ class AdaptiveLightingManager:
         if is_our_context(call.context) and not is_skipped_hash:
             # Don't adapt our own service calls, but do re-adapt calls that
             # were skipped by us
-            return
+            return None
 
         if has_effect_attribute(service_data[CONF_PARAMS]):
-            return
+            return None
 
         if service_data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL:
-            return  # Let HA select only the entities the caller can control.
+            return None  # Let HA select only the entities the caller can control.
 
         # HA checks permissions in the original handler, after this interceptor.
         # Check the whole target set before adapting or dispatching any subset.
@@ -2522,28 +2607,43 @@ class AdaptiveLightingManager:
 
         # Intercept the call for first switch and call _adapt_light for the rest
         has_intercepted = False  # Can only intercept a turn_on call once
+        partitions = None
         for switch, _entity_ids in switch_to_eids.items():
             transition = original_params.get(
                 ATTR_TRANSITION,
                 switch.initial_transition,
+            )
+            planckian_xy = switch._use_xy_for_color_temp and any(
+                switch._uses_planckian_xy(
+                    _supported_features(state),
+                    switch._prefer_rgb_color,
+                )
+                for eid in _entity_ids
+                if (state := self.hass.states.get(eid)) is not None
             )
             if not has_intercepted:
                 _LOGGER.debug(
                     "(3) _service_interceptor_turn_on_handler: intercepting entity_ids='%s'",
                     _entity_ids,
                 )
-                await self._service_interceptor_turn_on_single_light_handler(
-                    entity_ids=_entity_ids,
-                    switch=switch,
-                    transition=transition,
-                    call=call,
-                    data=modify_service_data(service_data, _entity_ids),
+                partitions = (
+                    await self._service_interceptor_turn_on_single_light_handler(
+                        entity_ids=_entity_ids,
+                        switch=switch,
+                        transition=transition,
+                        call=call,
+                        data=modify_service_data(service_data, _entity_ids),
+                        caller_axes=requested,
+                        planckian_xy=planckian_xy,
+                    )
                 )
                 has_intercepted = True
                 continue
 
-            if requested & ~switch.enabled_adaptation_attributes:
-                # Replay only profiles that need caller values _adapt_light would drop.
+            if (planckian_xy and LightControlAttributes.COLOR in requested) or (
+                requested & ~switch.enabled_adaptation_attributes
+            ):
+                # Replay profiles that need caller values _adapt_light would drop.
                 skipped.extend(_entity_ids)
                 continue
 
@@ -2567,7 +2667,7 @@ class AdaptiveLightingManager:
         if skipped:
             if not has_intercepted:
                 assert set(skipped) == set(entity_ids)
-                return  # Keep the original call and its targets
+                return None  # Keep the original call and its targets
             context = self.create_context(
                 "skipped",
                 parent=call.context,
@@ -2592,6 +2692,30 @@ class AdaptiveLightingManager:
                 blocking=True,
                 context=context,
             )
+        return partitions
+
+    def _intercepted_kelvin_to_rgb(
+        self,
+        state: State,
+        params: ServiceData,
+        kelvin: float,
+    ) -> tuple[int, int, int]:
+        """Mirror HA's Kelvin conversion for lights without native Kelvin support."""
+        # HA emulates Kelvin with HS, except on lights with cold/warm LEDs.
+        if ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]:
+            # The RGBWW range is not published on lights without COLOR_TEMP.
+            entity = self.hass.data[LIGHT_COMPONENT].get_entity(state.entity_id)
+            if entity is not None:
+                limits = (entity.min_color_temp_kelvin, entity.max_color_temp_kelvin)
+                brightness = params.get(ATTR_BRIGHTNESS, entity.brightness or 255)
+                # HA applies brightness steps from zero when turning on.
+                if (step := params.get(ATTR_BRIGHTNESS_STEP)) is not None:
+                    brightness = max(0, step)
+                elif (step_pct := params.get(ATTR_BRIGHTNESS_STEP_PCT)) is not None:
+                    brightness = round(max(0, step_pct) / 100 * 255)
+                rgbww = color_temperature_to_rgbww(kelvin, brightness, *limits)
+                return color_rgbww_to_rgb(*rgbww, *limits)
+        return color_hs_to_RGB(*color_temperature_to_hs(kelvin))
 
     def _intercepted_adaptation_target(
         self,
@@ -2613,30 +2737,11 @@ class AdaptiveLightingManager:
             if "color_temp" in features:
                 target[ATTR_COLOR_TEMP_KELVIN] = kelvin
             elif "color" in features:
-                # HA emulates Kelvin with HS, except on lights with cold/warm LEDs.
-                rgb = color_hs_to_RGB(*color_temperature_to_hs(kelvin))
-                if ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]:
-                    # The RGBWW range is not published on lights without COLOR_TEMP.
-                    entity = self.hass.data[LIGHT_COMPONENT].get_entity(state.entity_id)
-                    if entity is not None:
-                        limits = (
-                            entity.min_color_temp_kelvin,
-                            entity.max_color_temp_kelvin,
-                        )
-                        brightness = params.get(
-                            ATTR_BRIGHTNESS,
-                            entity.brightness or 255,
-                        )
-                        # HA applies brightness steps from zero when turning on.
-                        if (step := params.get(ATTR_BRIGHTNESS_STEP)) is not None:
-                            brightness = max(0, step)
-                        elif (
-                            step_pct := params.get(ATTR_BRIGHTNESS_STEP_PCT)
-                        ) is not None:
-                            brightness = round(max(0, step_pct) / 100 * 255)
-                        rgbww = color_temperature_to_rgbww(kelvin, brightness, *limits)
-                        rgb = color_rgbww_to_rgb(*rgbww, *limits)
-                target[ATTR_RGB_COLOR] = rgb
+                target[ATTR_RGB_COLOR] = self._intercepted_kelvin_to_rgb(
+                    state,
+                    params,
+                    kelvin,
+                )
         elif adapt_color and (rgb := params.get(ATTR_RGB_COLOR)) is not None:
             if "color" in features:
                 target[ATTR_RGB_COLOR] = rgb
@@ -2644,6 +2749,13 @@ class AdaptiveLightingManager:
                 target[ATTR_COLOR_TEMP_KELVIN] = color_xy_to_temperature(
                     *color_RGB_to_xy(*rgb),
                 )
+        elif adapt_color and (xy := params.get(ATTR_XY_COLOR)) is not None:
+            if "xy" in features:
+                target[ATTR_XY_COLOR] = xy
+            elif "color" in features:
+                target[ATTR_RGB_COLOR] = color_xy_to_RGB(*xy)
+            elif "color_temp" in features:
+                target[ATTR_COLOR_TEMP_KELVIN] = color_xy_to_temperature(*xy)
         if target and "transition" in features and ATTR_TRANSITION in params:
             target[ATTR_TRANSITION] = params[ATTR_TRANSITION]
         return target
@@ -2653,31 +2765,64 @@ class AdaptiveLightingManager:
         data: ServiceData,
         call: ServiceCall,
         axes: LightControlAttributes,
-    ) -> None:
-        """Seed injected targets and dispatch Kelvin outliers separately."""
+        switch: AdaptiveSwitch,
+        transition: int,
+        *,
+        planckian_xy: bool,
+    ) -> list[ServiceCallDispatch] | None:
+        """Seed injected targets and prepare dispatches for differing native colors."""
         params = data[CONF_PARAMS]
+        excluded = COLOR_ATTRS | {
+            ATTR_ENTITY_ID,
+            ATTR_PROFILE,
+            ATTR_WHITE,
+            "color_temp",
+            "kelvin",
+        }
+        non_color_params = {
+            key: value for key, value in params.items() if key not in excluded
+        }
+        partition_native_colors = planckian_xy and LightControlAttributes.COLOR in axes
+
         shared_targets: list[str] = []
-        clamped_targets: dict[float, list[str]] = {}
-        clamped_context: Context | None = None
-        for entity_id in data[ATTR_ENTITY_ID]:
+        differing_targets: dict[tuple[str, Any], list[str]] = {}
+        differing_context: Context | None = None
+        for index, entity_id in enumerate(data[ATTR_ENTITY_ID]):
             state = self.hass.states.get(entity_id)
             assert state is not None
-            target = self._intercepted_adaptation_target(state, params, axes)
-            kelvin = target.get(ATTR_COLOR_TEMP_KELVIN)
-            clamped = (
-                _clamp_color_temp_kelvin(kelvin, state) if kelvin is not None else None
+            # The first member already supplied the shared params.
+            color = (
+                switch._color_adaptation_target(
+                    state,
+                    _supported_features(state),
+                    switch._prefer_rgb_color,
+                    transition,
+                )
+                if partition_native_colors and index
+                else {}
             )
+            member_params = non_color_params | color if color else params
+            target = self._intercepted_adaptation_target(state, member_params, axes)
+            if not color and (kelvin := target.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+                clamped = _clamp_color_temp_kelvin(kelvin, state)
+                if clamped != kelvin:
+                    # Keep the command and baseline equal even if the driver doesn't clamp.
+                    color = {ATTR_COLOR_TEMP_KELVIN: clamped}
+                    target.update(color)
             context = call.context
-            if clamped is not None and clamped != kelvin:
-                # Keep the command and baseline equal even when the driver does not clamp.
-                target[ATTR_COLOR_TEMP_KELVIN] = clamped
-                clamped_targets.setdefault(clamped, []).append(entity_id)
-                clamped_context = clamped_context or self.create_context(
+            if color and any(params.get(key) != value for key, value in color.items()):
+                attribute, value = next(iter(color.items()))
+                if isinstance(value, list):
+                    # Configured RGB can be a list; use a hashable dispatch target.
+                    value = tuple(value)
+                    target[attribute] = value
+                differing_targets.setdefault((attribute, value), []).append(entity_id)
+                differing_context = differing_context or self.create_context(
                     "intercept",
                     parent=call.context,
                     user_id=call.context.user_id,
                 )
-                context = clamped_context
+                context = differing_context
                 self.set_proactively_adapting(context.id, entity_id)
             else:
                 shared_targets.append(entity_id)
@@ -2688,38 +2833,30 @@ class AdaptiveLightingManager:
                     transition_grace=SEND_TRANSITION_GRACE,
                 )
 
-        if clamped_targets:
-            data[ATTR_ENTITY_ID] = shared_targets
-            excluded = COLOR_ATTRS | {
-                ATTR_ENTITY_ID,
-                ATTR_PROFILE,
-                ATTR_WHITE,
-                "color_temp",
-                "kelvin",
-            }
-            non_color_params = {
-                key: value for key, value in params.items() if key not in excluded
-            }
-            if non_color_params.keys() & {
-                ATTR_BRIGHTNESS_STEP,
-                ATTR_BRIGHTNESS_STEP_PCT,
-            }:
-                # HA resolves steps at dispatch; the replay schema rejects both forms.
-                non_color_params.pop(ATTR_BRIGHTNESS, None)
-                non_color_params.pop(ATTR_BRIGHTNESS_PCT, None)
-            # Don't make other lights or their follow-up tasks wait for a driver.
-            for kelvin, group in clamped_targets.items():
-                await self.hass.services.async_call(
-                    LIGHT_DOMAIN,
-                    call.service,
-                    {
-                        **non_color_params,
-                        ATTR_ENTITY_ID: group,
-                        ATTR_COLOR_TEMP_KELVIN: kelvin,
-                    },
-                    blocking=False,
-                    context=clamped_context,
-                )
+        if not differing_targets:
+            return None
+        data[ATTR_ENTITY_ID] = shared_targets
+        if non_color_params.keys() & {ATTR_BRIGHTNESS_STEP, ATTR_BRIGHTNESS_STEP_PCT}:
+            # HA resolves steps at dispatch; the replay schema rejects both forms.
+            non_color_params.pop(ATTR_BRIGHTNESS, None)
+            non_color_params.pop(ATTR_BRIGHTNESS_PCT, None)
+        partitions: list[ServiceCallDispatch] = [
+            partial(
+                self.hass.services.async_call,
+                LIGHT_DOMAIN,
+                call.service,
+                {**non_color_params, ATTR_ENTITY_ID: group, attribute: value},
+                blocking=partition_native_colors,
+                context=differing_context,
+            )
+            for (attribute, value), group in differing_targets.items()
+        ]
+        if partition_native_colors:
+            return partitions
+        # Preserve the existing nonblocking replay for Kelvin clamping alone.
+        for dispatch in partitions:
+            await dispatch()
+        return None
 
     async def _service_interceptor_turn_on_single_light_handler(
         self,
@@ -2728,13 +2865,18 @@ class AdaptiveLightingManager:
         transition: int,
         call: ServiceCall,
         data: ServiceData,
-    ):
+        *,
+        caller_axes: LightControlAttributes,
+        planckian_xy: bool,
+    ) -> list[ServiceCallDispatch] | None:
         _LOGGER.debug(
             "Intercepted TURN_ON call with data %s (%s)",
             data,
             call.context.id,
         )
 
+        # Caller color is not an adaptation phase and must not split the transition.
+        preserve_color = planckian_xy and LightControlAttributes.COLOR in caller_axes
         # Reset because turning on the light, this also happens in
         # `state_changed_event_listener`, however, this function is called
         # before that one.
@@ -2742,24 +2884,32 @@ class AdaptiveLightingManager:
         for eid in entity_ids:
             self.clear_proactively_adapting_for_light(eid)
 
-        adaptation_data = await switch.prepare_adaptation_data(
-            entity_ids[0],
-            transition,
-            context=switch.create_context("adapt_lights", parent=call.context),
-        )
-        if adaptation_data is None:
-            return
+        # With caller color preserved, any member with a brightness target can
+        # supply the shared command. The first member may be an on/off-only light.
+        first_service_data = None
+        for eid in entity_ids if preserve_color else entity_ids[:1]:
+            adaptation_data = await switch.prepare_adaptation_data(
+                eid,
+                transition,
+                adapt_color=False if preserve_color else None,
+                context=switch.create_context("adapt_lights", parent=call.context),
+            )
+            if adaptation_data is not None and (
+                first_service_data := await adaptation_data.next_service_call_data()
+            ):
+                break
 
-        # Take first adaptation item to apply it to this service call
-        first_service_data = await adaptation_data.next_service_call_data()
-
+        # Protect caller color from reactive adaptation even without a brightness target.
+        if preserve_color or first_service_data:
+            for eid in entity_ids:
+                self.set_proactively_adapting(call.context.id, eid)
         if not first_service_data:
-            return
+            return None
+        assert adaptation_data is not None
 
         # Update/adapt service call data
         first_service_data.pop(ATTR_ENTITY_ID, None)
         params = data[CONF_PARAMS]
-        caller_axes = _requested_control_attributes(self.hass, params)
         # This is called as a preprocessing step by the schema validation of the original
         # service call and needs to be repeated here to also process the added adaptation data.
         # (A more generic alternative would be re-executing the validation, but that is more
@@ -2769,11 +2919,20 @@ class AdaptiveLightingManager:
         preprocess_turn_on_alternatives(self.hass, first_service_data)
         params.update(first_service_data)
 
-        for entity_id in entity_ids:
-            self.set_proactively_adapting(call.context.id, entity_id)
         already_applied = get_light_control_attributes(first_service_data)
+        partitions = None
         if track_axes := already_applied & ~caller_axes:
-            await self._record_intercepted_adaptations(data, call, track_axes)
+            partitions = await self._record_intercepted_adaptations(
+                data,
+                call,
+                track_axes,
+                switch,
+                transition,
+                planckian_xy=planckian_xy,
+            )
+        if preserve_color:
+            # Brightness is now shared, and the caller supplied color. No follow-up.
+            return partitions
 
         # Schedule additional service calls for the remaining adaptation data.
         # We cannot know here whether there is another call to follow (since the
@@ -2809,6 +2968,7 @@ class AdaptiveLightingManager:
         # Remove tasks that are done
         if done_tasks := [t for t in self.adaptation_tasks if t.done()]:
             self.adaptation_tasks.difference_update(done_tasks)
+        return partitions
 
     def record_adaptation_command(
         self,

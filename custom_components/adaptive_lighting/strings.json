@@ -49,6 +49,7 @@
             "data": {
               "initial_transition": "initial_transition",
               "prefer_rgb_color": "prefer_rgb_color: Whether to prefer RGB color adjustment over light color temperature when possible. 🌈",
+              "use_xy_for_color_temp": "use_xy_for_color_temp: Send CIE `xy_color` on the Planckian locus instead of `rgb_color` for color temperature adaptation on lights that support `xy` but not `color_temp`. Ignored when `prefer_rgb_color` is enabled or when using the RGB sleep color.",
               "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp",
               "sleep_rgb_color": "sleep_rgb_color",
               "sleep_transition": "sleep_transition",
@@ -232,6 +233,10 @@
         "prefer_rgb_color": {
           "description": "Whether to prefer RGB color adjustment over light color temperature when possible. 🌈",
           "name": "prefer_rgb_color"
+        },
+        "use_xy_for_color_temp": {
+          "description": "Send CIE `xy_color` on the Planckian locus instead of `rgb_color` for color temperature adaptation on lights that support `xy` but not `color_temp`. Ignored when `prefer_rgb_color` is enabled or when using the RGB sleep color.",
+          "name": "use_xy_for_color_temp"
         },
         "expand_light_groups": {
           "description": "Expand light groups to their members (`true`, default). Set `false` to send commands to the group and track manual control for the group. Explicit member targets in services stay individual targets.",

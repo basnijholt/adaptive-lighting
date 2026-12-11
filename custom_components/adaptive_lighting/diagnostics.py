@@ -7,6 +7,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_TRANSITION,
+    ATTR_XY_COLOR,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -33,6 +34,7 @@ _TARGET_ATTRIBUTES = (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
+    ATTR_XY_COLOR,
     ATTR_TRANSITION,
 )
 
@@ -52,7 +54,7 @@ def _last_adaptation_values(
     target = {
         attribute: (
             list(service_data[attribute])
-            if attribute == ATTR_RGB_COLOR
+            if attribute in (ATTR_RGB_COLOR, ATTR_XY_COLOR)
             else service_data[attribute]
         )
         for attribute in _TARGET_ATTRIBUTES

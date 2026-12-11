@@ -1,5 +1,6 @@
 """Utility functions for HA core."""
 
+import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable
@@ -16,6 +17,8 @@ from homeassistant.util.read_only_dict import ReadOnlyDict
 from .adaptation_utils import ServiceData
 
 _LOGGER = logging.getLogger(__name__)
+
+type ServiceCallDispatch = Callable[[], Awaitable[None]]
 
 
 def target_entities(
@@ -63,12 +66,16 @@ def setup_service_call_interceptor(
     hass: HomeAssistant,
     domain: str,
     service: str,
-    intercept_func: Callable[[ServiceCall, ServiceData], Awaitable[None] | None],
+    intercept_func: Callable[
+        [ServiceCall, ServiceData],
+        Awaitable[list[ServiceCallDispatch] | None] | None,
+    ],
 ) -> Callable[[], None]:
     """Inject a function into a registered service call to preprocess service data.
 
     The injected interceptor function receives the service call and a writeable data dictionary
     (the data of the service call is read-only) before the service call is executed.
+    An async interceptor can return additional dispatches to await alongside the original.
     """
     try:
         # HACK: Access protected attribute of HA service registry.
@@ -90,7 +97,15 @@ def setup_service_call_interceptor(
 
     existing_service = registered_services[domain][service]
 
+    async def dispatch_original(call: ServiceCall) -> None:
+        target = existing_service.job.target
+        if inspect.iscoroutinefunction(target):
+            await target(call)
+        else:
+            target(call)
+
     async def service_func_proxy(call: ServiceCall) -> None:
+        additional = None
         try:
             # Convert read-only data to writeable dictionary for modification by interceptor
             data = dict(call.data)
@@ -98,7 +113,7 @@ def setup_service_call_interceptor(
             # Call interceptor
             result = intercept_func(call, data)
             if result is not None:
-                await result
+                additional = await result
 
             # Convert data back to read-only
             call.data = ReadOnlyDict(data)
@@ -111,13 +126,19 @@ def setup_service_call_interceptor(
                 "Error for call '%s' in service_func_proxy",
                 call.data,
             )
-        # Call original service handler with processed data
-
-        target = existing_service.job.target
-        if inspect.iscoroutinefunction(target):
-            await target(call)
-        else:
-            target(call)
+        if not additional:
+            await dispatch_original(call)
+            return
+        # Match HA's multi-entity dispatch: start together and wait for all drivers,
+        # even if one fails. Driver errors are not interceptor errors.
+        results = await asyncio.gather(
+            dispatch_original(call),
+            *(dispatch() for dispatch in additional),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result from None
 
     hass.services.async_register(
         domain,

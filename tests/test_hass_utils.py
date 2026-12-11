@@ -32,7 +32,7 @@ async def test_setup_service_call_interceptor(hass):
 
     # Test if interceptor is called after setup
 
-    intercept_func_mock = AsyncMock()
+    intercept_func_mock = AsyncMock(return_value=None)
     remove_interceptor = setup_service_call_interceptor(
         hass,
         LIGHT_DOMAIN,

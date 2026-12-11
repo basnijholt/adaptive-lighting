@@ -12,6 +12,7 @@ from homeassistant.components.adaptive_lighting.color_and_brightness import (
     SunEvents,
     SunLightSettings,
     clamp,
+    color_temperature_to_planckian_xy,
     lerp_color_hsv,
 )
 from homeassistant.util.color import color_temperature_to_rgb
@@ -723,6 +724,42 @@ def _fixed_day_settings(color_temp_mode, dark, light, *, rgb=False):
 
 
 _DAY = dt.datetime(2022, 3, 21, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh", "intensity"])
+def test_planckian_white_before_rgb_sleep_blend(mode):
+    """Switching from native XY to an HSV blend keeps the white point continuous."""
+    dark = 900 if mode in ("linear", "tanh") else 0
+    settings = dataclasses.replace(
+        _fixed_day_settings(
+            mode if mode != "intensity" else "default",
+            dark,
+            3600,
+            rgb=True,
+        ),
+        min_color_temp=3500,
+        use_xy_for_color_temp=True,
+    )
+    if mode == "intensity":
+        start = after = _DAY + dt.timedelta(hours=12)
+        blend = dataclasses.replace(settings, intensity=99)
+    else:
+        start = _DAY + dt.timedelta(hours=18, seconds=dark)
+        after = start + dt.timedelta(seconds=1)
+        blend = settings
+
+    white = settings.brightness_and_color(start, is_sleep=False)
+    assert not white["force_rgb_color"]
+    result = blend.brightness_and_color(after, is_sleep=False)
+    assert result["force_rgb_color"]
+    assert result["xy_color"] == pytest.approx(
+        color_temperature_to_planckian_xy(white["color_temp_kelvin"]),
+        abs=0.007,
+    )
+    assert (
+        blend.brightness_and_color(after, is_sleep=True)["rgb_color"]
+        == settings.sleep_rgb_color
+    )
 
 
 @pytest.mark.parametrize(
