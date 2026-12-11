@@ -1828,6 +1828,15 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "erapade",
+      "name": "erapade",
+      "avatar_url": "https://avatars.githubusercontent.com/u/17324892?v=4",
+      "profile": "https://github.com/erapade",
+      "contributions": [
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
