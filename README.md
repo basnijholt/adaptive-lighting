@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-191-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-192-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -1375,6 +1375,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="http://calibrated.one"><img src="https://avatars.githubusercontent.com/u/7447500?v=4&size=100" width="100px" height="100px" alt="Callum Walker"/><br /><sub><b>Callum Walker</b></sub></a><br /><a href="#ideas-calwalker1" title="Ideas, Planning, & Feedback">🤔</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/the-cyberspace"><img src="https://avatars.githubusercontent.com/u/46862733?v=4&size=100" width="100px" height="100px" alt="Roy"/><br /><sub><b>Roy</b></sub></a><br /><a href="#translation-the-cyberspace" title="Translation">🌍</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/PraxiGEN"><img src="https://avatars.githubusercontent.com/u/147622825?v=4&size=100" width="100px" height="100px" alt="z"/><br /><sub><b>z</b></sub></a><br /><a href="#translation-PraxiGEN" title="Translation">🌍</a></td>
     </tr>
   </tbody>
   <tfoot>
