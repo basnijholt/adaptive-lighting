@@ -148,7 +148,7 @@
           "name": "adapt_color"
         },
         "prefer_rgb_color": {
-          "description": "Whether to prefer RGB color adjustment over light color temperature when possible. 🌈",
+          "description": "Prefer RGB over color temperature when possible (this call only). Use `adaptive_lighting.change_switch_settings` on the main switch to change the preference for subsequent adaptations. 🌈",
           "name": "prefer_rgb_color"
         },
         "turn_on_lights": {

@@ -406,6 +406,11 @@ DOCS_MANUAL_CONTROL = {
 DOCS_APPLY = {
     CONF_ENTITY_ID: "The `entity_id` of the switch with the settings to apply. 📝",
     CONF_LIGHTS: "A light (or list of lights) to apply the settings to. 💡",
+    CONF_PREFER_RGB_COLOR: (
+        "Prefer RGB over color temperature when possible (this call only). "
+        "Use `adaptive_lighting.change_switch_settings` on the main switch to "
+        "change the preference for subsequent adaptations. 🌈"
+    ),
 }
 
 # Basic options shown at top level in options flow (not in collapsed section)
