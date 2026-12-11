@@ -245,6 +245,11 @@ BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
+# Home Assistant keeps a service call's context on an entity for only
+# `CONTEXT_RECENT_TIME_SECONDS` (5 s). A light that reports 'on' later, e.g., on a
+# busy Zigbee mesh, writes its 'off' → 'on' state change with a new context.
+LATE_TURN_ON_STATE_SECONDS = 60
+
 # Extra seconds the transition timer lasts when an adaptation is sent, because
 # lights can report the new state later than the transition itself takes, see
 # #1655 (a Hue light took up to ~1.4 s to report a 1 s transition).
@@ -2056,8 +2061,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
             and turn_on_event is None
         ):
-            # This 'off' → 'on' event does not exactly match the most recently tracked
-            # `light.turn_on` context for the entity. Hand control over when either:
+            # This 'off' → 'on' event does not match the most recently tracked
+            # `light.turn_on` for the entity (neither its context nor as its late
+            # state report). Hand control over when either:
             # - `detect_non_ha_changes` is False (we can't reliably track manual changes
             #   to already-on lights anyway), or
             # - `manual_control_on_external_turn_on` is True (the user explicitly wants external
@@ -2078,10 +2084,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self._take_over_control
             and self._adapt_only_on_bare_turn_on
             and turn_on_event is not None
-            # adaptive_lighting.apply can turn on light, so check this is not our context
+            # adaptive_lighting.apply can turn on light, so check this is not our
+            # context. Check the matched call: a late state report has a new context.
             and (
-                not is_our_context(event.context)
-                or is_our_context(event.context, "skipped")
+                not is_our_context(turn_on_event.context)
+                or is_our_context(turn_on_event.context, "skipped")
             )
         ):
             service_data = turn_on_event.data[ATTR_SERVICE_DATA]
@@ -3968,8 +3975,52 @@ class AdaptiveLightingManager:
                 off_to_on_event,
             )
         turn_on_event: Event | None = self.turn_on_event.get(entity_id)
-        id_off_to_on = off_to_on_event.context.id
-        return turn_on_event is not None and id_off_to_on == turn_on_event.context.id
+        if turn_on_event is None:
+            return False
+        if off_to_on_event.context.id == turn_on_event.context.id:
+            return True
+        return self._is_late_turn_on_state(entity_id, turn_on_event, off_to_on_event)
+
+    def _is_late_turn_on_state(
+        self,
+        entity_id: str,
+        turn_on_event: Event,
+        off_to_on_event: Event[EventStateChangedData],
+    ) -> bool:
+        """Check if an 'off' → 'on' event is the late state of a 'light.turn_on' call.
+
+        The late state change has a new context without parent or user. Accept it
+        only within `LATE_TURN_ON_STATE_SECONDS`, when the light was already 'off'
+        before the call, and when no 'light.turn_off' call followed the call.
+        """
+        context = off_to_on_event.context
+        if context.parent_id is not None or context.user_id is not None:
+            return False
+        elapsed = (
+            off_to_on_event.time_fired - turn_on_event.time_fired
+        ).total_seconds()
+        if not 0 <= elapsed <= LATE_TURN_ON_STATE_SECONDS:
+            return False
+        # An 'off' state that started after the call (directly or via
+        # 'unavailable'/'unknown') means the light was on and is turned on again.
+        old_state = off_to_on_event.data.get("old_state")
+        if old_state is None or old_state.last_changed >= turn_on_event.time_fired:
+            return False
+        turn_off_event = self.turn_off_event.get(entity_id)
+        if (
+            turn_off_event is not None
+            and turn_off_event.time_fired >= turn_on_event.time_fired
+        ):
+            return False
+        _LOGGER.debug(
+            "Treating 'off' → 'on' event for '%s' with context.id='%s' as the late"
+            " state of 'light.turn_on' with context.id='%s' from %.1f seconds earlier",
+            entity_id,
+            context.id,
+            turn_on_event.context.id,
+            elapsed,
+        )
+        return True
 
     def _member_turn_on_explains_group_turn_on(
         self,

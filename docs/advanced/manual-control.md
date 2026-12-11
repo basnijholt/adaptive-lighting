@@ -139,7 +139,9 @@ Enable this if you want turn-ons from physical controls or native scenes to pres
 
 Its advantage over simply disabling `detect_non_ha_changes` is that the two behaviors are decoupled: you can keep `detect_non_ha_changes: true` to catch manual dimming of lights that are *already on*, while leaving unmatched turn-ons untouched.
 
-Adaptive Lighting cannot identify every physical versus Home Assistant source. Some integrations replace or omit the service context when they publish device state. In that case, even a Home Assistant turn-on does not match and this option treats it as external.
+Home Assistant keeps a call's context on a light for only 5 seconds. A later `off` → `on` report without a parent or user context also matches when it arrives within 60 seconds of the `light.turn_on`, the light has stayed `off` since before the call, and no `light.turn_off` call followed. A physical turn-on in that window therefore counts as the call.
+
+Adaptive Lighting cannot identify every physical versus Home Assistant source. Some integrations replace or omit the service context when they publish device state. Outside the window above, even a Home Assistant turn-on then does not match and this option treats it as external.
 
 ```yaml
 adaptive_lighting:

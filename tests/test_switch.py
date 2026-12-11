@@ -92,6 +92,7 @@ from homeassistant.components.adaptive_lighting.hass_utils import (
 )
 from homeassistant.components.adaptive_lighting.switch import (
     CONF_INTERCEPT,
+    LATE_TURN_ON_STATE_SECONDS,
     AdaptiveLightingManager,
     AdaptiveSwitch,
     SimpleSwitch,
@@ -7511,6 +7512,367 @@ async def test_manual_control_on_external_turn_on_keeps_non_ha_change_detection(
         switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
         == LightControlAttributes.BRIGHTNESS
     )
+
+
+_LATE_STATE_CONFIGS = {
+    "detect_non_ha_changes_off": {CONF_DETECT_NON_HA_CHANGES: False},
+    "external_turn_on_is_manual": {
+        CONF_DETECT_NON_HA_CHANGES: True,
+        CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON: True,
+    },
+}
+
+
+async def _turn_on_with_late_state_report(
+    hass,
+    freezer,
+    light,
+    delay,
+    *,
+    report_context=None,
+    turn_off_before_report=False,
+):
+    """Call `light.turn_on` and let the light report 'on' `delay` seconds later.
+
+    The light ignores the call and writes its 'on' state later, like a Zigbee
+    light whose state report arrives after Home Assistant has dropped the call's
+    context. `report_context` instead injects a state with that context.
+    """
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    call_context = Context()
+    with (
+        patch.object(light, "async_turn_on", AsyncMock()),
+        patch.object(light, "async_turn_off", AsyncMock()),
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+            blocking=True,
+            context=call_context,
+        )
+        if turn_off_before_report:
+            freezer.tick(1)
+            await hass.services.async_call(
+                LIGHT_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+                blocking=True,
+            )
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_OFF
+
+    freezer.tick(delay)
+    if report_context is None:
+        await light.async_turn_on(**{ATTR_BRIGHTNESS: 200})
+        reported = hass.states.get(ENTITY_LIGHT_1)
+        assert reported.state == STATE_ON
+        assert reported.context.id != call_context.id
+        assert reported.context.parent_id is None
+    else:
+        attributes = dict(hass.states.get(ENTITY_LIGHT_1).attributes)
+        hass.states.async_set(
+            ENTITY_LIGHT_1,
+            STATE_ON,
+            {**attributes, ATTR_BRIGHTNESS: 200},
+            context=report_context,
+        )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+@pytest.mark.parametrize(
+    "config",
+    _LATE_STATE_CONFIGS.values(),
+    ids=_LATE_STATE_CONFIGS,
+)
+@pytest.mark.parametrize("delay", [6, 30, LATE_TURN_ON_STATE_SECONDS])
+async def test_late_turn_on_state_report_is_matched_to_turn_on(
+    hass,
+    freezer,
+    cleanup,
+    intercept,
+    config,
+    delay,
+):
+    """A late 'on' report without context belongs to the preceding `light.turn_on`.
+
+    Home Assistant only keeps a service call's context on an entity for
+    `CONTEXT_RECENT_TIME_SECONDS` (5 s), so a slow light writes its
+    'off' → 'on' state with a new context.
+    """
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            **config,
+            CONF_INTERCEPT: intercept,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+    await _turn_on_with_late_state_report(hass, freezer, light, delay)
+
+    assert not events
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+        == LightControlAttributes.NONE
+    )
+    assert switch.manager.last_service_data[ENTITY_LIGHT_1][ATTR_BRIGHTNESS] == 128
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+@pytest.mark.parametrize(
+    "config",
+    _LATE_STATE_CONFIGS.values(),
+    ids=_LATE_STATE_CONFIGS,
+)
+@pytest.mark.parametrize(
+    ("delay", "report_context", "turn_off_before_report"),
+    [
+        (LATE_TURN_ON_STATE_SECONDS + 1, None, False),
+        (12, Context(parent_id="other_cause"), False),
+        (12, Context(user_id="user"), False),
+        (12, None, True),
+    ],
+    ids=["after_window", "parent_context", "user_context", "turned_off_since"],
+)
+async def test_late_turn_on_state_report_needs_unbroken_recent_turn_on(
+    hass,
+    freezer,
+    cleanup,
+    intercept,
+    config,
+    delay,
+    report_context,
+    turn_off_before_report,
+):
+    """Other unmatched 'off' → 'on' events still count as external turn-ons."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            **config,
+            CONF_INTERCEPT: intercept,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+
+    await _turn_on_with_late_state_report(
+        hass,
+        freezer,
+        light,
+        delay,
+        report_context=report_context,
+        turn_off_before_report=turn_off_before_report,
+    )
+
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+        == LightControlAttributes.ALL
+    )
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 200
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+@pytest.mark.parametrize("separate_turn_on_commands", [True, False])
+@pytest.mark.parametrize(
+    ("service_data", "expected_manual_control"),
+    [
+        ({}, LightControlAttributes.NONE),
+        ({ATTR_BRIGHTNESS: 100}, LightControlAttributes.BRIGHTNESS),
+    ],
+    ids=["bare", "brightness"],
+)
+async def test_late_turn_on_state_report_respects_adapt_only_on_bare_turn_on(
+    hass,
+    freezer,
+    cleanup,
+    intercept,
+    separate_turn_on_commands,
+    service_data,
+    expected_manual_control,
+):
+    """A late 'on' report is judged by the user's call, as an on-time report is.
+
+    With `intercept` and `separate_turn_on_commands`, Adaptive Lighting's own
+    follow-up `light.turn_on` is the most recent call when the late report arrives.
+    """
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True,
+            CONF_INTERCEPT: intercept,
+            CONF_SEPARATE_TURN_ON_COMMANDS: separate_turn_on_commands,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    with (
+        patch.object(light, "async_turn_on", AsyncMock()),
+        patch.object(light, "async_turn_off", AsyncMock()),
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: ENTITY_LIGHT_1, **service_data},
+            blocking=True,
+            context=Context(),
+        )
+        # Let follow-up commands go out before the light reports.
+        await asyncio.gather(*switch.manager.adaptation_tasks)
+        await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_OFF
+    if intercept and separate_turn_on_commands and not service_data:
+        # The most recent call is our own follow-up, not the user's call.
+        assert is_our_context(switch.manager.turn_on_event[ENTITY_LIGHT_1].context)
+
+    freezer.tick(20)
+    await light.async_turn_on(**service_data)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+        == expected_manual_control
+    )
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+@pytest.mark.parametrize("separate_turn_on_commands", [True, False])
+async def test_late_turn_on_state_report_after_apply_is_not_manual(
+    hass,
+    freezer,
+    cleanup,
+    intercept,
+    separate_turn_on_commands,
+):
+    """A late 'on' report after `adaptive_lighting.apply` with `turn_on_lights`."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True,
+            CONF_INTERCEPT: intercept,
+            CONF_SEPARATE_TURN_ON_COMMANDS: separate_turn_on_commands,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    with (
+        patch.object(light, "async_turn_on", AsyncMock()),
+        patch.object(light, "async_turn_off", AsyncMock()),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_APPLY,
+            {
+                ATTR_ENTITY_ID: switch.entity_id,
+                CONF_LIGHTS: [ENTITY_LIGHT_1],
+                CONF_TURN_ON_LIGHTS: True,
+            },
+            blocking=True,
+        )
+        await asyncio.gather(*switch.manager.adaptation_tasks)
+        await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_OFF
+    assert is_our_context(switch.manager.turn_on_event[ENTITY_LIGHT_1].context)
+
+    freezer.tick(20)
+    await light.async_turn_on()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+        == LightControlAttributes.NONE
+    )
+
+
+@pytest.mark.parametrize("intercept", [True, False])
+@pytest.mark.parametrize(
+    "config",
+    _LATE_STATE_CONFIGS.values(),
+    ids=_LATE_STATE_CONFIGS,
+)
+@pytest.mark.parametrize(
+    "off_states",
+    [[STATE_OFF], [STATE_UNAVAILABLE, STATE_OFF], [STATE_UNKNOWN, STATE_OFF]],
+    ids=["off", "unavailable_off", "unknown_off"],
+)
+async def test_physical_turn_on_after_physical_off_is_manual(
+    hass,
+    freezer,
+    cleanup,
+    intercept,
+    config,
+    off_states,
+):
+    """A light that went 'off' after the `light.turn_on` call was turned on again.
+
+    The `light.turn_on` call is followed by the light's own 'off' report (directly
+    or via 'unavailable'/'unknown') and a physical turn-on within
+    `LATE_TURN_ON_STATE_SECONDS`, so it is not the call's late state report.
+    """
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            **config,
+            CONF_INTERCEPT: intercept,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+        context=Context(),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+
+    attributes = dict(hass.states.get(ENTITY_LIGHT_1).attributes)
+    for state in off_states:
+        freezer.tick(1)
+        hass.states.async_set(ENTITY_LIGHT_1, state, attributes, context=Context())
+        await hass.async_block_till_done()
+    freezer.tick(TURNING_OFF_DELAY + 15)
+    hass.states.async_set(
+        ENTITY_LIGHT_1,
+        STATE_ON,
+        {**attributes, ATTR_BRIGHTNESS: 200},
+        context=Context(),
+    )
+    await hass.async_block_till_done()
+
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_1)
+        == LightControlAttributes.ALL
+    )
+    assert hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS] == 200
 
 
 @pytest.mark.parametrize("intercept", [True, False])
