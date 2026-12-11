@@ -162,9 +162,16 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         if (interval := data[CONF_INTERVAL]) is not None:
             form_data[CONF_INTERVAL] = interval.total_seconds()
 
+        optional_times = {
+            name for name, default, _ in VALIDATION_TUPLES if default == NONE_STR
+        }
         errors: dict[str, str] = {}
         if user_input is not None:
             flat_input = self._flatten_section_input(user_input)
+            # Explicitly override legacy values in entry.data when fields are cleared.
+            flat_input.setdefault(CONF_LIGHTS, [])
+            for name in optional_times:
+                flat_input[name] = flat_input.get(name) or NONE_STR
             validate_options(flat_input, errors)
             if not errors:
                 return self.async_create_entry(title="", data=flat_input)
@@ -194,7 +201,17 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         basic_schema: dict[vol.Marker, Any] = {}
         advanced_schema: dict[vol.Marker, Any] = {}
         for name, default, validation in VALIDATION_TUPLES:
-            key = vol.Optional(name, default=form_data.get(name, default))
+            current = form_data.get(name, default)
+            if name == CONF_LIGHTS or name in optional_times:
+                # A schema default would reinsert the old value when the field is cleared.
+                description = (
+                    {"suggested_value": current}
+                    if current and current != NONE_STR
+                    else None
+                )
+                key = vol.Optional(name, description=description)
+            else:
+                key = vol.Required(name, default=current)
             schema = basic_schema if name in BASIC_OPTIONS else advanced_schema
             schema[key] = to_replace.get(name, validation)
 

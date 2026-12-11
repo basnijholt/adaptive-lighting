@@ -113,11 +113,11 @@ CONF_ADAPT_ONLY_ON_BARE_TURN_ON, DEFAULT_ADAPT_ONLY_ON_BARE_TURN_ON = (
     False,
 )
 DOCS[CONF_ADAPT_ONLY_ON_BARE_TURN_ON] = (
-    "When turning lights on initially. If set to `true`, AL adapts only if `light.turn_on` is "
-    "invoked without specifying color or brightness. ❌🌈 "
-    "This e.g., prevents adaptation when activating a scene and marks the light as manually controlled. "
-    "If `false`, AL adapts regardless of the presence of color or brightness in the initial `service_data`. "
-    "Needs `take_over_control` enabled. 🕵️"
+    "When `true`, brightness or color specified in `light.turn_on` is marked as manually "
+    "controlled only if that adaptation is enabled on the profile. This preserves values set "
+    "by scenes; with `pause_changed`, other enabled attributes can still adapt. "
+    "When `false`, explicit values do not pause adaptation on turn-on. "
+    "Requires `take_over_control`. 🕵️"
 )
 
 CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON, DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON = (
