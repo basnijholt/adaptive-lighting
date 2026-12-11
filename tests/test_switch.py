@@ -17,7 +17,6 @@ import voluptuous.error
 from flaky import flaky
 from homeassistant import core
 from homeassistant.auth.const import GROUP_ID_ADMIN
-from homeassistant.components import light as light_component
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
@@ -5293,34 +5292,42 @@ async def test_proactive_multiple_lights_one_switch_and_one_skipped(hass):
     assert all(hass.states.get(light).state == STATE_ON for light in two_lights)
 
 
-async def test_proactive_multiple_lights_skipped_replay_kelvin(hass, monkeypatch):
+async def test_proactive_multiple_lights_skipped_replay_kelvin(hass):
     """Replay the original Kelvin value without the legacy mired key (#1442)."""
     lights, _, _ = await setup_proactive_multiple_lights_two_switches(hass)
     two_lights = [lights[0], lights[-1]]
     kelvin = 3500
-    preprocess = light_component.preprocess_turn_on_alternatives
+    origin = Context()
+    injected = False
 
-    def preprocess_with_mireds(home_assistant, params):
-        preprocess(home_assistant, params)
-        if ATTR_COLOR_TEMP_KELVIN in params:
+    def add_legacy_color_temp(call, data):
+        nonlocal injected
+        if call.context.id == origin.id:
+            params = data[CONF_PARAMS]
             params["color_temp"] = color_temperature_kelvin_to_mired(
                 params[ATTR_COLOR_TEMP_KELVIN],
             )
+            injected = True
 
-    # Simulate older HA adding mireds after schema validation, before interception.
-    monkeypatch.setattr(
-        light_component,
-        "preprocess_turn_on_alternatives",
-        preprocess_with_mireds,
-    )
-    events = await _turn_on_and_track_event_contexts(
+    # Mimic older HA after schema validation, before Adaptive Lighting copies the data.
+    remove_interceptor = setup_service_call_interceptor(
         hass,
-        "test1",
-        two_lights,
-        return_full_events=True,
-        color_temp_kelvin=kelvin,
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        add_legacy_color_temp,
     )
+    try:
+        events = await _turn_on_and_track_event_contexts(
+            hass,
+            origin,
+            two_lights,
+            return_full_events=True,
+            color_temp_kelvin=kelvin,
+        )
+    finally:
+        remove_interceptor()
 
+    assert injected, "Legacy color_temp was not injected into the original call"
     replays = [event for event in events if ":skpp:" in event.context.id]
     assert len(replays) == 1, events
     replay_data = replays[0].data[ATTR_SERVICE_DATA]
