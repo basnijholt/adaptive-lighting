@@ -166,6 +166,7 @@ from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
     color_temperature_to_hs,
+    color_xy_to_hs,
 )
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
@@ -2775,6 +2776,35 @@ async def test_reenable_brightness_detects_subsequent_changes(hass, change):
     )
     assert light.brightness == 77
     assert not any(ATTR_BRIGHTNESS in call for call in calls)
+
+
+async def test_reenable_brightness_during_transition_keeps_target(hass):
+    """An intermediate fade report must not replace the final adaptation target."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {CONF_DETECT_NON_HA_CHANGES: True},
+    )
+    manager = switch.manager
+    eid = light.entity_id
+    context = switch.create_context("adapt")
+    manager.record_adaptation_command(
+        {ATTR_ENTITY_ID: eid, ATTR_BRIGHTNESS: 220, ATTR_TRANSITION: 45},
+        context.id,
+        transition_grace=0,
+    )
+    set_light_brightness(light, 140)
+    light.async_write_ha_state()
+    assert manager.is_transition_timer_running(eid)
+    await switch.adapt_brightness_switch.async_turn_off()
+    await switch.adapt_brightness_switch.async_turn_on()
+
+    set_light_brightness(light, 220)
+    light.async_write_ha_state()
+    manager._cancel_transition_timer(eid)  # Simulate the end of the fade.
+    assert (
+        await manager.significant_change(switch, eid, context)
+        == LightControlAttributes.NONE
+    )
 
 
 async def test_manual_control_state_ignores_incomplete_entries(hass):
@@ -7536,6 +7566,31 @@ async def test_turn_on_preserves_ignored_brightness(hass, intercept, bare_only):
         )
         == intercept
     )
+
+
+async def test_bare_only_turn_on_preserves_profile_with_brightness_step(hass):
+    """HA defers profile expansion when the caller supplies a brightness step."""
+    switch, (_, _, light) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_INTERCEPT: True,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON: True,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
+        all_lights=True,
+    )
+    await switch.adapt_brightness_switch.async_turn_off()
+    eid = light.entity_id
+    await _call_light(hass, SERVICE_TURN_ON, eid, profile="relax", brightness_step=77)
+    await hass.async_block_till_done()
+
+    assert (
+        switch.manager.get_manual_control_attributes(eid)
+        == LightControlAttributes.COLOR
+    )
+    assert light.brightness == 77
+    assert light.hs_color == pytest.approx(color_xy_to_hs(0.5119, 0.4147))
 
 
 async def test_non_bare_turn_on_preserves_scene_with_unmatched_context(hass):
