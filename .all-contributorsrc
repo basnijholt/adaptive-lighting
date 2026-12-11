@@ -1764,6 +1764,15 @@
       "contributions": [
         "translation"
       ]
+    },
+    {
+      "login": "PraxiGEN",
+      "name": "z",
+      "avatar_url": "https://avatars.githubusercontent.com/u/147622825?v=4",
+      "profile": "https://github.com/PraxiGEN",
+      "contributions": [
+        "translation"
+      ]
     }
   ],
   "contributorsPerLine": 7,
