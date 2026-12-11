@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-195-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-196-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -1379,6 +1379,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/stanthewizzard"><img src="https://avatars.githubusercontent.com/u/1823450?v=4&size=100" width="100px" height="100px" alt="Stanislas"/><br /><sub><b>Stanislas</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=stanthewizzard" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://blog.horner.io/"><img src="https://avatars.githubusercontent.com/u/208283186?v=4&size=100" width="100px" height="100px" alt="Florian"/><br /><sub><b>Florian</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=florianhorner" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/BTexier"><img src="https://avatars.githubusercontent.com/u/23233335?v=4&size=100" width="100px" height="100px" alt="BTex"/><br /><sub><b>BTex</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3ABTexier" title="Bug reports">🐛</a> <a href="#ideas-BTexier" title="Ideas, Planning, & Feedback">🤔</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/ruckusvol"><img src="https://avatars.githubusercontent.com/u/24803593?v=4&size=100" width="100px" height="100px" alt="ruckusvol"/><br /><sub><b>ruckusvol</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Aruckusvol" title="Bug reports">🐛</a></td>
     </tr>
   </tbody>
   <tfoot>

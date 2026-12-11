@@ -1801,6 +1801,15 @@
         "bug",
         "ideas"
       ]
+    },
+    {
+      "login": "ruckusvol",
+      "name": "ruckusvol",
+      "avatar_url": "https://avatars.githubusercontent.com/u/24803593?v=4",
+      "profile": "https://github.com/ruckusvol",
+      "contributions": [
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
