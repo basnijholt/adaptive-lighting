@@ -136,6 +136,16 @@ DOCS[CONF_PREFER_RGB_COLOR] = (
     "light color temperature when possible. 🌈"
 )
 
+CONF_USE_XY_FOR_COLOR_TEMP, DEFAULT_USE_XY_FOR_COLOR_TEMP = (
+    "use_xy_for_color_temp",
+    False,
+)
+DOCS[CONF_USE_XY_FOR_COLOR_TEMP] = (
+    "Send CIE `xy_color` on the Planckian locus instead of `rgb_color` for color "
+    "temperature adaptation on lights that support `xy` but not `color_temp`. "
+    "Ignored when `prefer_rgb_color` is enabled or when using the RGB sleep color."
+)
+
 CONF_SEPARATE_TURN_ON_COMMANDS, DEFAULT_SEPARATE_TURN_ON_COMMANDS = (
     "separate_turn_on_commands",
     False,
@@ -431,6 +441,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     (CONF_MIN_COLOR_TEMP, DEFAULT_MIN_COLOR_TEMP, int_between(1000, 10000)),
     (CONF_MAX_COLOR_TEMP, DEFAULT_MAX_COLOR_TEMP, int_between(1000, 10000)),
     (CONF_PREFER_RGB_COLOR, DEFAULT_PREFER_RGB_COLOR, bool),
+    (CONF_USE_XY_FOR_COLOR_TEMP, DEFAULT_USE_XY_FOR_COLOR_TEMP, bool),
     (CONF_SLEEP_BRIGHTNESS, DEFAULT_SLEEP_BRIGHTNESS, int_between(1, 100)),
     (
         CONF_SLEEP_RGB_OR_COLOR_TEMP,

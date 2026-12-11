@@ -18,6 +18,7 @@ from homeassistant.util.color import (
     color_RGB_to_xy,
     color_temperature_to_rgb,
     color_xy_to_hs,
+    color_xy_to_RGB,
 )
 
 
@@ -368,6 +369,7 @@ class SunLightSettings:
     intensity: float = 100.0
     # What the dial's 0% end is. See `intensity_floor_is_sleep`.
     intensity_floor: Literal["sleep", "minimum"] = "sleep"
+    use_xy_for_color_temp: bool = False
 
     @cached_property
     def sun(self) -> SunEvents:
@@ -586,8 +588,13 @@ class SunLightSettings:
         """Calculate the brightness and color."""
         sun_position = self.sun.sun_position(dt)
         rgb_color: tuple[int, int, int]
-        # Variable `force_rgb_color` is needed for RGB color after sunset (if enabled)
-        force_rgb_color = False
+        # Select RGB for blends toward the sleep color even on lights supporting CT.
+        force_rgb_color = (
+            not is_sleep
+            and self.intensity < 100
+            and self.intensity_floor_is_sleep
+            and self.sleep_rgb_or_color_temp == "rgb_color"
+        )
         brightness_pct = self.brightness_pct(dt, is_sleep)
         if is_sleep:
             color_temp_kelvin = self.sleep_color_temp
@@ -629,13 +636,17 @@ class SunLightSettings:
             if night_rgb is not None:
                 base_ct, progress = night_rgb
                 rgb_color = lerp_color_hsv(
-                    color_temperature_to_rgb(base_ct),
+                    self._sleep_blend_white_rgb(base_ct),
                     self.sleep_rgb_color,
                     progress,
                 )
                 force_rgb_color = True
             else:
-                r, g, b = color_temperature_to_rgb(color_temp_kelvin)
+                r, g, b = (
+                    self._sleep_blend_white_rgb(color_temp_kelvin)
+                    if force_rgb_color
+                    else color_temperature_to_rgb(color_temp_kelvin)
+                )
                 rgb_color = (round(r), round(g), round(b))
         brightness_pct, color_temp_kelvin, rgb_color = self._apply_intensity(
             brightness_pct,
@@ -643,14 +654,6 @@ class SunLightSettings:
             rgb_color,
             is_sleep=is_sleep,
         )
-        if (
-            not is_sleep
-            and self.intensity < 100
-            and self.intensity_floor_is_sleep
-            and self.sleep_rgb_or_color_temp == "rgb_color"
-        ):
-            # Select the blended RGB target even on lights that also support CT.
-            force_rgb_color = True
         # backwards compatibility for versions < 1.3.1 - see #403
         color_temp_mired: float = math.floor(1000000 / color_temp_kelvin)
         xy_color: tuple[float, float] = color_RGB_to_xy(*rgb_color)
@@ -666,6 +669,12 @@ class SunLightSettings:
             "force_rgb_color": force_rgb_color,
         }
 
+    def _sleep_blend_white_rgb(self, kelvin: int) -> tuple[float, float, float]:
+        """Start an HSV blend at the same white point as the XY target."""
+        if self.use_xy_for_color_temp:
+            return color_xy_to_RGB(*color_temperature_to_planckian_xy(kelvin))
+        return color_temperature_to_rgb(kelvin)
+
     def get_settings(
         self,
         is_sleep: bool,
@@ -677,6 +686,20 @@ class SunLightSettings:
         """
         dt = utcnow() + timedelta(seconds=transition or 0)
         return self.brightness_and_color(dt, is_sleep)
+
+
+def color_temperature_to_planckian_xy(color_temp_kelvin: float) -> tuple[float, float]:
+    """Approximate the Planckian locus in CIE 1931 xy using Krystek (1985)."""
+    t = clamp(color_temp_kelvin, 1000.0, 15000.0)
+    u = (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (
+        1.0 + 8.42420235e-4 * t + 7.08145163e-7 * t * t
+    )
+    v = (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (
+        1.0 - 2.89741816e-5 * t + 1.61456053e-7 * t * t
+    )
+    # Convert from CIE 1960 UCS to CIE 1931 xy.
+    d = 2.0 * u - 8.0 * v + 4.0
+    return round(3.0 * u / d, 4), round(2.0 * v / d, 4)
 
 
 def find_a_b(x1: float, x2: float, y1: float, y2: float) -> tuple[float, float]:

@@ -170,6 +170,11 @@ change_switch_settings:
       example: false
       selector:
         boolean: null
+    use_xy_for_color_temp:
+      description: Send CIE `xy_color` on the Planckian locus instead of `rgb_color` for color temperature adaptation on lights that support `xy` but not `color_temp`. Ignored when `prefer_rgb_color` is enabled or when using the RGB sleep color.
+      required: false
+      selector:
+        boolean: null
     expand_light_groups:
       description: Expand light groups to their members (`true`, default). Set `false` to send commands to the group and track manual control for the group. Explicit member targets in services stay individual targets.
       required: false

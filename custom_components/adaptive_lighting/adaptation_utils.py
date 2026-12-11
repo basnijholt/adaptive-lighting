@@ -262,15 +262,38 @@ def _is_rgb_color_satisfied(value: Any, attributes: dict[str, Any]) -> bool:
     )
 
 
+def _is_xy_color_satisfied(value: Any, attributes: Mapping[str, Any]) -> bool:
+    """Compare native XY without accepting synthesized XY in Kelvin mode."""
+    if attributes.get(ATTR_COLOR_MODE) == ColorMode.COLOR_TEMP:
+        return False
+    current = attributes.get(ATTR_XY_COLOR)
+    for xy in (value, current):
+        if not (
+            isinstance(xy, (list, tuple))
+            and len(xy) == 2
+            and all(
+                isinstance(coord, (int, float))
+                and not isinstance(coord, bool)
+                and 0 <= coord <= 1
+                for coord in xy
+            )
+        ):
+            return False
+    return all(
+        abs(target - reported) <= XY_COLOR_TOLERANCE
+        for target, reported in zip(value, current, strict=True)
+    )
+
+
 def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) -> bool:
     """Whether the light's current state already satisfies this target value."""
     if key == ATTR_RGB_COLOR:
         return _is_rgb_color_satisfied(value, attributes)
-    if key not in attributes:
-        return False
-    current = attributes[key]
+    if key == ATTR_XY_COLOR:
+        return _is_xy_color_satisfied(value, attributes)
+    current = attributes.get(key)
     if not isinstance(current, (int, float)) or not isinstance(value, (int, float)):
-        return value == current
+        return key in attributes and value == current
     if key == ATTR_BRIGHTNESS:
         return abs(value - current) <= BRIGHTNESS_TOLERANCE
     if key == ATTR_COLOR_TEMP_KELVIN and value > 0 and current > 0:
@@ -294,8 +317,8 @@ def _remove_redundant_attributes(
     """Filter service data by removing attributes already satisfied by the state.
 
     Removes all attributes from service call data whose values are already present
-    in the target entity's state. Quantized attributes (brightness, color temp) are
-    compared with a small tolerance: a light whose resolution is coarser than Home
+    in the target entity's state. Quantized attributes (brightness, color temp, XY)
+    are compared with a small tolerance: a light whose resolution is coarser than Home
     Assistant's cannot report back the exact value it was given, so exact equality
     would never hold and the attribute would never be filtered. RGB targets use
     exact channel matches when RGB is supported, with native color comparisons
