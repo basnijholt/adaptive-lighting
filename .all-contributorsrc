@@ -1755,6 +1755,15 @@
       "contributions": [
         "ideas"
       ]
+    },
+    {
+      "login": "the-cyberspace",
+      "name": "Roy",
+      "avatar_url": "https://avatars.githubusercontent.com/u/46862733?v=4",
+      "profile": "https://github.com/the-cyberspace",
+      "contributions": [
+        "translation"
+      ]
     }
   ],
   "contributorsPerLine": 7,
