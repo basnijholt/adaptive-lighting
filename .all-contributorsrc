@@ -1810,6 +1810,15 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "PaxonF",
+      "name": "Paxon Fischer",
+      "avatar_url": "https://avatars.githubusercontent.com/u/25188107?v=4",
+      "profile": "https://github.com/PaxonF",
+      "contributions": [
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
