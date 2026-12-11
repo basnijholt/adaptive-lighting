@@ -131,7 +131,7 @@ adaptive_lighting:
 
 ### manual_control_on_external_turn_on
 
-When enabled, an `off` → `on` change is treated as manual control if its context does not match the latest recorded Home Assistant `light.turn_on`. This pauses brightness and color adaptation until manual control resets, rather than skipping just the first adjustment. The usual off/on, explicit reset, and configured timeout rules apply. A later unmatched turn-on marks the light manually controlled again.
+When enabled, an `off` → `on` change is treated as manual control if it does not match the latest recorded Home Assistant `light.turn_on`. This pauses brightness and color adaptation until manual control resets, rather than skipping just the first adjustment. The usual off/on, explicit reset, and configured timeout rules apply. A later unmatched turn-on marks the light manually controlled again.
 
 Manual-control flags are shared by profiles controlling the same light. Use the same turn-on policy on those profiles; mixed policies can allow an earlier profile to adapt before another marks the light manually controlled.
 
@@ -139,7 +139,9 @@ Enable this if you want turn-ons from physical controls or native scenes to pres
 
 Its advantage over simply disabling `detect_non_ha_changes` is that the two behaviors are decoupled: you can keep `detect_non_ha_changes: true` to catch manual dimming of lights that are *already on*, while leaving unmatched turn-ons untouched.
 
-Adaptive Lighting cannot identify every physical versus Home Assistant source. Some integrations replace or omit the service context when they publish device state. In that case, even a Home Assistant turn-on does not match and this option treats it as external.
+Home Assistant keeps a call's context on a light for only 5 seconds. A later `off` → `on` report without a parent or user context also matches when it arrives within 60 seconds of the `light.turn_on`, the light has stayed `off` since before the call, and no `light.turn_off` call followed. A physical turn-on in that window therefore counts as the call. If `intercept` already adapted the call, the light is not adapted when its `on` state arrives; the first periodic update after any transition then adapts it or, with `detect_non_ha_changes: true`, marks attributes that differ significantly from the adapted values as manually controlled. With `adapt_only_on_bare_turn_on`, brightness or color set by the call is marked as manually controlled.
+
+Adaptive Lighting cannot identify every physical versus Home Assistant source. Some integrations replace or omit the service context when they publish device state. Outside the window above, even a Home Assistant turn-on then does not match and this option treats it as external.
 
 ```yaml
 adaptive_lighting:
