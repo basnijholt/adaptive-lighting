@@ -1846,6 +1846,15 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "victorlin",
+      "name": "Victor Lin",
+      "avatar_url": "https://avatars.githubusercontent.com/u/13424970?v=4",
+      "profile": "https://victorl.in/",
+      "contributions": [
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
