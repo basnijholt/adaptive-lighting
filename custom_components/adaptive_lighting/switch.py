@@ -989,12 +989,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self.adapt_color_switch = adapt_color_switch
         self.adapt_brightness_switch = adapt_brightness_switch
         adapt_color_switch.before_turn_on = partial(
-            manager.discard_stale_adaptation_baseline,
+            manager.rebase_adaptation_baseline,
             self,
             LightControlAttributes.COLOR,
         )
         adapt_brightness_switch.before_turn_on = partial(
-            manager.discard_stale_adaptation_baseline,
+            manager.rebase_adaptation_baseline,
             self,
             LightControlAttributes.BRIGHTNESS,
         )
@@ -1560,27 +1560,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
-            on_redundant=self._seed_satisfied_targets,
         )
-
-    def _seed_satisfied_targets(self, state: State, satisfied: ServiceData) -> None:
-        """Restore missing comparison targets without recording a command."""
-        if self._removed or self.hass.is_stopping:
-            return
-        light = state.entity_id
-        baseline = self.manager.last_service_data.get(light, {})
-        recorded = get_light_control_attributes(baseline)
-        missing = get_light_control_attributes(satisfied) & ~recorded
-        if not missing:
-            return
-        if LightControlAttributes.BRIGHTNESS in missing:
-            baseline[ATTR_BRIGHTNESS] = satisfied[ATTR_BRIGHTNESS]
-        if LightControlAttributes.COLOR in missing:
-            if (rgb := satisfied.get(ATTR_RGB_COLOR)) is not None:
-                baseline[ATTR_RGB_COLOR] = rgb_comparison_target(rgb, state.attributes)
-            else:
-                baseline[ATTR_COLOR_TEMP_KELVIN] = satisfied[ATTR_COLOR_TEMP_KELVIN]
-        self.manager.last_service_data[light] = baseline
 
     async def _adapt_light(
         self,
@@ -3106,12 +3086,12 @@ class AdaptiveLightingManager:
             return LightControlAttributes.NONE
         return enabled & ~relevant_manual
 
-    def discard_stale_adaptation_baseline(
+    def rebase_adaptation_baseline(
         self,
         switch: AdaptiveSwitch,
         axis: LightControlAttributes,
     ) -> None:
-        """Forget stale adaptation targets without disturbing manual baselines."""
+        """Use the report at re-enable to ignore changes made while disabled."""
         keys = (
             BRIGHTNESS_ATTRS
             if axis == LightControlAttributes.BRIGHTNESS
@@ -3123,11 +3103,23 @@ class AdaptiveLightingManager:
             owner_filter=lambda owner: owner.is_on is True
             and axis in owner.enabled_adaptation_attributes,
         ):
+            state = self.hass.states.get(light)
+            if state is not None and state.state != STATE_ON:
+                state = None
+
             if axis in self.get_manual_control_attributes(light):
-                continue
-            if baseline := self.last_service_data.get(light):
+                self.invalidate_manual_control_state(light, axis)
+                if state is not None:
+                    self.update_manual_control_state(light, state, axis)
+
+            if (baseline := self.last_service_data.get(light)) is not None:
                 for key in keys:
                     baseline.pop(key, None)
+                    if (
+                        state is not None
+                        and (value := state.attributes.get(key)) is not None
+                    ):
+                        baseline[key] = value
             if axis == LightControlAttributes.COLOR:
                 self.state_before_color_command.pop(light, None)
 

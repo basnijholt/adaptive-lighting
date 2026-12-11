@@ -2655,13 +2655,15 @@ async def test_reenabling_adaptation_keeps_sibling_brightness_baseline(hass):
 
 
 @pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("dim_while_disabled", [False, True])
 async def test_reenable_brightness_preserves_manual_timeout(
     hass,
     freezer,
     cleanup,
     explicit,
+    dim_while_disabled,
 ):
-    """Re-enabling brightness keeps the baseline of its existing manual pause."""
+    """A paused axis renews its timer only for changes after re-enable."""
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {
@@ -2687,12 +2689,24 @@ async def test_reenable_brightness_preserves_manual_timeout(
     await hass.async_block_till_done()
     manager = switch.manager
     timer = manager.auto_reset_manual_control_timers[eid]
+    original_task = timer.task
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
     await switch.adapt_brightness_switch.async_turn_off()
     freezer.tick(90)
-    assert timer.remaining_time() == 3510
+    if dim_while_disabled:
+        set_light_brightness(light, 77 if explicit else 40)
+        light.async_write_ha_state()
+        await hass.async_block_till_done()
 
     await switch.adapt_brightness_switch.async_turn_on()
-    set_light_brightness(light, 200)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert not events
+    assert timer.task is original_task
+    assert timer.remaining_time() == 3510
+
+    set_light_brightness(light, 40 if explicit and dim_while_disabled else 200)
     light.async_write_ha_state()
     await switch._async_update_at_interval_action()
     await hass.async_block_till_done()
@@ -2700,11 +2714,17 @@ async def test_reenable_brightness_preserves_manual_timeout(
         manager.get_manual_control_attributes(eid) == LightControlAttributes.BRIGHTNESS
     )
     assert timer.remaining_time() == 3600
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
+        LightControlAttributes.BRIGHTNESS,
+    ]
 
 
-@pytest.mark.parametrize("change", [None, "color_target", "physical_brightness"])
-async def test_reenable_brightness_reestablishes_missing_target(hass, change):
-    """Detect the first physical change even if a matching target wasn't resent."""
+@pytest.mark.parametrize(
+    "change",
+    [None, "color_target", "while_disabled", "after_reenable"],
+)
+async def test_reenable_brightness_detects_subsequent_changes(hass, change):
+    """Detect changes after re-enable, even before the next interval."""
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {
@@ -2728,22 +2748,23 @@ async def test_reenable_brightness_reestablishes_missing_target(hass, change):
                 "force_rgb_color": False,
             },
         )
-    elif change == "physical_brightness":
+    elif change == "while_disabled":
         set_light_brightness(light, 77)
         light.async_write_ha_state()
     await switch.adapt_brightness_switch.async_turn_on()
     manager = switch.manager
-    assert ATTR_BRIGHTNESS not in manager.last_service_data[eid]
 
     calls = _track_adaptive_light_calls(hass)
-    await switch._async_update_at_interval_action()
-    await hass.async_block_till_done()
-    assert len(calls) == (change is not None)
-    assert any(ATTR_BRIGHTNESS in call for call in calls) == (
-        change == "physical_brightness"
-    )
-    assert not manager.get_manual_control_attributes(eid)
-    assert light.brightness == manager.last_service_data[eid][ATTR_BRIGHTNESS] == 128
+    if change != "after_reenable":
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        assert len(calls) == (change is not None)
+        assert any(ATTR_BRIGHTNESS in call for call in calls) == (
+            change == "while_disabled"
+        )
+        assert not manager.get_manual_control_attributes(eid)
+        assert light.brightness == 128
+        calls.clear()
 
     set_light_brightness(light, 77)
     light.async_write_ha_state()
@@ -2753,6 +2774,7 @@ async def test_reenable_brightness_reestablishes_missing_target(hass, change):
         manager.get_manual_control_attributes(eid) == LightControlAttributes.BRIGHTNESS
     )
     assert light.brightness == 77
+    assert not any(ATTR_BRIGHTNESS in call for call in calls)
 
 
 async def test_manual_control_state_ignores_incomplete_entries(hass):
