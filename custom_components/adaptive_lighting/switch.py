@@ -3707,7 +3707,10 @@ class AdaptiveLightingManager:
                 event.context.id,
             )
 
-            if self.is_proactively_adapting(event.context.id, entity_id):
+            if self.is_proactively_adapting(
+                event.context.id,
+                entity_id,
+            ) or self._is_late_state_of_proactive_turn_on(entity_id, event):
                 _LOGGER.debug(
                     "Skipping responding to 'off' → 'on' event for '%s' with context.id='%s' because"
                     " we are already proactively adapting",
@@ -3980,6 +3983,24 @@ class AdaptiveLightingManager:
         if off_to_on_event.context.id == turn_on_event.context.id:
             return True
         return self._is_late_turn_on_state(entity_id, turn_on_event, off_to_on_event)
+
+    def _is_late_state_of_proactive_turn_on(
+        self,
+        entity_id: str,
+        off_to_on_event: Event[EventStateChangedData],
+    ) -> bool:
+        """Check if an 'off' → 'on' event is the late state of an adapted turn-on.
+
+        The intercepted call (or our own follow-up) already carried the adaptation,
+        so the late state acknowledges it like an on-time state would. Responding
+        would cancel its transition and follow-up commands and adapt again.
+        """
+        turn_on_event = self.turn_on_event.get(entity_id)
+        return (
+            turn_on_event is not None
+            and self.is_proactively_adapting(turn_on_event.context.id, entity_id)
+            and self._is_late_turn_on_state(entity_id, turn_on_event, off_to_on_event)
+        )
 
     def _is_late_turn_on_state(
         self,

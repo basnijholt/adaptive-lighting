@@ -7531,6 +7531,8 @@ async def _turn_on_with_late_state_report(
     *,
     report_context=None,
     turn_off_before_report=False,
+    service_data=None,
+    entity_id=ENTITY_LIGHT_1,
 ):
     """Call `light.turn_on` and let the light report 'on' `delay` seconds later.
 
@@ -7541,7 +7543,7 @@ async def _turn_on_with_late_state_report(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        {ATTR_ENTITY_ID: entity_id},
         blocking=True,
     )
     freezer.tick(TURNING_OFF_DELAY + 1)
@@ -7553,7 +7555,7 @@ async def _turn_on_with_late_state_report(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+            {ATTR_ENTITY_ID: entity_id, **(service_data or {})},
             blocking=True,
             context=call_context,
         )
@@ -7562,23 +7564,23 @@ async def _turn_on_with_late_state_report(
             await hass.services.async_call(
                 LIGHT_DOMAIN,
                 SERVICE_TURN_OFF,
-                {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+                {ATTR_ENTITY_ID: entity_id},
                 blocking=True,
             )
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_OFF
+    assert hass.states.get(entity_id).state == STATE_OFF
 
     freezer.tick(delay)
     if report_context is None:
         await light.async_turn_on(**{ATTR_BRIGHTNESS: 200})
-        reported = hass.states.get(ENTITY_LIGHT_1)
+        reported = hass.states.get(entity_id)
         assert reported.state == STATE_ON
         assert reported.context.id != call_context.id
         assert reported.context.parent_id is None
     else:
-        attributes = dict(hass.states.get(ENTITY_LIGHT_1).attributes)
+        attributes = dict(hass.states.get(entity_id).attributes)
         hass.states.async_set(
-            ENTITY_LIGHT_1,
+            entity_id,
             STATE_ON,
             {**attributes, ATTR_BRIGHTNESS: 200},
             context=report_context,
@@ -7618,6 +7620,8 @@ async def test_late_turn_on_state_report_is_matched_to_turn_on(
     )
     events = []
     hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    calls = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
 
     await _turn_on_with_late_state_report(hass, freezer, light, delay)
 
@@ -7627,6 +7631,145 @@ async def test_late_turn_on_state_report_is_matched_to_turn_on(
         == LightControlAttributes.NONE
     )
     assert switch.manager.last_service_data[ENTITY_LIGHT_1][ATTR_BRIGHTNESS] == 128
+    turn_on_calls = [
+        call.data[ATTR_SERVICE_DATA]
+        for call in calls
+        if call.data["domain"] == LIGHT_DOMAIN
+        and call.data["service"] == SERVICE_TURN_ON
+    ]
+    # With intercept, the call itself carried the adaptation. Without it,
+    # Adaptive Lighting adapts the light once the report arrives.
+    assert len(turn_on_calls) == (1 if intercept else 2)
+
+
+@pytest.mark.parametrize(
+    "config",
+    _LATE_STATE_CONFIGS.values(),
+    ids=_LATE_STATE_CONFIGS,
+)
+@pytest.mark.parametrize(
+    ("service_data", "prefer_rgb_color"),
+    [
+        ({ATTR_TRANSITION: 30}, False),
+        ({ATTR_TRANSITION: 30, ATTR_RGB_COLOR: (255, 0, 0)}, True),
+    ],
+    ids=["fade", "fade_with_caller_color"],
+)
+async def test_late_turn_on_state_report_keeps_intercepted_turn_on(
+    hass,
+    freezer,
+    cleanup,
+    config,
+    service_data,
+    prefer_rgb_color,
+):
+    """A late report of an intercepted `light.turn_on` acknowledges that call.
+
+    The intercepted call already carried the adaptation. As for an on-time report,
+    the report must not cancel its transition or send a second `light.turn_on`
+    that cuts off the fade or replaces the caller's color.
+    """
+    # The third light supports transitions, so the call starts a transition timer.
+    switch, (*_, light) = await setup_lights_and_switch(
+        hass,
+        {
+            **config,
+            CONF_INTERCEPT: True,
+            CONF_PREFER_RGB_COLOR: prefer_rgb_color,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+        all_lights=True,
+    )
+    calls = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
+
+    await _turn_on_with_late_state_report(
+        hass,
+        freezer,
+        light,
+        12,
+        service_data=service_data,
+        entity_id=ENTITY_LIGHT_3,
+    )
+
+    turn_on_calls = [
+        call.data[ATTR_SERVICE_DATA]
+        for call in calls
+        if call.data["domain"] == LIGHT_DOMAIN
+        and call.data["service"] == SERVICE_TURN_ON
+    ]
+    assert len(turn_on_calls) == 1
+    assert turn_on_calls[0][ATTR_TRANSITION] == 30
+    assert switch.manager.is_transition_timer_running(ENTITY_LIGHT_3)
+    assert switch.manager.last_service_data[ENTITY_LIGHT_3][ATTR_TRANSITION] == 30
+    assert (
+        switch.manager.get_manual_control_attributes(ENTITY_LIGHT_3)
+        == LightControlAttributes.NONE
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    _LATE_STATE_CONFIGS.values(),
+    ids=_LATE_STATE_CONFIGS,
+)
+async def test_late_turn_on_state_report_keeps_split_follow_up(
+    hass,
+    freezer,
+    cleanup,
+    config,
+):
+    """A late report that arrives before the split follow-up keeps that follow-up.
+
+    With `separate_turn_on_commands`, the intercepted call sets brightness and
+    Adaptive Lighting's follow-up `light.turn_on` sets the color afterwards.
+    """
+    switch, (*_, light) = await setup_lights_and_switch(
+        hass,
+        {
+            **config,
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+        all_lights=True,
+    )
+    calls = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
+
+    await _turn_on_with_late_state_report(
+        hass,
+        freezer,
+        light,
+        12,
+        service_data={ATTR_TRANSITION: 30},
+        entity_id=ENTITY_LIGHT_3,
+    )
+
+    follow_ups = list(switch.manager.adaptation_tasks)
+    assert follow_ups
+    assert not any(task.done() for task in follow_ups)
+    for _ in range(60):
+        if all(task.done() for task in follow_ups):
+            break
+        freezer.tick(1)
+        await asyncio.sleep(0)
+    assert all(task.done() for task in follow_ups)
+    await asyncio.gather(*follow_ups)
+    await hass.async_block_till_done()
+
+    turn_on_calls = [
+        call
+        for call in calls
+        if call.data["domain"] == LIGHT_DOMAIN
+        and call.data["service"] == SERVICE_TURN_ON
+    ]
+    assert len(turn_on_calls) == 2
+    follow_up = turn_on_calls[1]
+    assert is_our_context(follow_up.context, "adapt_lights")
+    assert ATTR_COLOR_TEMP_KELVIN in follow_up.data[ATTR_SERVICE_DATA]
 
 
 @pytest.mark.parametrize("intercept", [True, False])
