@@ -1610,6 +1610,23 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             and self._sun_light_settings.sleep_rgb_or_color_temp == ATTR_RGB_COLOR
         )
 
+    def _prefers_rgb_color(
+        self,
+        prefer_rgb_color: bool,
+        *,
+        transition: int | None = None,
+    ) -> bool:
+        """Check RGB preference using prepared settings or a fresh prediction."""
+        if prefer_rgb_color or self._sleep_rgb_active:
+            return True
+        settings = self._settings
+        if transition is not None:
+            settings = self._sun_light_settings.get_settings(
+                self.sleep_mode_switch.is_on,
+                transition,
+            )
+        return bool(settings["force_rgb_color"])
+
     def _uses_planckian_xy(self, features: set[str], prefer_rgb_color: bool) -> bool:
         return (
             self._use_xy_for_color_temp
@@ -1627,11 +1644,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         transition: int,
     ) -> ServiceData:
         """Select a native color target from the current adaptation settings."""
-        use_rgb = (
-            prefer_rgb_color
-            or self._sleep_rgb_active
-            or self._settings["force_rgb_color"]
-        )
+        use_rgb = self._prefers_rgb_color(prefer_rgb_color)
         if "color_temp" in features and not (use_rgb and "color" in features):
             _LOGGER.debug(
                 "%s: Setting color_temp of light %s",
@@ -2621,6 +2634,14 @@ class AdaptiveLightingManager:
                 for eid in _entity_ids
                 if (state := self.hass.states.get(eid)) is not None
             )
+            # Caller color is not an adaptation phase and must not split the transition.
+            preserve_color = LightControlAttributes.COLOR in requested and (
+                planckian_xy
+                or switch._prefers_rgb_color(
+                    switch._prefer_rgb_color,
+                    transition=transition,
+                )
+            )
             if not has_intercepted:
                 _LOGGER.debug(
                     "(3) _service_interceptor_turn_on_handler: intercepting entity_ids='%s'",
@@ -2635,14 +2656,13 @@ class AdaptiveLightingManager:
                         data=modify_service_data(service_data, _entity_ids),
                         caller_axes=requested,
                         planckian_xy=planckian_xy,
+                        preserve_color=preserve_color,
                     )
                 )
                 has_intercepted = True
                 continue
 
-            if (planckian_xy and LightControlAttributes.COLOR in requested) or (
-                requested & ~switch.enabled_adaptation_attributes
-            ):
+            if preserve_color or requested & ~switch.enabled_adaptation_attributes:
                 # Replay profiles that need caller values _adapt_light would drop.
                 skipped.extend(_entity_ids)
                 continue
@@ -2782,7 +2802,10 @@ class AdaptiveLightingManager:
         non_color_params = {
             key: value for key, value in params.items() if key not in excluded
         }
-        partition_native_colors = planckian_xy and LightControlAttributes.COLOR in axes
+        # prepare_adaptation_data has refreshed the settings for the shared command.
+        partition_native_colors = LightControlAttributes.COLOR in axes and (
+            planckian_xy or switch._prefers_rgb_color(switch._prefer_rgb_color)
+        )
 
         shared_targets: list[str] = []
         differing_targets: dict[tuple[str, Any], list[str]] = {}
@@ -2810,12 +2833,14 @@ class AdaptiveLightingManager:
                     color = {ATTR_COLOR_TEMP_KELVIN: clamped}
                     target.update(color)
             context = call.context
-            if color and any(params.get(key) != value for key, value in color.items()):
+            if color:
                 attribute, value = next(iter(color.items()))
-                if isinstance(value, list):
-                    # Configured RGB can be a list; use a hashable dispatch target.
-                    value = tuple(value)
-                    target[attribute] = value
+                shared = params.get(attribute)
+                # Configured RGB can be a list; compare and group by tuple value.
+                shared = tuple(shared) if isinstance(shared, list) else shared
+                value = tuple(value) if isinstance(value, list) else value
+            if color and shared != value:
+                target[attribute] = value
                 differing_targets.setdefault((attribute, value), []).append(entity_id)
                 differing_context = differing_context or self.create_context(
                     "intercept",
@@ -2868,6 +2893,7 @@ class AdaptiveLightingManager:
         *,
         caller_axes: LightControlAttributes,
         planckian_xy: bool,
+        preserve_color: bool,
     ) -> list[ServiceCallDispatch] | None:
         _LOGGER.debug(
             "Intercepted TURN_ON call with data %s (%s)",
@@ -2875,8 +2901,6 @@ class AdaptiveLightingManager:
             call.context.id,
         )
 
-        # Caller color is not an adaptation phase and must not split the transition.
-        preserve_color = planckian_xy and LightControlAttributes.COLOR in caller_axes
         # Reset because turning on the light, this also happens in
         # `state_changed_event_listener`, however, this function is called
         # before that one.
