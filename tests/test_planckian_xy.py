@@ -1,6 +1,8 @@
 """Tests for Planckian XY adaptation and native color readback."""
 
 import asyncio
+from datetime import datetime, time, timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
@@ -12,6 +14,7 @@ from homeassistant.components.adaptive_lighting.color_and_brightness import (
     color_temperature_to_planckian_xy,
 )
 from homeassistant.components.adaptive_lighting.const import (
+    CONF_ADAPT_UNTIL_SLEEP,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_INITIAL_TRANSITION,
     CONF_INTERCEPT,
@@ -21,8 +24,11 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_MIN_COLOR_TEMP,
     CONF_MULTI_LIGHT_INTERCEPT,
     CONF_PREFER_RGB_COLOR,
+    CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SLEEP_RGB_COLOR,
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
+    CONF_SUNRISE_TIME,
+    CONF_SUNSET_TIME,
     CONF_USE_XY_FOR_COLOR_TEMP,
     DOMAIN,
     SERVICE_CHANGE_SWITCH_SETTINGS,
@@ -37,6 +43,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_XY_COLOR,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     ColorMode,
     LightEntity,
@@ -46,6 +53,7 @@ from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import ATTR_ENTITY_ID, CONF_LIGHTS, STATE_ON
 from homeassistant.core import Context, State
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from homeassistant.util.color import (
     color_RGB_to_xy,
@@ -83,6 +91,10 @@ class _NativeColorLight(LightEntity):
         ):
             if attr in kwargs:
                 setattr(self, f"_attr_{attr}", kwargs[attr])
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs):  # noqa: ARG002
+        self._attr_is_on = False
         self.async_write_ha_state()
 
 
@@ -169,13 +181,15 @@ async def test_runtime_planckian_option_and_diagnostics(hass):
 
 
 @pytest.mark.parametrize(
-    ("xy_first", "min_kelvin", "caller_xy"),
+    ("xy_first", "min_kelvin", "caller_xy", "split"),
     [
-        pytest.param(False, 2000, False, id="ct-first"),
-        pytest.param(True, 2000, False, id="xy-first"),
-        pytest.param(False, 4000, False, id="clamped-ct-first"),
-        pytest.param(True, 4000, False, id="clamped-ct-last"),
-        pytest.param(True, 2000, True, id="caller-xy-keeps-shared-payload"),
+        pytest.param(False, 2000, None, False, id="ct-first"),
+        pytest.param(True, 2000, None, False, id="xy-first"),
+        pytest.param(False, 4000, None, False, id="clamped-ct-first"),
+        pytest.param(True, 4000, None, False, id="clamped-ct-last"),
+        pytest.param(True, 2000, (0.5, 0.4), False, id="caller-xy"),
+        pytest.param(True, 2000, (0.5, 0.4), True, id="caller-xy-split"),
+        pytest.param(False, 2000, (0.5, 0.4), False, id="caller-xy-ct-first"),
     ],
 )
 async def test_mixed_turn_on_uses_each_native_target(
@@ -183,6 +197,7 @@ async def test_mixed_turn_on_uses_each_native_target(
     xy_first,
     min_kelvin,
     caller_xy,
+    split,
 ):
     """The shared color cannot change the target or baseline of other modes."""
     xy = _NativeColorLight("a_xy" if xy_first else "b_xy", ColorMode.XY)
@@ -199,6 +214,7 @@ async def test_mixed_turn_on_uses_each_native_target(
             CONF_MULTI_LIGHT_INTERCEPT: True,
             CONF_DETECT_NON_HA_CHANGES: True,
             CONF_INITIAL_TRANSITION: 0,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
             CONF_USE_XY_FOR_COLOR_TEMP: True,
             CONF_MIN_COLOR_TEMP: 3500,
             CONF_MAX_COLOR_TEMP: 3500,
@@ -206,17 +222,18 @@ async def test_mixed_turn_on_uses_each_native_target(
             CONF_MAX_BRIGHTNESS: 50,
         },
     )
-    params = {ATTR_XY_COLOR: PLANCKIAN_XY} if caller_xy else {}
+    params = {ATTR_XY_COLOR: caller_xy} if caller_xy else {}
     await _call_light(hass, SERVICE_TURN_ON, lights, **params)
+    await asyncio.gather(*switch.manager.adaptation_tasks)
     await hass.async_block_till_done()
 
     expected = [
-        (xy, ATTR_XY_COLOR, PLANCKIAN_XY),
+        (xy, ATTR_XY_COLOR, caller_xy or PLANCKIAN_XY),
         (
             ct,
             ATTR_COLOR_TEMP_KELVIN,
             (
-                color_xy_to_temperature(*PLANCKIAN_XY)
+                color_xy_to_temperature(*caller_xy)
                 if caller_xy
                 else max(min_kelvin, 3500)
             ),
@@ -225,7 +242,7 @@ async def test_mixed_turn_on_uses_each_native_target(
             rgb,
             ATTR_RGB_COLOR,
             (
-                color_xy_to_RGB(*PLANCKIAN_XY)
+                color_xy_to_RGB(*caller_xy)
                 if caller_xy
                 else tuple(map(round, color_temperature_to_rgb(3500)))
             ),
@@ -259,6 +276,121 @@ async def test_mixed_turn_on_uses_each_native_target(
             context=Context(),
         )
         assert manager.get_manual_control_attributes(xy.entity_id) == manual
+
+
+@pytest.mark.parametrize("blend", ["intensity", "sunset"])
+@pytest.mark.parametrize("on_turn_on", [False, True], ids=["update", "intercept"])
+async def test_mixed_xy_and_rgb_sleep_blend_is_continuous(hass, blend, on_turn_on):
+    """Each bulb starts blending from the white it received before the blend."""
+    rgb = _NativeColorLight("a_rgb", ColorMode.RGB)
+    xy = _NativeColorLight("b_xy", ColorMode.XY)
+    await _setup_native_lights(hass, rgb, xy)
+    lights = [rgb.entity_id, xy.entity_id]
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: lights,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+            CONF_MIN_COLOR_TEMP: 3500,
+            CONF_MAX_COLOR_TEMP: 3500,
+            CONF_SUNRISE_TIME: time(6),
+            CONF_SUNSET_TIME: time(18),
+            CONF_ADAPT_UNTIL_SLEEP: blend == "sunset",
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: ATTR_RGB_COLOR,
+            CONF_SLEEP_RGB_COLOR: (33, 58, 250),
+        },
+    )
+    sunset = datetime(2026, 3, 21, 18, tzinfo=switch._sun_light_settings.timezone)
+    with patch(
+        "homeassistant.components.adaptive_lighting.color_and_brightness.utcnow",
+        return_value=sunset,
+    ) as clock:
+        await _call_light(hass, SERVICE_TURN_ON, lights)
+        await hass.async_block_till_done()
+        white_rgb = tuple(map(round, color_temperature_to_rgb(3500)))
+        assert rgb.rgb_color == white_rgb
+        assert xy.xy_color == PLANCKIAN_XY
+
+        if blend == "intensity":
+            await switch.async_set_intensity(99, adapt=False)
+        else:
+            clock.return_value = sunset + timedelta(seconds=1)
+        if on_turn_on:
+            await _call_light(hass, SERVICE_TURN_OFF, lights)
+            await _call_light(hass, SERVICE_TURN_ON, lights)
+        else:
+            await switch._update_attrs_and_maybe_adapt_lights(
+                context=switch.create_context("test"),
+                transition=0,
+                force=True,
+            )
+        await hass.async_block_till_done()
+
+    assert rgb.rgb_color == pytest.approx(white_rgb, abs=7)
+    assert xy.xy_color == pytest.approx(PLANCKIAN_XY, abs=0.007)
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "driver-error"])
+async def test_mixed_turn_on_waits_for_parallel_color_partition(hass, fail):
+    """The shared bulb can turn on while its peer is still handling the call."""
+    ct = _NativeColorLight("a_ct", ColorMode.COLOR_TEMP)
+    xy = _NativeColorLight("b_xy", ColorMode.XY)
+    await _setup_native_lights(hass, ct, xy)
+    lights = [ct.entity_id, xy.entity_id]
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: lights,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+            CONF_MIN_COLOR_TEMP: 3500,
+            CONF_MAX_COLOR_TEMP: 3500,
+        },
+    )
+
+    shared_on = asyncio.Event()
+    partition_started = asyncio.Event()
+    release_partition = asyncio.Event()
+    turn_on_ct, turn_on_xy = ct.async_turn_on, xy.async_turn_on
+
+    async def mark_shared_on(**kwargs):
+        await turn_on_ct(**kwargs)
+        shared_on.set()
+
+    async def delayed_turn_on(**kwargs):
+        partition_started.set()
+        await release_partition.wait()
+        if fail:
+            msg = "XY driver failed"
+            raise HomeAssistantError(msg)
+        await turn_on_xy(**kwargs)
+
+    with (
+        patch.object(ct, "async_turn_on", side_effect=mark_shared_on),
+        patch.object(xy, "async_turn_on", side_effect=delayed_turn_on),
+    ):
+        turning_on = asyncio.create_task(_call_light(hass, SERVICE_TURN_ON, lights))
+        try:
+            async with asyncio.timeout(2):
+                await partition_started.wait()
+                await shared_on.wait()
+            assert not turning_on.done()
+        finally:
+            release_partition.set()
+            if fail:
+                with pytest.raises(HomeAssistantError, match="XY driver failed"):
+                    await turning_on
+            else:
+                await turning_on
+        await hass.async_block_till_done()
+    assert ct.color_temp_kelvin == 3500
+    if not fail:
+        assert xy.xy_color == PLANCKIAN_XY
 
 
 @pytest.mark.parametrize(
