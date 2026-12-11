@@ -1,95 +1,117 @@
 {
-  "title": "Adaptieve verlichting",
+  "title": "Adaptive Lighting",
   "config": {
     "step": {
       "user": {
-        "title": "Kies een naam voor de adaptieve verlichting integratie",
-        "description": "Elk exemplaar kan meerdere lichten bevatten!",
+        "title": "Kies een naam voor de Adaptive Lighting-instantie",
+        "description": "Elke instantie kan meerdere lampen bevatten!",
         "data": {
           "name": "Naam"
         }
       },
       "menu": {
+        "title": "Aanmaken of dupliceren",
+        "description": "Wil je een nieuwe instantie aanmaken of een bestaande dupliceren?",
         "data": {
           "action": "Actie"
-        },
-        "title": "Maak of dupliceer",
-        "description": "Wil je een nieuwe instantie aanmaken of een bestaande dupliceren?"
+        }
       }
     },
     "abort": {
-      "already_configured": "Dit apparaat is al geconfigureerd"
+      "already_configured": "Apparaat is al geconfigureerd"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Adaptieve verlichting instellingen",
-        "description": "Alle instellingen voor een Adaptieve verlichting component. De optienamen komen overeen met de YAML-instellingen. Er worden geen opties weergegeven als u het item `adaptive_lighting` hebt gedefinieerd in uw YAML-configuratie.\nVoor een demonstratie met interactieve grafieken, parameters en effecten, bezoek [deze web applicatie]({webapp_url}). Voor verdere details, bekijk de [officiële documentatie]({docs_url}).",
+        "title": "Opties voor Adaptive Lighting",
+        "description": "Alleen kleur: schakel Helderheid aanpassen uit op het apparaat van dit profiel. Alleen helderheid: schakel Kleur aanpassen uit. De grenzen hieronder bepalen alleen het bereik wanneer aanpassen is ingeschakeld. Configureer een Adaptive Lighting-component. De optienamen komen overeen met de YAML-instellingen. Als je deze configuratie in YAML hebt gedefinieerd, verschijnen hier geen opties. Bezoek [deze webapp]({webapp_url}) voor interactieve grafieken die het effect van de parameters laten zien. Zie de [officiële documentatie]({docs_url}) voor meer informatie.",
         "data": {
-          "lights": "Lampen: lijst van `light` entiteiten om te bedienen (kan leeg zijn). 🌟",
-          "interval": "interval: Tijd tussen switch-updates. (seconden)",
-          "transition": "Overgangstijd bij het aanbrengen van een wijziging op de lichten (seconden)",
-          "min_brightness": "min_brightness: Laagste helderheid van lichten tijdens een cyclus. (%)",
-          "max_brightness": "max_brightness: Hoogste helderheid van lichten tijdens een cyclus. (%)",
-          "min_color_temp": "min_color_temp, Warmste tint van de kleurtemperatuurcyclus. (Kelvin)",
-          "max_color_temp": "max_color_temp: Koudste tint van de kleurtemperatuurcyclus. (kelvin)",
-          "sleep_brightness": "sleep_brightness, helderheidsinstelling voor slaapstand. (%)",
-          "sleep_color_temp": "sleep_color_temp: Kleurtemperatuurinstelling voor slaapstand. (kelvin)"
+          "lights": "lights: Lijst met lampentiteiten die bediend worden (mag leeg zijn). 🌟",
+          "interval": "interval: Interval",
+          "transition": "transition: Overgang",
+          "min_brightness": "min_brightness: Minimale helderheid in procenten. 💡",
+          "max_brightness": "max_brightness: Maximale helderheid in procenten. 💡",
+          "min_color_temp": "min_color_temp: Warmste kleurtemperatuur in kelvin. 🔥",
+          "max_color_temp": "max_color_temp: Koudste kleurtemperatuur in kelvin. ❄️",
+          "sleep_brightness": "sleep_brightness: Helderheid in slaapmodus",
+          "sleep_color_temp": "sleep_color_temp: Kleurtemperatuur in slaapmodus"
         },
         "data_description": {
-          "interval": "Frequentie om de lampen aan te passen, in seconden. 🔄",
-          "transition": "Duur van de overgang, in seconden, als lampen aanpassen. 🕑",
-          "sleep_brightness": "Helderheidspercentage van lampen in slaapstand. 😴",
-          "sleep_color_temp": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` gelijk is aan `color_temp`) in Kelvin. 😴"
+          "interval": "Hoe vaak de lampen worden aangepast, in seconden. 🔄",
+          "transition": "Duur van de overgang wanneer lampen veranderen, in seconden. 🕑",
+          "sleep_brightness": "Helderheidspercentage van de lampen in slaapmodus. 😴",
+          "sleep_color_temp": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op `color_temp` staat) in kelvin. 😴"
         },
         "sections": {
           "advanced": {
+            "name": "Geavanceerde instellingen",
+            "description": "Extra instellingen om Adaptive Lighting nauwkeurig af te stellen.",
             "data": {
-              "initial_transition": "initial_transition: Wanneer lichten van 'uit' naar 'aan' gaan. (seconden)",
-              "prefer_rgb_color": "prefer_rgb_color: Gebruik waar mogelijk 'rgb_color' in plaats van 'color_temp'.",
-              "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp, gebruik 'rgb_color' of 'color_temp'",
-              "sleep_rgb_color": "sleep_rgb_color, in RGB",
-              "sleep_transition": "sleep_transition: Wanneer 'sleep_state' verandert. (seconden)",
-              "transition_until_sleep": "transition_until_sleep: Wanneer ingeschakeld, zal Adaptieve verlichting de slaapinstellingen behandelen als het minimum, overgaand naar deze waarden na zonsondergang. 🌙",
-              "sunrise_time": "sunrise_time: Handmatige wijziging van de zonsopgangstijd, indien 'Geen', wordt de werkelijke zonsopgangstijd op uw locatie gebruikt (UU:MM:SS)",
-              "max_sunrise_time": "max_sunrise_time: handmatige aanpassing van de maximale zonsopgangstijd, indien 'Geen', wordt de werkelijke zonsopgangstijd op uw locatie gebruikt (UU:MM:SS)",
-              "sunrise_offset": "sunrise_offset: Hoe lang voor(-) of na(+) zonsopgang uitvoeren (+/- seconden)",
-              "sunset_time": "sunset_time: handmatige onderdrukking van de zonsondergangstijd, indien 'Geen', wordt de werkelijke zonsopgangstijd op uw locatie gebruikt (UU:MM:SS)",
-              "min_sunset_time": "min_sunset_time: handmatige onderdrukking van de minimale zonsondergangstijd, indien 'Geen', wordt de werkelijke zonsondergangstijd op uw locatie gebruikt (UU:MM:SS)",
-              "sunset_offset": "sunset_offset: Hoe lang voor(-) of na(+) zonsondergang uitvoeren (+/- seconden)",
-              "take_over_control": "take_over_control: Als iets anders dan Adaptieve verlichting 'light.turn_on' roept wanneer een lamp al aan is, stop dan met het aanpassen van het licht totdat het (of de schakelaar) uit -> aan gaat.",
-              "detect_non_ha_changes": "detect_non_ha_changes: Detecteert en stopt aanpassingen voor`light.turn_on` statuswijzigingen. Vereist dat`take_over_control` is ingeschakeld. 🕵️ Voorzichtig: ⚠️ Sommige lampen kunnen een 'aan' status vals aangeven, wat kan leiden tot onverwacht inschakelen van lampen. Schakel deze functie uit als je dergelijke problemen tegenkomt.",
-              "only_once": "only_once: pas de verlichting alleen aan wanneer u ze aanzet.",
-              "adapt_only_on_bare_turn_on": "adapt_only_on_bare_turn_on: Bij het initieel inschakelen van de lampen. Als dit op `true` is ingesteld, past Av alleen aan als `light.turn_on` wordt aangeroepen zonder een kleur of helderheid te specificeren. ❌🌈 Dit voorkomt bijvoorbeeld aanpassing bij het activeren van een scène. Als het `false` is, past Av aan ongeacht de aanwezigheid van kleur of helderheid in de initiële `service_data`. `take_over_control` moet ingeschakeld zijn. 🕵️",
-              "separate_turn_on_commands": "separate_turn_on_commands: Scheid de commando's voor elk attribuut (kleur, helderheid, enz.) in 'light.turn_on' (vereist voor sommige lampen).",
-              "send_split_delay": "send_split_delay: wacht tussen commando's (milliseconden), wanneer separate_turn_on_commands wordt gebruikt. Kan ervoor zorgen dat beide commando's correct door de lamp worden afgehandeld.",
-              "adapt_delay": "adapt_delay: wachttijd tussen het inschakelen van het licht (seconden) en het aanbrengen van wijzigingen in de lichtstatus door Adaptieve verlichting. Kan flikkering voorkomen.",
-              "skip_redundant_commands": "skip_redundant_commands: Sla het verzenden van aanpassingscommando's over waarvan de doelstatus al gelijk is aan de bekende status van de lamp. Minimaliseert netwerkverkeer en verbetert de responsiviteit van de aanpassing in sommige situaties. 📉Schakel uit als de fysieke lichtstatus niet meer synchroon loopt met de door HA geregistreerde status.",
-              "intercept": "intercept: Onderschep en pas `light.turn_on` oproepen aan om directe kleur- en helderheidsaanpassing mogelijk te maken. 🏎️ Schakel uit voor lampen die `light.turn_on` niet ondersteunen met kleur en helderheid.",
-              "multi_light_intercept": "multi_light_intercept: Onderschep en pas `light.turn_on` oproepen aan die gericht zijn op meerdere lampen. ➗⚠️ Dit kan resulteren in het opsplitsen van een enkele `light.turn_on` call in meerdere calls, bijvoorbeeld wanneer lampen zich in verschillende schakelaars bevinden. Vereist dat `intercept` is ingeschakeld.",
-              "include_config_in_attributes": "include_config_in_attributes: Toon alle opties als attributen op de schakelaar in Home Assistant wanneer ingesteld op `true`. 📝"
+              "initial_transition": "initial_transition: Eerste overgang",
+              "prefer_rgb_color": "prefer_rgb_color: Geef waar mogelijk de voorkeur aan aanpassing via RGB-kleur boven de kleurtemperatuur van de lamp. 🌈",
+              "use_xy_for_color_temp": "use_xy_for_color_temp: Stuur CIE-`xy_color` op de Planckiaanse kromme in plaats van `rgb_color` om de kleurtemperatuur aan te passen bij lampen die `xy` maar geen `color_temp` ondersteunen. Wordt genegeerd wanneer `prefer_rgb_color` is ingeschakeld of wanneer de RGB-slaapkleur wordt gebruikt.",
+              "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp: RGB of kleurtemperatuur in slaapmodus",
+              "sleep_rgb_color": "sleep_rgb_color: RGB-kleur in slaapmodus",
+              "sleep_transition": "sleep_transition: Overgang naar slaapmodus",
+              "transition_until_sleep": "transition_until_sleep: Laat de nachtkleur rond middernacht (zonnetijd) geleidelijk overgaan naar de ingestelde slaapkleur. Aangepaste kleurverlopen gaan alleen geleidelijk over als het donkere verloop aan beide kanten van middernacht (zonnetijd) ruimte laat. Verandert de ongeschaalde helderheidscurve niet. Dwingt de intensiteitsondergrens `sleep` af. 🌙",
+              "intensity_floor": "intensity_floor: Intensiteitsondergrens",
+              "sunrise_time": "sunrise_time: Tijd zonsopkomst",
+              "min_sunrise_time": "min_sunrise_time: Vroegste zonsopkomst",
+              "max_sunrise_time": "max_sunrise_time: Laatste zonsopkomst",
+              "sunrise_offset": "sunrise_offset: Verschuiving zonsopkomst",
+              "sunset_time": "sunset_time: Tijd zonsondergang",
+              "min_sunset_time": "min_sunset_time: Vroegste zonsondergang",
+              "max_sunset_time": "max_sunset_time: Laatste zonsondergang",
+              "sunset_offset": "sunset_offset: Verschuiving zonsondergang",
+              "brightness_mode": "brightness_mode: Helderheidsmodus",
+              "brightness_mode_time_dark": "brightness_mode_time_dark: Helderheidsverloop rond het donker",
+              "brightness_mode_time_light": "brightness_mode_time_light: Helderheidsverloop rond het licht",
+              "color_temp_mode": "color_temp_mode: Kleurtemperatuurmodus",
+              "color_temp_mode_time_dark": "color_temp_mode_time_dark: Kleurtemperatuurverloop rond het donker",
+              "color_temp_mode_time_light": "color_temp_mode_time_light: Kleurtemperatuurverloop rond het licht",
+              "take_over_control": "take_over_control: Pauzeer het aanpassen van afzonderlijke lampen en geef de (handmatige) bediening over aan andere bronnen die `light.turn_on` aanroepen voor lampen die aan zijn. 🔒",
+              "take_over_control_mode": "take_over_control_mode: Modus voor overnemen bediening",
+              "detect_non_ha_changes": "detect_non_ha_changes: Past lampen aan die van `off` naar `on` gaan zonder bijbehorende inschakeling vanuit Home Assistant (`light.turn_on` of `light.toggle` vanuit `off`), tenzij `manual_control_on_external_turn_on` is ingeschakeld. Dit kan gebeuren met een fysieke schakelaar, een app van de fabrikant, Siri of Google Assistant. Het opnieuw verbinden vanuit `unavailable` wordt apart afgehandeld. Pauzeert het aanpassen en markeert handmatige bediening wanneer externe wijzigingen aan een lamp die al aan is worden gedetecteerd. Vereist dat `take_over_control` is ingeschakeld. 🕵️ Let op: ⚠️ Sommige lampen geven onterecht de status 'aan' door, waardoor lampen onverwacht kunnen inschakelen. Houd er rekening mee dat dit elke `interval` `homeassistant.update_entity` aanroept! Schakel deze functie uit als je zulke problemen ondervindt.",
+              "detect_color_mode_changes": "detect_color_mode_changes: Behandel alleen een gemelde wijziging van de kleurmodus als handmatige bediening wanneer `detect_non_ha_changes` is ingeschakeld. Schakel dit uit voor lampen die gevraagde kleurtemperaturen als RGB/HS melden; wijzigingen in helderheid en echte kleurwijzigingen worden nog steeds gedetecteerd. Wijzigingen van alleen de modus met een gelijkwaardige kleur worden dan genegeerd.",
+              "autoreset_control_seconds": "autoreset_control_seconds: Handmatige bediening automatisch resetten",
+              "only_once": "only_once: Pas lampen alleen aan wanneer ze worden ingeschakeld (`true`) of blijf ze aanpassen (`false`). 🔄",
+              "adapt_only_on_bare_turn_on": "adapt_only_on_bare_turn_on: Bij `true` wordt een helderheid of kleur die in `light.turn_on` is opgegeven alleen als handmatige bediening gemarkeerd als dat aanpassen voor het profiel is ingeschakeld. Zo blijven waarden van scènes behouden; met `pause_changed` kunnen andere ingeschakelde attributen nog steeds worden aangepast. Bij `false` pauzeren expliciete waarden het aanpassen bij inschakelen niet. Vereist `take_over_control`. 🕵️",
+              "manual_control_on_external_turn_on": "manual_control_on_external_turn_on: Behandel inschakelingen zonder bijbehorende `light.turn_on`-context van Home Assistant als handmatige bediening. Het normale resetten van handmatige bediening blijft van toepassing. `detect_non_ha_changes` blijft werken voor lampen die al aan zijn. Vereist dat `take_over_control` is ingeschakeld. 🕵️",
+              "reset_manual_control_on_sleep_mode_change": "reset_manual_control_on_sleep_mode_change: Reset handmatige bediening wanneer de slaapmodusschakelaar wordt omgezet. Stel in op `false` om handmatige bediening te behouden bij wijzigingen van de slaapmodus. 😴",
+              "separate_turn_on_commands": "separate_turn_on_commands: Gebruik afzonderlijke `light.turn_on`-aanroepen voor kleur en helderheid; nodig voor sommige soorten lampen. 🔀",
+              "send_split_delay": "send_split_delay: Vertraging tussen gesplitste commando's",
+              "adapt_delay": "adapt_delay: Vertraging voor aanpassen",
+              "skip_redundant_commands": "skip_redundant_commands: Sla het verzenden van aanpassingscommando's over waarvan de doelstatus al gelijk is aan de bekende status van de lamp. Beperkt het netwerkverkeer en verbetert in sommige situaties de reactiesnelheid van het aanpassen. 📉 Schakel dit uit als de werkelijke status van lampen niet meer overeenkomt met de status die HA heeft vastgelegd.",
+              "intercept": "intercept: Onderschep en pas `light.turn_on`-aanroepen aan, zodat kleur en helderheid direct worden aangepast. 🏎️ Schakel dit uit voor lampen die `light.turn_on` met kleur en helderheid niet ondersteunen.",
+              "multi_light_intercept": "multi_light_intercept: Onderschep en pas `light.turn_on`-aanroepen aan die op meerdere lampen zijn gericht. ➗⚠️ Hierdoor kan één `light.turn_on`-aanroep in meerdere aanroepen worden opgesplitst, bijvoorbeeld wanneer lampen onder verschillende schakelaars vallen. Vereist dat `intercept` is ingeschakeld.",
+              "include_config_in_attributes": "include_config_in_attributes: Toon alle opties als attributen van de schakelaar in Home Assistant wanneer ingesteld op `true`. 📝",
+              "expand_light_groups": "expand_light_groups: Splits lampgroepen op in hun leden (`true`, standaard). Stel in op `false` om commando's naar de groep te sturen en handmatige bediening voor de groep bij te houden. Leden die in acties expliciet als doel zijn opgegeven, blijven afzonderlijke doelen."
             },
             "data_description": {
-              "initial_transition": "Duur van de eerste overgang wanneer de lampen van `uit` naar `aan`gaan, in seconden. ⏲️",
-              "sleep_rgb_or_color_temp": "Gebruik één van beide `\"rgb_color\"` of `\"color_temp\"` in slaapstand. 🌙",
-              "sleep_rgb_color": "RGB kleur in slaapstand (wordt gebruikt wanneer `sleep_rgb_or_color_temp` gelijk is aan \"rgb_color\"). 🌈",
-              "sleep_transition": "Duur van de overgang in seconden, als slaapstand wordt geactiveerd. 😴",
-              "sunrise_time": "Stel een vaste tijd (HH:MM:SS) in voor zonsopkomst. 🌅",
-              "min_sunrise_time": "Stel de tijd (HH:MM:SS) in voor de meest vroege virtuele zonsopkomst, maakt latere zonsopkomsten mogelijk. 🌅",
-              "max_sunrise_time": "Stel de tijd (HH:MM:SS) in voor de laatste virtuele zonsopkomst, maakt eerdere zonsopkomsten mogelijk. 🌅",
-              "sunrise_offset": "Pas de zonsopkomsttijd aan met een positieve of negatieve offset in seconden. ⏰",
-              "sunset_time": "Stel een vaste tijd (HH:MM:SS) in voor zonsondergang. 🌇",
-              "min_sunset_time": "Stel de tijd (HH:MM:SS) in voor de meest vroege virtuele zonsondergang, maakt latere zonsondergangen mogelijk. 🌇",
-              "max_sunset_time": "Stel de tijd (HH:MM:SS) in voor de laatste virtuele zonsondergang, maakt eerdere zonsondergangen mogelijk. 🌇",
-              "sunset_offset": "Pas de tijd van zonsondergang aan met een positieve of negatieve verschuiving in seconden. ⏰",
-              "brightness_mode": "Helderheidsmodus om te gebruiken. Mogelijke waarden zijn `default`, `linear` en `tanh` (gebruikt `brightness_mode_time_dark` en `brightness_mode_time_light`). 📈",
-              "brightness_mode_time_dark": "(Negeer wanneer `brightness_mode='default'`) De duur in seconden van oplopende/aflopende helderheid na/voor zonsopkomst/zonsondergang. 📈📉.",
-              "brightness_mode_time_light": "(Negeer wanneer `brightness_mode='default'`) De duur in seconden van oplopende/aflopende helderheid na/voor zonsopkomst/zonsondergang. 📈📉.",
-              "take_over_control_mode": "De adaptie pauzeermodus wanneer andere bronnen de helderheid en/of kleur van lampen veranderen. `pause_all` pauzeert altijd verandering van zowel helderheid als kleur. `pause_changed` pauzeert alleen de verandering van de extern veranderde eigenschappen en blijft onveranderde eigenschappen aanpassen, bijv. doorgaan met kleur veranderen als alleen helderheid extern is veranderd.",
-              "autoreset_control_seconds": "Herstel de handmatige bediening automatisch na een aantal seconden. Stel in op 0 om uit te schakelen.",
-              "send_split_delay": "Vertraging (ms) tussen `separate_turn_on_commands` voor lampen die geen gelijktijdige helderheids- en kleurinstelling ondersteunen. ⏲️",
-              "adapt_delay": "Wachttijd in (seconden) tussen het aanzetten van de lamp en het toepassen van Adaptieve verlichting veranderingen. Het kan helpen om knipperen tegen te gaan. ⏲️"
+              "initial_transition": "Duur van de eerste overgang wanneer lampen van `off` naar `on` gaan, in seconden. ⏲️",
+              "sleep_rgb_or_color_temp": "Gebruik `\"rgb_color\"` of `\"color_temp\"` in slaapmodus. 🌙",
+              "sleep_rgb_color": "RGB-kleur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op \"rgb_color\" staat). 🌈",
+              "sleep_transition": "Duur van de overgang wanneer de \"slaapmodus\" wordt omgezet, in seconden. 😴",
+              "intensity_floor": "Wat 0% op de intensiteitsregelaar betekent. `sleep` gaat geleidelijk naar `sleep_brightness` en de ingestelde slaapkleur; `minimum` naar `min_brightness`/`min_color_temp`. `transition_until_sleep` dwingt het slaap-eindpunt af. Een lagere intensiteit dimt alleen wanneer het eindpunt onder de huidige adaptieve waarde ligt. 🎚️",
+              "sunrise_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsopkomst. 🌅",
+              "min_sunrise_time": "Stel de vroegste virtuele zonsopkomst in (UU:MM:SS), zodat latere zonsopkomsten mogelijk zijn. 🌅",
+              "max_sunrise_time": "Stel de laatste virtuele zonsopkomst in (UU:MM:SS), zodat eerdere zonsopkomsten mogelijk zijn. 🌅",
+              "sunrise_offset": "Verschuif de zonsopkomst met een positieve of negatieve verschuiving in seconden. ⏰",
+              "sunset_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsondergang. 🌇",
+              "min_sunset_time": "Stel de vroegste virtuele zonsondergang in (UU:MM:SS), zodat latere zonsondergangen mogelijk zijn. 🌇",
+              "max_sunset_time": "Stel de laatste virtuele zonsondergang in (UU:MM:SS), zodat eerdere zonsondergangen mogelijk zijn. 🌇",
+              "sunset_offset": "Verschuif de zonsondergang met een positieve of negatieve verschuiving in seconden. ⏰",
+              "brightness_mode": "Te gebruiken helderheidsmodus. Mogelijke waarden zijn `default`, `linear` en `tanh` (gebruikt `brightness_mode_time_dark` en `brightness_mode_time_light`). 📈",
+              "brightness_mode_time_dark": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid vóór zonsopkomst/na zonsondergang omhoog/omlaag loopt. 📈📉",
+              "brightness_mode_time_light": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid na zonsopkomst/vóór zonsondergang omhoog/omlaag loopt. 📈📉",
+              "color_temp_mode": "Te gebruiken kleurtemperatuurmodus. `default` volgt de stand van de zon (alleen op het zonnemiddaguur het koudst); `linear` en `tanh` lopen rond zonsopkomst/zonsondergang tussen `min_color_temp` en `max_color_temp` en benaderen `max_color_temp` tussen die overgangen in (gebruikt `color_temp_mode_time_dark` en `color_temp_mode_time_light`). 🌡️",
+              "color_temp_mode_time_dark": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur vóór zonsopkomst/na zonsondergang verloopt. 🌡️",
+              "color_temp_mode_time_light": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur na zonsopkomst/vóór zonsondergang verloopt. 🌡️",
+              "take_over_control_mode": "De pauzeermodus voor het aanpassen wanneer andere bronnen de helderheid en/of kleur van lampen wijzigen. `pause_all` pauzeert altijd het aanpassen van zowel helderheid als kleur. `pause_changed` pauzeert alleen het aanpassen van de gewijzigde attributen en blijft de ongewijzigde attributen aanpassen, bijvoorbeeld de kleur blijft aangepast worden wanneer alleen de helderheid is gewijzigd.",
+              "autoreset_control_seconds": "Reset de handmatige bediening automatisch na een aantal seconden. Stel in op 0 om dit uit te schakelen. ⏲️",
+              "send_split_delay": "Vertraging (ms) tussen `separate_turn_on_commands` voor lampen die helderheid en kleur niet tegelijk kunnen instellen. ⏲️",
+              "adapt_delay": "Wachttijd (seconden) tussen het inschakelen van een lamp en het toepassen van wijzigingen door Adaptive Lighting. Kan flikkeren helpen voorkomen. ⏲️"
             }
           }
         }
@@ -97,141 +119,218 @@
     },
     "error": {
       "option_error": "Ongeldige optie",
-      "entity_missing": "Een of meer geselecteerde lichtentiteiten ontbreken in Home Assistant"
+      "entity_missing": "Een of meer geselecteerde lampentiteiten ontbreken in Home Assistant"
     }
   },
   "services": {
-    "change_switch_settings": {
-      "fields": {
-        "only_once": {
-          "description": "Pas lampen alleen aan wanneer ze zijn ingeschakeld (`true`) of blijf ze aanpassen (`false`). 🔄"
-        },
-        "sunrise_offset": {
-          "description": "Pas de tijd van zonsopkomst aan met een positieve of negatieve verschuiving in seconden. ⏰"
-        },
-        "sunset_offset": {
-          "description": "Pas de tijd van zonsondergang aan met een positieve of negatieve offset in seconden. ⏰"
-        },
-        "sleep_transition": {
-          "description": "Duur van de overgang in seconden, als slaapstand wordt geactiveerd. 😴"
-        },
-        "entity_id": {
-          "description": "entiteit_id van de schakelaar. 📝"
-        },
-        "transition": {
-          "description": "Duur van de overgang in seconden, als lampen aanpassen. 🕑"
-        },
-        "autoreset_control_seconds": {
-          "description": "Herstel de handmatige bediening na een aantal seconden. Stel in op 0 om uit te schakelen."
-        },
-        "sleep_brightness": {
-          "description": "Helderheidspercentage van lampen in slaapmodus. 😴"
-        },
-        "sleep_color_temp": {
-          "description": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` `color_temp` is) in Kelvin. 😴"
-        },
-        "max_color_temp": {
-          "description": "Koudste kleurtemperatuur in Kelvin. ❄️"
-        },
-        "initial_transition": {
-          "description": "Duur van de eerste overgang wanneer de lampen van `uit` naar `aan`gaan, in seconden. ⏲️"
-        },
-        "take_over_control": {
-          "description": "Schakel Adaptieve verlichting uit als een andere bron `light.turn_on` aanroept terwijl de lampen aan zijn en worden aangepast. Let op dit roept`homeassistant.update_entity` elke `interval`aan."
-        },
-        "detect_non_ha_changes": {
-          "description": "Detecteert en stopt aanpassingen voor niet-`light.turn_on` state veranderingen. `take_over_control` moet actief zijn. 🕵️ Let op:⚠️Sommige lampen kunnen incorrect een 'on' state weergeven, wat resulteert in lampen die onverwacht aan gaan. Schakel deze feature uit wanneer deze fout zich voordoet."
-        },
-        "max_sunrise_time": {
-          "description": "Stel de tijd (HH:MM:SS) in voor de laatste virtuele zonsopkomst, maakt eerdere zonsopkomsten mogelijk. 🌅"
-        },
-        "min_brightness": {
-          "description": "Minimale helderheid in procenten. 💡"
-        },
-        "min_color_temp": {
-          "description": "Meest warme kleurtemperatuur ins Kelvin. 🔥"
-        },
-        "sleep_rgb_or_color_temp": {
-          "description": "Gebruik één van beide `\"rgb_color\"` of `\"color_temp\"` in slaapstand. 🌙"
-        },
-        "sunrise_time": {
-          "description": "Stel een vaste tijd (HH:MM:SS) in voor zonsopkomst. 🌅"
-        },
-        "include_config_in_attributes": {
-          "description": "Toon alle opties als attributen bij de schakelaar in Home Assistant wanneer ingesteld op `true`. 📝"
-        },
-        "max_brightness": {
-          "description": "Maximale helderheid in procenten. 💡"
-        },
-        "sleep_rgb_color": {
-          "description": "RGB kleur in slaapstand (wordt gebruikt wanneer `sleep_rgb_or_color_temp` gelijk is aan \"rgb_color\"). 🌈"
-        },
-        "adapt_delay": {
-          "description": "Wachttijd in (seconden) tussen het aanzetten van de lamp en het toepassen van Adaptieve verlichting veranderingen. Het kan helpen om knipperen tegen te gaan. ⏲️"
-        },
-        "use_defaults": {
-          "description": "Stelt niet gespecificeerde waarden in voor deze service call. Opties: \"current\" (standaard, behoudt huidige waarden), \"factory\" (herstelt de gedocumenteerde standaardwaarden), of \"configuration\" (zet instellingen terug naar de standaardwaarden in de configuratie ). ⚙️"
-        },
-        "separate_turn_on_commands": {
-          "description": "Gebruik aparte `light.turn_on` calls voor kleur en helderheid, dit is nodig voor bepaalde lampen. 🔀"
-        },
-        "prefer_rgb_color": {
-          "description": "Geef de voorkeur aan RGB kleuren boven de kleurtemperatuur van de lamp wanneer mogelijk. 🌈"
-        },
-        "send_split_delay": {
-          "description": "Vertraging (ms) tussen `separate_turn_on_commands` voor lampen die geen gelijktijdige helderheids- en kleurinstelling ondersteunen. ⏲️"
-        },
-        "sunset_time": {
-          "description": "Stel een vaste tijd (HH:MM:SS) in voor zonsondergang. 🌇"
-        },
-        "min_sunset_time": {
-          "description": "Stel de tijd (HH:MM:SS) in voor de meest vroege virtuele zonsondergang, maakt latere zonsondergangen mogelijk. 🌇"
-        },
-        "take_over_control_mode": {
-          "description": "De adaptie pauzeermodus wanneer andere bronnen de helderheid en/of kleur van lampen veranderen. `pause_all` pauzeert altijd verandering van zowel helderheid als kleur. `pause_changed` pauzeert alleen de verandering van de extern veranderde eigenschappen en blijft onveranderde eigenschappen aanpassen, bijv. doorgaan met kleur veranderen als alleen helderheid extern is veranderd."
-        }
-      },
-      "description": "Wijzig alle gewenste instellingen in de schakelaar. Alle opties hier zijn hetzelfde als in de configuratie."
-    },
     "apply": {
+      "name": "Toepassen",
+      "description": "Past de huidige instellingen van Adaptive Lighting toe op lampen.",
       "fields": {
+        "entity_id": {
+          "description": "De `entity_id` van de schakelaar met de toe te passen instellingen. 📝",
+          "name": "Entiteit"
+        },
         "lights": {
-          "description": "Een lamp (of een lijst van lampen) waarop de instellingen worden toegepast."
+          "description": "Een lamp (of lijst met lampen) waarop de instellingen worden toegepast. 💡",
+          "name": "Lampen"
         },
         "transition": {
-          "description": "Duur van de overgang in seconden, als lampen aanpassen. 🕑"
-        },
-        "entity_id": {
-          "description": "De `entity_id` van de schakelaar met de toe te passen instellingen. 📝"
+          "description": "Duur van de overgang wanneer lampen veranderen, in seconden. 🕑",
+          "name": "Overgang"
         },
         "adapt_brightness": {
-          "description": "Of de helderheid van het licht moet worden aangepast. 🌞"
-        },
-        "turn_on_lights": {
-          "description": "Of de lampen moeten worden aangezet die momenteel uit zijn.🔆"
+          "description": "Of de helderheid van de lamp moet worden aangepast. 🌞",
+          "name": "Helderheid aanpassen"
         },
         "adapt_color": {
-          "description": "Aanpassen aan de kleur van de omringende verlichting. 🌈"
+          "description": "Of de kleur moet worden aangepast bij lampen die dat ondersteunen. 🌈",
+          "name": "Kleur aanpassen"
         },
         "prefer_rgb_color": {
-          "description": "Geef de voorkeur aan RGB kleuren boven de kleurtemperatuur van de lamp wanneer mogelijk. 🌈"
+          "description": "Of voor alleen deze aanroep RGB-kleur de voorkeur krijgt boven kleurtemperatuur (standaard `false`). Gebruik `adaptive_lighting.change_switch_settings` om dit voor volgende automatische aanpassingen te wijzigen. 🌈",
+          "name": "Voorkeur voor RGB-kleur"
+        },
+        "turn_on_lights": {
+          "description": "Of lampen die nu uit zijn moeten worden ingeschakeld. 🔆",
+          "name": "Lampen inschakelen"
         }
-      },
-      "description": "Past de huidige Adaptieve verlichting instellingen toe op de lampen."
+      }
     },
     "set_manual_control": {
+      "name": "Handmatige bediening instellen",
+      "description": "Geef aan of een lamp 'handmatig bediend' wordt.",
       "fields": {
+        "entity_id": {
+          "description": "De `entity_id` van de schakelaar waarin de lamp als `manually controlled` wordt gemarkeerd of niet meer gemarkeerd. 📝",
+          "name": "Entiteit"
+        },
         "lights": {
-          "description": "entiteit_id(s) van de lamp(en), indien niets wordt gespecificeerd, worden alle lampen in de schakelaar geselecteerd. 💡"
+          "description": "entity_id('s) van lampen; als niets is opgegeven, worden alle lampen van de schakelaar geselecteerd. 💡",
+          "name": "Lampen"
         },
         "manual_control": {
-          "description": "Of de lamp moet worden toegevoegd (`\"true\"`) of verwijderd (`\"false\"`) van de `manual_control` lijst. 🔒"
-        },
-        "entity_id": {
-          "description": "De `entity_id` van de schakelaar waarvan het licht moet worden (on)gemarkeerd als  `manually controlled`. 📝"
+          "description": "Of alle aangepaste attributen van de lamp aan de lijst \"manual_control\" moeten worden toegevoegd (\"true\") of eruit verwijderd (\"false\"), of de naam van een attribuut om alleen dat toe te voegen. 🔒",
+          "name": "Handmatige bediening"
         }
-      },
-      "description": "Geef aan of een lamp 'manually controlled' is."
+      }
+    },
+    "change_switch_settings": {
+      "name": "Schakelaarinstellingen wijzigen",
+      "description": "Wijzig de gewenste instellingen van de schakelaar. Alle opties zijn dezelfde als in de configuratie.",
+      "fields": {
+        "use_defaults": {
+          "description": "Bepaalt de standaardwaarden voor instellingen die niet in deze actie zijn opgegeven. Opties: \"current\" (standaard, behoudt de huidige waarden), \"factory\" (zet terug naar de gedocumenteerde standaardwaarden) of \"configuration\" (zet terug naar de standaardwaarden uit de configuratie van de schakelaar). ⚙️",
+          "name": "Standaardwaarden gebruiken"
+        },
+        "include_config_in_attributes": {
+          "description": "Toon alle opties als attributen van de schakelaar in Home Assistant wanneer ingesteld op `true`. 📝",
+          "name": "Configuratie in attributen opnemen"
+        },
+        "initial_transition": {
+          "description": "Duur van de eerste overgang wanneer lampen van `off` naar `on` gaan, in seconden. ⏲️",
+          "name": "Eerste overgang"
+        },
+        "sleep_transition": {
+          "description": "Duur van de overgang wanneer de \"slaapmodus\" wordt omgezet, in seconden. 😴",
+          "name": "Overgang naar slaapmodus"
+        },
+        "intensity_floor": {
+          "description": "Wat 0% op de intensiteitsregelaar betekent. `sleep` gaat geleidelijk naar `sleep_brightness` en de ingestelde slaapkleur; `minimum` naar `min_brightness`/`min_color_temp`. `transition_until_sleep` dwingt het slaap-eindpunt af. Een lagere intensiteit dimt alleen wanneer het eindpunt onder de huidige adaptieve waarde ligt. 🎚️",
+          "name": "Intensiteitsondergrens"
+        },
+        "max_brightness": {
+          "description": "Maximale helderheid in procenten. 💡",
+          "name": "Maximale helderheid"
+        },
+        "max_color_temp": {
+          "description": "Koudste kleurtemperatuur in kelvin. ❄️",
+          "name": "Maximale kleurtemperatuur"
+        },
+        "color_temp_mode": {
+          "description": "Te gebruiken kleurtemperatuurmodus. `default` volgt de stand van de zon (alleen op het zonnemiddaguur het koudst); `linear` en `tanh` lopen rond zonsopkomst/zonsondergang tussen `min_color_temp` en `max_color_temp` en benaderen `max_color_temp` tussen die overgangen in (gebruikt `color_temp_mode_time_dark` en `color_temp_mode_time_light`). 🌡️",
+          "name": "Kleurtemperatuurmodus"
+        },
+        "color_temp_mode_time_dark": {
+          "description": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur vóór zonsopkomst/na zonsondergang verloopt. 🌡️",
+          "name": "Kleurtemperatuurverloop rond het donker"
+        },
+        "color_temp_mode_time_light": {
+          "description": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur na zonsopkomst/vóór zonsondergang verloopt. 🌡️",
+          "name": "Kleurtemperatuurverloop rond het licht"
+        },
+        "min_brightness": {
+          "description": "Minimale helderheid in procenten. 💡",
+          "name": "Minimale helderheid"
+        },
+        "min_color_temp": {
+          "description": "Warmste kleurtemperatuur in kelvin. 🔥",
+          "name": "Minimale kleurtemperatuur"
+        },
+        "only_once": {
+          "description": "Pas lampen alleen aan wanneer ze worden ingeschakeld (`true`) of blijf ze aanpassen (`false`). 🔄",
+          "name": "Slechts één keer"
+        },
+        "prefer_rgb_color": {
+          "description": "Geef waar mogelijk de voorkeur aan aanpassing via RGB-kleur boven de kleurtemperatuur van de lamp. 🌈",
+          "name": "Voorkeur voor RGB-kleur"
+        },
+        "use_xy_for_color_temp": {
+          "description": "Stuur CIE-`xy_color` op de Planckiaanse kromme in plaats van `rgb_color` om de kleurtemperatuur aan te passen bij lampen die `xy` maar geen `color_temp` ondersteunen. Wordt genegeerd wanneer `prefer_rgb_color` is ingeschakeld of wanneer de RGB-slaapkleur wordt gebruikt.",
+          "name": "XY gebruiken voor kleurtemperatuur"
+        },
+        "expand_light_groups": {
+          "description": "Splits lampgroepen op in hun leden (`true`, standaard). Stel in op `false` om commando's naar de groep te sturen en handmatige bediening voor de groep bij te houden. Leden die in acties expliciet als doel zijn opgegeven, blijven afzonderlijke doelen.",
+          "name": "Lampgroepen opsplitsen"
+        },
+        "separate_turn_on_commands": {
+          "description": "Gebruik afzonderlijke `light.turn_on`-aanroepen voor kleur en helderheid; nodig voor sommige soorten lampen. 🔀",
+          "name": "Afzonderlijke inschakelcommando's"
+        },
+        "send_split_delay": {
+          "description": "Vertraging (ms) tussen `separate_turn_on_commands` voor lampen die helderheid en kleur niet tegelijk kunnen instellen. ⏲️",
+          "name": "Vertraging tussen gesplitste commando's"
+        },
+        "sleep_brightness": {
+          "description": "Helderheidspercentage van de lampen in slaapmodus. 😴",
+          "name": "Helderheid in slaapmodus"
+        },
+        "sleep_rgb_or_color_temp": {
+          "description": "Gebruik `\"rgb_color\"` of `\"color_temp\"` in slaapmodus. 🌙",
+          "name": "RGB of kleurtemperatuur in slaapmodus"
+        },
+        "sleep_rgb_color": {
+          "description": "RGB-kleur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op \"rgb_color\" staat). 🌈",
+          "name": "RGB-kleur in slaapmodus"
+        },
+        "sleep_color_temp": {
+          "description": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op `color_temp` staat) in kelvin. 😴",
+          "name": "Kleurtemperatuur in slaapmodus"
+        },
+        "sunrise_offset": {
+          "description": "Verschuif de zonsopkomst met een positieve of negatieve verschuiving in seconden. ⏰",
+          "name": "Verschuiving zonsopkomst"
+        },
+        "sunrise_time": {
+          "description": "Stel een vaste tijd (UU:MM:SS) in voor zonsopkomst. 🌅",
+          "name": "Tijd zonsopkomst"
+        },
+        "sunset_offset": {
+          "description": "Verschuif de zonsondergang met een positieve of negatieve verschuiving in seconden. ⏰",
+          "name": "Verschuiving zonsondergang"
+        },
+        "sunset_time": {
+          "description": "Stel een vaste tijd (UU:MM:SS) in voor zonsondergang. 🌇",
+          "name": "Tijd zonsondergang"
+        },
+        "max_sunrise_time": {
+          "description": "Stel de laatste virtuele zonsopkomst in (UU:MM:SS), zodat eerdere zonsopkomsten mogelijk zijn. 🌅",
+          "name": "Laatste zonsopkomst"
+        },
+        "min_sunset_time": {
+          "description": "Stel de vroegste virtuele zonsondergang in (UU:MM:SS), zodat latere zonsondergangen mogelijk zijn. 🌇",
+          "name": "Vroegste zonsondergang"
+        },
+        "take_over_control": {
+          "description": "Pauzeer het aanpassen van afzonderlijke lampen en geef de (handmatige) bediening over aan andere bronnen die `light.turn_on` aanroepen voor lampen die aan zijn. 🔒",
+          "name": "Bediening overnemen"
+        },
+        "take_over_control_mode": {
+          "description": "De pauzeermodus voor het aanpassen wanneer andere bronnen de helderheid en/of kleur van lampen wijzigen. `pause_all` pauzeert altijd het aanpassen van zowel helderheid als kleur. `pause_changed` pauzeert alleen het aanpassen van de gewijzigde attributen en blijft de ongewijzigde attributen aanpassen, bijvoorbeeld de kleur blijft aangepast worden wanneer alleen de helderheid is gewijzigd.",
+          "name": "Modus voor overnemen bediening"
+        },
+        "detect_color_mode_changes": {
+          "description": "Behandel alleen een gemelde wijziging van de kleurmodus als handmatige bediening wanneer `detect_non_ha_changes` is ingeschakeld. Schakel dit uit voor lampen die gevraagde kleurtemperaturen als RGB/HS melden; wijzigingen in helderheid en echte kleurwijzigingen worden nog steeds gedetecteerd. Wijzigingen van alleen de modus met een gelijkwaardige kleur worden dan genegeerd.",
+          "name": "Wijzigingen van kleurmodus detecteren"
+        },
+        "detect_non_ha_changes": {
+          "description": "Past lampen aan die van `off` naar `on` gaan zonder bijbehorende inschakeling vanuit Home Assistant (`light.turn_on` of `light.toggle` vanuit `off`), tenzij `manual_control_on_external_turn_on` is ingeschakeld. Dit kan gebeuren met een fysieke schakelaar, een app van de fabrikant, Siri of Google Assistant. Het opnieuw verbinden vanuit `unavailable` wordt apart afgehandeld. Pauzeert het aanpassen en markeert handmatige bediening wanneer externe wijzigingen aan een lamp die al aan is worden gedetecteerd. Vereist dat `take_over_control` is ingeschakeld. 🕵️ Let op: ⚠️ Sommige lampen geven onterecht de status 'aan' door, waardoor lampen onverwacht kunnen inschakelen. Houd er rekening mee dat dit elke `interval` `homeassistant.update_entity` aanroept! Schakel deze functie uit als je zulke problemen ondervindt.",
+          "name": "Wijzigingen buiten HA detecteren"
+        },
+        "manual_control_on_external_turn_on": {
+          "description": "Behandel inschakelingen zonder bijbehorende `light.turn_on`-context van Home Assistant als handmatige bediening. Het normale resetten van handmatige bediening blijft van toepassing. `detect_non_ha_changes` blijft werken voor lampen die al aan zijn. Vereist dat `take_over_control` is ingeschakeld. 🕵️",
+          "name": "Handmatige bediening bij externe inschakeling"
+        },
+        "transition": {
+          "description": "Duur van de overgang wanneer lampen veranderen, in seconden. 🕑",
+          "name": "Overgang"
+        },
+        "adapt_delay": {
+          "description": "Wachttijd (seconden) tussen het inschakelen van een lamp en het toepassen van wijzigingen door Adaptive Lighting. Kan flikkeren helpen voorkomen. ⏲️",
+          "name": "Vertraging voor aanpassen"
+        },
+        "autoreset_control_seconds": {
+          "description": "Reset de handmatige bediening automatisch na een aantal seconden. Stel in op 0 om dit uit te schakelen. ⏲️",
+          "name": "Handmatige bediening automatisch resetten"
+        }
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "intensity": {
+        "name": "Intensiteit"
+      }
     }
   }
 }
