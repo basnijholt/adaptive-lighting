@@ -17,6 +17,7 @@ import voluptuous.error
 from flaky import flaky
 from homeassistant import core
 from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.components import light as light_component
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
@@ -4628,6 +4629,7 @@ async def _turn_on_and_track_event_contexts(
     context_id: str | Context,
     entity_id,
     return_full_events: bool = False,
+    **service_data,
 ):
     context = context_id if isinstance(context_id, Context) else Context(id=context_id)
     event_context_ids = []
@@ -4642,7 +4644,7 @@ async def _turn_on_and_track_event_contexts(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        {ATTR_ENTITY_ID: entity_id, **service_data},
         blocking=True,
         context=context,
     )
@@ -5289,6 +5291,43 @@ async def test_proactive_multiple_lights_one_switch_and_one_skipped(hass):
     await hass.async_block_till_done()
 
     assert all(hass.states.get(light).state == STATE_ON for light in two_lights)
+
+
+async def test_proactive_multiple_lights_skipped_replay_kelvin(hass, monkeypatch):
+    """Replay the original Kelvin value without the legacy mired key (#1442)."""
+    lights, _, _ = await setup_proactive_multiple_lights_two_switches(hass)
+    two_lights = [lights[0], lights[-1]]
+    kelvin = 3500
+    preprocess = light_component.preprocess_turn_on_alternatives
+
+    def preprocess_with_mireds(home_assistant, params):
+        preprocess(home_assistant, params)
+        if ATTR_COLOR_TEMP_KELVIN in params:
+            params["color_temp"] = color_temperature_kelvin_to_mired(
+                params[ATTR_COLOR_TEMP_KELVIN],
+            )
+
+    # Simulate older HA adding mireds after schema validation, before interception.
+    monkeypatch.setattr(
+        light_component,
+        "preprocess_turn_on_alternatives",
+        preprocess_with_mireds,
+    )
+    events = await _turn_on_and_track_event_contexts(
+        hass,
+        "test1",
+        two_lights,
+        return_full_events=True,
+        color_temp_kelvin=kelvin,
+    )
+
+    replays = [event for event in events if ":skpp:" in event.context.id]
+    assert len(replays) == 1, events
+    replay_data = replays[0].data[ATTR_SERVICE_DATA]
+    assert replay_data[ATTR_ENTITY_ID] == [ENTITY_LIGHT_3]
+    assert replay_data[ATTR_COLOR_TEMP_KELVIN] == kelvin
+    assert "color_temp" not in replay_data
+    assert all(hass.states.is_state(light, STATE_ON) for light in two_lights)
 
 
 async def test_two_switches_for_single_light(hass):
