@@ -147,15 +147,6 @@ function renderControls() {
   });
 }
 
-function makeDay(options) {
-  const result = simulateDay(options);
-  if (!options.sleep_mode || options.sleep_rgb_or_color_temp !== 'color_temp') return result;
-  // The integration reports both targets in sleep mode; the fixture uses Kelvin here.
-  const color = colorTemperatureToRgb(options.sleep_color_temp).map(Math.round);
-  const applied = (sample) => ({ ...sample, rgb_color: color });
-  return { ...result, series: result.series.map(applied), evaluateAtMinute: (at) => applied(result.evaluateAtMinute(at)) };
-}
-
 function setChartData(current) {
   const enabled = { color_temp: comparison.color_temp, brightness: comparison.brightness ?? current.brightness_mode !== 'default' };
   for (const [kind, id] of [['color_temp', 'temperature'], ['brightness', 'brightness']]) {
@@ -211,7 +202,7 @@ function renderDay() {
   let activeConfig = config;
   const warning = $('schedule-error');
   try {
-    day = makeDay(config);
+    day = simulateDay(config);
     warning.hidden = true;
     scheduleValid = true;
   } catch (error) {
@@ -227,7 +218,7 @@ function renderDay() {
       return;
     }
     activeConfig = DEFAULT_CONFIG;
-    day = makeDay(activeConfig);
+    day = simulateDay(activeConfig);
   }
   $('play').disabled = timeInput.disabled = $('export').disabled = $('share').disabled = !scheduleValid;
   setChartData(activeConfig);

@@ -187,10 +187,11 @@ async def test_runtime_planckian_option_and_diagnostics(hass):
 
 async def test_mixed_sleep_turn_on_partitions_default_rgb_target(hass):
     """The default list-valued sleep RGB target can be dispatched separately."""
-    xy = _NativeColorLight("a_xy", ColorMode.XY)
+    ct = _NativeColorLight("a_ct", ColorMode.COLOR_TEMP)
+    ct._attr_min_color_temp_kelvin = DEFAULT_SLEEP_COLOR_TEMP
     rgb = _NativeColorLight("b_rgb", ColorMode.RGB)
-    await _setup_native_lights(hass, xy, rgb)
-    lights = [xy.entity_id, rgb.entity_id]
+    await _setup_native_lights(hass, ct, rgb)
+    lights = [ct.entity_id, rgb.entity_id]
     _, switch = await setup_switch(
         hass,
         {
@@ -198,7 +199,7 @@ async def test_mixed_sleep_turn_on_partitions_default_rgb_target(hass):
             CONF_INTERCEPT: True,
             CONF_MULTI_LIGHT_INTERCEPT: True,
             CONF_INITIAL_TRANSITION: 0,
-            CONF_USE_XY_FOR_COLOR_TEMP: True,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: ATTR_RGB_COLOR,
         },
     )
     await hass.services.async_call(
@@ -211,9 +212,8 @@ async def test_mixed_sleep_turn_on_partitions_default_rgb_target(hass):
     await _call_light(hass, SERVICE_TURN_ON, lights)
     await hass.async_block_till_done()
 
-    sleep_xy = color_temperature_to_planckian_xy(DEFAULT_SLEEP_COLOR_TEMP)
     for light, attr, expected_color in (
-        (xy, ATTR_XY_COLOR, sleep_xy),
+        (ct, ATTR_COLOR_TEMP_KELVIN, DEFAULT_SLEEP_COLOR_TEMP),
         (rgb, ATTR_RGB_COLOR, tuple(DEFAULT_SLEEP_RGB_COLOR)),
     ):
         assert getattr(light, attr) == expected_color

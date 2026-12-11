@@ -113,6 +113,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
     ATTR_RGB_COLOR,
+    ATTR_RGBW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
@@ -171,6 +172,7 @@ from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
     color_temperature_to_hs,
+    color_temperature_to_rgb,
     color_xy_to_hs,
 )
 
@@ -8481,7 +8483,64 @@ class _InterceptColorLight(LightEntity):
         if ATTR_RGB_COLOR in kwargs:
             self._attr_color_mode = ColorMode.RGB
             self._attr_rgb_color = tuple(kwargs[ATTR_RGB_COLOR])
+        if ATTR_RGBW_COLOR in kwargs:
+            self._attr_color_mode = ColorMode.RGBW
+            self._attr_rgbw_color = tuple(kwargs[ATTR_RGBW_COLOR])
         self.async_write_ha_state()
+
+
+@pytest.mark.parametrize(
+    ("mode", "sleep_color_source", "prefer_rgb"),
+    [
+        pytest.param(ColorMode.RGBW, "color_temp", False, id="rgbw-kelvin"),
+        pytest.param(ColorMode.RGBW, ATTR_RGB_COLOR, False, id="rgbw-rgb"),
+        pytest.param(ColorMode.RGB, "color_temp", True, id="ct-and-rgb-prefer-rgb"),
+    ],
+)
+async def test_sleep_mode_sends_rgb_from_configured_source(
+    hass,
+    mode,
+    sleep_color_source,
+    prefer_rgb,
+):
+    """Send the selected sleep color as RGB when native Kelvin is not used."""
+    light = _InterceptColorLight("Sleep Light", mode)
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([light])
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id)
+
+    sleep_rgb = [255, 56, 0]
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light.entity_id],
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_SLEEP_TRANSITION: 0,
+            CONF_PREFER_RGB_COLOR: prefer_rgb,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: sleep_color_source,
+            CONF_SLEEP_COLOR_TEMP: 3000,
+            CONF_SLEEP_RGB_COLOR: sleep_rgb,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass)
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    expected_rgb = (
+        tuple(sleep_rgb)
+        if sleep_color_source == ATTR_RGB_COLOR
+        else tuple(round(c) for c in color_temperature_to_rgb(3000))
+    )
+    assert len(calls) == 1
+    assert calls[0][ATTR_ENTITY_ID] == light.entity_id
+    assert tuple(calls[0][ATTR_RGB_COLOR]) == expected_rgb
+    assert ATTR_COLOR_TEMP_KELVIN not in calls[0]
+    assert ATTR_RGBW_COLOR not in calls[0]
 
 
 @pytest.mark.parametrize(
