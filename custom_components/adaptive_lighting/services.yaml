@@ -31,7 +31,7 @@ apply:
       selector:
         boolean: null
     prefer_rgb_color:
-      description: Whether to prefer RGB color adjustment over light color temperature when possible. 🌈
+      description: Whether to prefer RGB color over color temperature for this call only (defaults to `false`). Use `adaptive_lighting.change_switch_settings` to change it for subsequent automatic adaptations. 🌈
       example: false
       selector:
         boolean: null
