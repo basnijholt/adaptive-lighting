@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-202-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-203-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -1388,6 +1388,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/SergeantPup"><img src="https://avatars.githubusercontent.com/u/48838594?v=4&size=100" width="100px" height="100px" alt="SergeantPup"/><br /><sub><b>SergeantPup</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3ASergeantPup" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://victorl.in/"><img src="https://avatars.githubusercontent.com/u/13424970?v=4&size=100" width="100px" height="100px" alt="Victor Lin"/><br /><sub><b>Victor Lin</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Avictorlin" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://edmcman.github.io"><img src="https://avatars.githubusercontent.com/u/1017189?v=4&size=100" width="100px" height="100px" alt="Edward J. Schwartz"/><br /><sub><b>Edward J. Schwartz</b></sub></a><br /><a href="#ideas-edmcman" title="Ideas, Planning, & Feedback">🤔</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://bartnagel.ca"><img src="https://avatars.githubusercontent.com/u/199635?v=4&size=100" width="100px" height="100px" alt="Bart Nagel"/><br /><sub><b>Bart Nagel</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Atremby" title="Bug reports">🐛</a></td>
     </tr>
   </tbody>
   <tfoot>
