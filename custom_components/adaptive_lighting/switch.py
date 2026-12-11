@@ -769,8 +769,12 @@ def _requested_control_attributes(
     requested = get_light_control_attributes(dict(service_data))
     if service_data.keys() & {"color_temp", "kelvin"}:
         requested |= LightControlAttributes.COLOR
-    if ATTR_WHITE in service_data:
-        requested |= LightControlAttributes.ALL
+    if (white := service_data.get(ATTR_WHITE)) is not None:
+        if isinstance(white, bool):
+            if white:
+                requested |= LightControlAttributes.COLOR
+        else:
+            requested |= LightControlAttributes.ALL
     if (profile := service_data.get(ATTR_PROFILE)) is not None:
         # Expand separately because a brightness step defers HA's preprocessing.
         expanded: dict[str, Any] = {ATTR_PROFILE: profile}

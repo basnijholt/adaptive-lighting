@@ -7637,6 +7637,41 @@ async def test_brightness_only_light_profile_does_not_pause_color(
     assert not events
 
 
+@pytest.mark.parametrize(
+    ("params", "expected_manual"),
+    [
+        ({"white": True}, LightControlAttributes.NONE),
+        ({"white": 200}, LightControlAttributes.BRIGHTNESS),
+        ({"white": True, ATTR_BRIGHTNESS: 77}, LightControlAttributes.BRIGHTNESS),
+    ],
+    ids=["mode-only", "numeric-white", "mode-and-brightness"],
+)
+async def test_white_turn_on_only_pauses_explicit_brightness(
+    hass,
+    params,
+    expected_manual,
+):
+    """Selecting white mode alone does not override brightness adaptation."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {CONF_MIN_BRIGHTNESS: 50, CONF_MAX_BRIGHTNESS: 50},
+    )
+    await switch.adapt_color_switch.async_turn_off()
+    assert light.is_on
+    assert light.brightness == 128
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+    await _call_light(hass, SERVICE_TURN_ON, light.entity_id, **params)
+    await hass.async_block_till_done()
+
+    manual = switch.manager.get_manual_control_attributes(light.entity_id)
+    assert manual == expected_manual
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == (
+        [expected_manual] if expected_manual else []
+    )
+
+
 async def test_non_bare_turn_on_preserves_scene_with_unmatched_context(hass):
     """Protect explicit scene brightness even when the device loses the call context."""
     switch, (_, _, light) = await setup_lights_and_switch(
