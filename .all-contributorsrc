@@ -1773,6 +1773,15 @@
       "contributions": [
         "translation"
       ]
+    },
+    {
+      "login": "stanthewizzard",
+      "name": "Stanislas",
+      "avatar_url": "https://avatars.githubusercontent.com/u/1823450?v=4",
+      "profile": "https://github.com/stanthewizzard",
+      "contributions": [
+        "code"
+      ]
     }
   ],
   "contributorsPerLine": 7,
