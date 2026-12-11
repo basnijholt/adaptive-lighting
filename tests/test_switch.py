@@ -9,6 +9,7 @@ from copy import deepcopy
 from random import randint
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 import homeassistant.util.dt as dt_util
 import pytest
@@ -58,6 +59,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SEND_SPLIT_DELAY,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SKIP_REDUNDANT_COMMANDS,
+    CONF_SLEEP_BRIGHTNESS,
     CONF_SLEEP_COLOR_TEMP,
     CONF_SLEEP_RGB_COLOR,
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
@@ -116,8 +118,11 @@ from homeassistant.components.light import (
     ATTR_XY_COLOR,
     SERVICE_TURN_OFF,
     ColorMode,
+    LightEntity,
     LightEntityFeature,
+    preprocess_turn_on_alternatives,
 )
+from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -8450,6 +8455,224 @@ async def test_multi_light_intercept_adapts_every_member(
         assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
+class _InterceptColorLight(LightEntity):
+    """Report the mode and values received from the real HA light service."""
+
+    _attr_is_on = False
+    _attr_should_poll = False
+    _attr_min_color_temp_kelvin = 2000
+    _attr_max_color_temp_kelvin = 6500
+
+    def __init__(self, name, mode):
+        self._attr_name = name
+        self._attr_color_mode = mode
+        self._attr_supported_color_modes = {mode}
+        if mode is ColorMode.RGB:
+            self._attr_supported_color_modes.add(ColorMode.COLOR_TEMP)
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+
+    async def async_turn_on(self, **kwargs):
+        self._attr_is_on = True
+        if ATTR_BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+            self._attr_color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if ATTR_RGB_COLOR in kwargs:
+            self._attr_color_mode = ColorMode.RGB
+            self._attr_rgb_color = tuple(kwargs[ATTR_RGB_COLOR])
+        self.async_write_ha_state()
+
+
+@pytest.mark.parametrize(
+    ("modes", "case"),
+    [
+        pytest.param(("color_temp", "rgb"), "direct", id="ct-first"),
+        pytest.param(("rgb", "color_temp"), "direct", id="rgb-first"),
+        pytest.param(("color_temp", "rgb"), "group", id="group-ct-first"),
+        pytest.param(("rgb", "color_temp"), "group", id="group-rgb-first"),
+        pytest.param(("color_temp", "rgb", "rgb"), "direct", id="batch-rgb"),
+        pytest.param(("color_temp", "rgb"), "sleep", id="sleep-rgb"),
+        pytest.param(("rgb", "rgb"), "sleep", id="homogeneous-sleep-rgb"),
+        pytest.param(("color_temp", "rgb"), "blend", id="sunset-blend"),
+        pytest.param(("color_temp", "rgb"), "split", id="split-brightness-and-color"),
+        pytest.param(("color_temp", "rgb"), "color-only", id="split-color-only"),
+        pytest.param(("rgb", "brightness", "onoff"), "direct", id="non-color-peers"),
+        pytest.param(("color_temp", "rgb"), "caller", id="caller-kelvin"),
+    ],
+)
+async def test_multi_light_intercept_prefers_rgb(hass, monkeypatch, modes, case):
+    """Turn on using each member's color mode before periodic adaptation."""
+    lights = [
+        _InterceptColorLight(f"Bulb {i}", ColorMode(mode))
+        for i, mode in enumerate(modes, start=1)
+    ]
+    members = [f"light.bulb_{i}" for i in range(1, len(lights) + 1)]
+    group = "light.bulbs"
+    config = (
+        {LIGHT_DOMAIN: [{"platform": "group", "name": "Bulbs", "entities": members}]}
+        if case == "group"
+        else {}
+    )
+    assert await async_setup_component(hass, LIGHT_DOMAIN, config)
+    await hass.data[LIGHT_COMPONENT].async_add_entities(lights)
+    await hass.async_block_till_done()
+
+    if case == "blend":
+        local_time = dt_util.now(ZoneInfo(hass.config.time_zone))
+        clock = Mock(return_value=local_time.replace(hour=17, minute=59))
+        monkeypatch.setattr(
+            "homeassistant.components.adaptive_lighting.color_and_brightness.utcnow",
+            clock,
+        )
+    sleep_rgb = [33, 58, 250]
+    split = case in {"split", "color-only"}
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [group] if case == "group" else members,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_PREFER_RGB_COLOR: case not in {"sleep", "blend"},
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+            CONF_SLEEP_COLOR_TEMP: 3125,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: ATTR_RGB_COLOR,
+            CONF_SLEEP_RGB_COLOR: sleep_rgb,
+            CONF_ADAPT_UNTIL_SLEEP: case == "blend",
+            CONF_SUNRISE_TIME: datetime.time(6),
+            CONF_SUNSET_TIME: datetime.time(18),
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_SLEEP_BRIGHTNESS: 50,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+        },
+    )
+    if case == "sleep":
+        await switch.sleep_mode_switch.async_turn_on()
+    if modes == ("rgb", "rgb"):
+
+        def normalize_rgb(hass, params):
+            preprocess_turn_on_alternatives(hass, params)
+            if ATTR_RGB_COLOR in params:
+                params[ATTR_RGB_COLOR] = tuple(params[ATTR_RGB_COLOR])
+
+        # The preprocessed shared RGB tuple must match a configured list.
+        monkeypatch.setattr(
+            "homeassistant.components.adaptive_lighting.switch.preprocess_turn_on_alternatives",
+            normalize_rgb,
+        )
+    if case == "blend":
+        assert not switch._settings["force_rgb_color"]
+        clock.return_value += datetime.timedelta(minutes=2)  # No intervening poll.
+    if case == "color-only":
+        await switch.adapt_brightness_switch.async_turn_off()
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    calls = _track_adaptive_light_calls(hass, ours_only=False)
+    target = group if case == "group" else members
+    params = {ATTR_COLOR_TEMP_KELVIN: 3125} if case == "caller" else {}
+    await _call_light(hass, SERVICE_TURN_ON, target, **params)
+    if case == "split":
+        await asyncio.gather(*switch.manager.adaptation_tasks)
+
+    kelvin = 3125 if case == "caller" else switch._settings[ATTR_COLOR_TEMP_KELVIN]
+    for mode, entity_id in zip(modes, members, strict=True):
+        state = hass.states.get(entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes[ATTR_COLOR_MODE] == (
+            ColorMode.COLOR_TEMP if case == "caller" else mode
+        )
+        if state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP:
+            assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == kelvin
+        if mode == ColorMode.RGB and case == "sleep":
+            assert state.attributes[ATTR_RGB_COLOR] == tuple(sleep_rgb)
+        if mode != ColorMode.ONOFF and case not in {"color-only", "blend"}:
+            assert state.attributes[ATTR_BRIGHTNESS] == 128
+    if case != "split":
+        expected = [group, members] if case == "group" else [members]
+        partition = [
+            eid
+            for mode, eid in zip(modes, members, strict=True)
+            if {mode, modes[0]} == {"color_temp", "rgb"}
+        ]
+        if partition and case != "caller":
+            expected.append(partition)
+        assert [call[ATTR_ENTITY_ID] for call in calls] == expected
+
+    with patch(UPDATE_ENTITY) as update_entity:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+    assert update_entity.await_count == sum(mode != ColorMode.ONOFF for mode in modes)
+    assert not events
+
+
+async def test_multi_profile_caller_color_replays_in_parallel(hass):
+    """Keep the caller's color without delaying the first profile's lights."""
+    first = _InterceptColorLight("First", ColorMode.RGB)
+    later = _InterceptColorLight("Later", ColorMode.RGB)
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([first, later])
+    await hass.async_block_till_done()
+    for light in (first, later):
+        await setup_switch(
+            hass,
+            {
+                CONF_NAME: light.name,
+                CONF_LIGHTS: [light.entity_id],
+                CONF_INTERCEPT: True,
+                CONF_MULTI_LIGHT_INTERCEPT: True,
+                CONF_PREFER_RGB_COLOR: True,
+                CONF_INITIAL_TRANSITION: 0,
+            },
+        )
+
+    first_on = asyncio.Event()
+    later_started = asyncio.Event()
+    release_later = asyncio.Event()
+    turn_on_first, turn_on_later = first.async_turn_on, later.async_turn_on
+
+    async def mark_first_on(**kwargs):
+        await turn_on_first(**kwargs)
+        first_on.set()
+
+    async def block_later(**kwargs):
+        later_started.set()
+        await release_later.wait()
+        await turn_on_later(**kwargs)
+
+    kelvin = 3125
+    with (
+        patch.object(first, "async_turn_on", side_effect=mark_first_on),
+        patch.object(later, "async_turn_on", side_effect=block_later),
+    ):
+        turning_on = asyncio.create_task(
+            _call_light(
+                hass,
+                SERVICE_TURN_ON,
+                [first.entity_id, later.entity_id],
+                color_temp_kelvin=kelvin,
+            ),
+        )
+        try:
+            async with asyncio.timeout(2):
+                await later_started.wait()
+                await first_on.wait()
+            assert first.color_mode == ColorMode.COLOR_TEMP
+            assert first.color_temp_kelvin == kelvin
+            assert not later.is_on
+        finally:
+            release_later.set()
+            await turning_on
+            await hass.async_block_till_done()
+
+    assert later.color_mode == ColorMode.COLOR_TEMP
+    assert later.color_temp_kelvin == kelvin
+
+
 async def test_multi_light_turn_on_preserves_partial_pause(hass):
     """Do not send a shared full payload to a light whose brightness is paused."""
     first, paused = (await setup_lights(hass))[:2]
@@ -8633,15 +8856,23 @@ async def test_multi_light_intercept_detects_kelvin_changes(
     assert narrow.color_temp_kelvin == changed
 
 
-async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
-    """A slow Kelvin outlier must not hold up other lights in a bare turn-on."""
+@pytest.mark.parametrize(
+    "prefer_rgb_color",
+    [False, True],
+    ids=["default-color", "prefer-rgb"],
+)
+async def test_multi_light_intercept_does_not_wait_for_clamped_light(
+    hass,
+    prefer_rgb_color,
+):
+    """Kelvin clamping alone must not hold up the caller or other lights."""
     _, _, shared, slow, fast = await setup_lights(hass, with_group=True)
     targets = [shared.entity_id, slow.entity_id, fast.entity_id]
     # The first entity supplies the shared target; the next two clamp it differently.
     # Use temperatures that round-trip through mireds on older HA releases.
     for light, minimum in ((shared, 2000), (slow, 3125), (fast, 4000)):
         light._attr_min_color_temp_kelvin = minimum
-        light.async_write_ha_state()
+        set_light_color_mode(light, ColorMode.COLOR_TEMP)
 
     await setup_switch(
         hass,
@@ -8649,6 +8880,7 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
             CONF_LIGHTS: targets,
             CONF_INTERCEPT: True,
             CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_PREFER_RGB_COLOR: prefer_rgb_color,
             CONF_INITIAL_TRANSITION: 0,
             CONF_MIN_COLOR_TEMP: 2500,
             CONF_MAX_COLOR_TEMP: 2500,
@@ -8683,6 +8915,7 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
             async with asyncio.timeout(2):
                 await slow_started.wait()
                 await peers_on.wait()
+                await asyncio.shield(turning_on)
             assert hass.states.get(slow.entity_id).state == STATE_OFF
             assert fast.color_temp_kelvin == 4000
             assert shared.color_temp_kelvin == 2500
