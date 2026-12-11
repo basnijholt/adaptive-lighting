@@ -762,14 +762,24 @@ def _supported_features(state: State) -> set[str]:
 
 
 def _requested_control_attributes(
+    hass: HomeAssistant,
     service_data: Mapping[str, Any],
 ) -> LightControlAttributes:
     """Identify caller axes even when HA defers expanding turn-on parameters."""
     requested = get_light_control_attributes(dict(service_data))
     if service_data.keys() & {"color_temp", "kelvin"}:
         requested |= LightControlAttributes.COLOR
-    if service_data.keys() & {ATTR_PROFILE, ATTR_WHITE}:
+    if ATTR_WHITE in service_data:
         requested |= LightControlAttributes.ALL
+    if (profile := service_data.get(ATTR_PROFILE)) is not None:
+        # Expand separately because a brightness step defers HA's preprocessing.
+        expanded: dict[str, Any] = {ATTR_PROFILE: profile}
+        try:
+            preprocess_turn_on_alternatives(hass, expanded)
+        except KeyError:  # Profile data is unavailable before light platform setup.
+            requested |= LightControlAttributes.ALL
+        else:
+            requested |= get_light_control_attributes(expanded)
     return requested
 
 
@@ -2483,7 +2493,7 @@ class AdaptiveLightingManager:
             skipped,
         )
         original_params = service_data_copy[CONF_PARAMS]
-        requested = _requested_control_attributes(original_params)
+        requested = _requested_control_attributes(self.hass, original_params)
         _LOGGER.debug(
             "(2) _service_interceptor_turn_on_handler: switch_to_eids='%s', skipped='%s'",
             switch_to_eids,
@@ -2745,7 +2755,7 @@ class AdaptiveLightingManager:
         # Update/adapt service call data
         first_service_data.pop(ATTR_ENTITY_ID, None)
         params = data[CONF_PARAMS]
-        caller_axes = _requested_control_attributes(params)
+        caller_axes = _requested_control_attributes(self.hass, params)
         # This is called as a preprocessing step by the schema validation of the original
         # service call and needs to be repeated here to also process the added adaptation data.
         # (A more generic alternative would be re-executing the validation, but that is more
@@ -3119,9 +3129,6 @@ class AdaptiveLightingManager:
                 if state is not None:
                     self.update_manual_control_state(light, state, axis)
 
-            # An in-flight fade can report values that are not its final target.
-            if self.is_transition_timer_running(light):
-                continue
             if (baseline := self.last_service_data.get(light)) is not None:
                 for key in keys:
                     baseline.pop(key, None)
@@ -3313,7 +3320,10 @@ class AdaptiveLightingManager:
             # Turning on from OFF is handled separately in _respond_to_off_to_on_event,
             # where adapt_only_on_bare_turn_on can mark lights as manually controlled.
             # Fix for https://github.com/basnijholt/adaptive-lighting/issues/1378
-            requested = _requested_control_attributes(event.data[ATTR_SERVICE_DATA])
+            requested = _requested_control_attributes(
+                self.hass,
+                event.data[ATTR_SERVICE_DATA],
+            )
             enabled_axes = LightControlAttributes.NONE
             if requested:
                 switches = _switches_with_lights(
@@ -4046,7 +4056,7 @@ class AdaptiveLightingManager:
     ) -> LightControlAttributes:
         """Mark requested, enabled axes as manual for a non-bare turn-on."""
         relevant = (
-            _requested_control_attributes(service_data)
+            _requested_control_attributes(self.hass, service_data)
             & switch.enabled_adaptation_attributes
         )
         if relevant:

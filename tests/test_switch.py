@@ -2778,8 +2778,8 @@ async def test_reenable_brightness_detects_subsequent_changes(hass, change):
     assert not any(ATTR_BRIGHTNESS in call for call in calls)
 
 
-async def test_reenable_brightness_during_transition_keeps_target(hass):
-    """An intermediate fade report must not replace the final adaptation target."""
+async def test_reenable_brightness_during_color_transition(hass):
+    """A color fade must not prevent rebasing a stale brightness target."""
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {CONF_DETECT_NON_HA_CHANGES: True},
@@ -2788,17 +2788,25 @@ async def test_reenable_brightness_during_transition_keeps_target(hass):
     eid = light.entity_id
     context = switch.create_context("adapt")
     manager.record_adaptation_command(
-        {ATTR_ENTITY_ID: eid, ATTR_BRIGHTNESS: 220, ATTR_TRANSITION: 45},
+        {ATTR_ENTITY_ID: eid, ATTR_BRIGHTNESS: 220},
         context.id,
         transition_grace=0,
     )
-    set_light_brightness(light, 140)
+    set_light_brightness(light, 220)
     light.async_write_ha_state()
-    assert manager.is_transition_timer_running(eid)
     await switch.adapt_brightness_switch.async_turn_off()
+    set_light_brightness(light, 40)
+    light.async_write_ha_state()
+
+    manager.record_adaptation_command(
+        {ATTR_ENTITY_ID: eid, ATTR_COLOR_TEMP_KELVIN: 3000, ATTR_TRANSITION: 45},
+        context.id,
+        transition_grace=0,
+    )
+    assert manager.is_transition_timer_running(eid)
     await switch.adapt_brightness_switch.async_turn_on()
 
-    set_light_brightness(light, 220)
+    await light.async_turn_on(color_temp_kelvin=3000)
     light.async_write_ha_state()
     manager._cancel_transition_timer(eid)  # Simulate the end of the fade.
     assert (
@@ -7591,6 +7599,34 @@ async def test_bare_only_turn_on_preserves_profile_with_brightness_step(hass):
     )
     assert light.brightness == 77
     assert light.hs_color == pytest.approx(color_xy_to_hs(0.5119, 0.4147))
+
+
+@pytest.mark.parametrize("with_step", [False, True])
+async def test_brightness_only_light_profile_does_not_pause_color(
+    hass,
+    tmp_path,
+    with_step,
+):
+    """A named HA profile only controls the attributes it actually supplies."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "light_profiles.csv").write_text(
+        "id,x,y,brightness\ndim,,,77\n",
+        encoding="utf-8",
+    )
+    switch, (light, *_) = await setup_lights_and_switch(hass)
+    await switch.adapt_brightness_switch.async_turn_off()
+    eid = light.entity_id
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    params = {"brightness_step": -20} if with_step else {}
+    expected_brightness = light.brightness - 20 if with_step else 77
+
+    await _call_light(hass, SERVICE_TURN_ON, eid, profile="dim", **params)
+    await hass.async_block_till_done()
+
+    assert light.brightness == expected_brightness
+    assert not switch.manager.get_manual_control_attributes(eid)
+    assert not events
 
 
 async def test_non_bare_turn_on_preserves_scene_with_unmatched_context(hass):
