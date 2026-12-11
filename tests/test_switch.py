@@ -4628,6 +4628,7 @@ async def _turn_on_and_track_event_contexts(
     context_id: str | Context,
     entity_id,
     return_full_events: bool = False,
+    **service_data,
 ):
     context = context_id if isinstance(context_id, Context) else Context(id=context_id)
     event_context_ids = []
@@ -4642,7 +4643,7 @@ async def _turn_on_and_track_event_contexts(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        {ATTR_ENTITY_ID: entity_id, **service_data},
         blocking=True,
         context=context,
     )
@@ -5289,6 +5290,51 @@ async def test_proactive_multiple_lights_one_switch_and_one_skipped(hass):
     await hass.async_block_till_done()
 
     assert all(hass.states.get(light).state == STATE_ON for light in two_lights)
+
+
+async def test_proactive_multiple_lights_skipped_replay_kelvin(hass):
+    """Replay the original Kelvin value without the legacy mired key (#1442)."""
+    lights, _, _ = await setup_proactive_multiple_lights_two_switches(hass)
+    two_lights = [lights[0], lights[-1]]
+    kelvin = 3500
+    origin = Context()
+    injected = False
+
+    def add_legacy_color_temp(call, data):
+        nonlocal injected
+        if call.context.id == origin.id:
+            params = data[CONF_PARAMS]
+            params["color_temp"] = color_temperature_kelvin_to_mired(
+                params[ATTR_COLOR_TEMP_KELVIN],
+            )
+            injected = True
+
+    # Mimic older HA after schema validation, before Adaptive Lighting copies the data.
+    remove_interceptor = setup_service_call_interceptor(
+        hass,
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        add_legacy_color_temp,
+    )
+    try:
+        events = await _turn_on_and_track_event_contexts(
+            hass,
+            origin,
+            two_lights,
+            return_full_events=True,
+            color_temp_kelvin=kelvin,
+        )
+    finally:
+        remove_interceptor()
+
+    assert injected, "Legacy color_temp was not injected into the original call"
+    replays = [event for event in events if ":skpp:" in event.context.id]
+    assert len(replays) == 1, events
+    replay_data = replays[0].data[ATTR_SERVICE_DATA]
+    assert replay_data[ATTR_ENTITY_ID] == [ENTITY_LIGHT_3]
+    assert replay_data[ATTR_COLOR_TEMP_KELVIN] == kelvin
+    assert "color_temp" not in replay_data
+    assert all(hass.states.is_state(light, STATE_ON) for light in two_lights)
 
 
 async def test_two_switches_for_single_light(hass):
