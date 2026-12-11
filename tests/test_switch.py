@@ -2782,7 +2782,11 @@ async def test_reenable_brightness_during_color_transition(hass):
     """A color fade must not prevent rebasing a stale brightness target."""
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
-        {CONF_DETECT_NON_HA_CHANGES: True},
+        {
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+        },
     )
     manager = switch.manager
     eid = light.entity_id
@@ -7613,17 +7617,21 @@ async def test_brightness_only_light_profile_does_not_pause_color(
         "id,x,y,brightness\ndim,,,77\n",
         encoding="utf-8",
     )
-    switch, (light, *_) = await setup_lights_and_switch(hass)
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {CONF_MIN_BRIGHTNESS: 50, CONF_MAX_BRIGHTNESS: 50},
+    )
     await switch.adapt_brightness_switch.async_turn_off()
     eid = light.entity_id
     events = []
     hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
     params = {"brightness_step": -20} if with_step else {}
-    expected_brightness = light.brightness - 20 if with_step else 77
+    expected_brightness = 108 if with_step else 77
 
     await _call_light(hass, SERVICE_TURN_ON, eid, profile="dim", **params)
     await hass.async_block_till_done()
 
+    assert light.is_on
     assert light.brightness == expected_brightness
     assert not switch.manager.get_manual_control_attributes(eid)
     assert not events
