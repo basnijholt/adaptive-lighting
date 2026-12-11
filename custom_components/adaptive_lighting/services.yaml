@@ -80,6 +80,11 @@ change_switch_settings:
           - current
           - configuration
           - factory
+    essential_logging:
+      description: Reduce recurring Recorder rows and keep essential light events in Logbook. Hides changing adaptation targets from the profile's live attributes.
+      required: false
+      selector:
+        boolean: null
     include_config_in_attributes:
       description: Show all options as attributes on the switch in Home Assistant when set to `true`. 📝
       required: false

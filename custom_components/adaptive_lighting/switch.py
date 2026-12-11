@@ -134,6 +134,7 @@ from .const import (
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
+    CONF_ESSENTIAL_LOGGING,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
     CONF_INITIAL_TRANSITION,
@@ -203,6 +204,7 @@ from .helpers import (
     remove_vowels,
     short_hash,
 )
+from .logbook import EssentialLightObserver
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterable, Mapping
@@ -1010,7 +1012,9 @@ def _attributes_have_changed(
 class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     """Representation of a Adaptive Lighting switch."""
 
-    _unrecorded_attributes = frozenset({"configuration", "sun_position"})
+    _unrecorded_attributes = frozenset(
+        {"configuration", "sun_position", "initial_light_states"},
+    )
 
     _attr_has_entity_name = True
 
@@ -1067,6 +1071,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         # Set in self._update_attrs_and_maybe_adapt_lights
         self._settings: dict[str, Any] = {}
+        self._essential_observer = EssentialLightObserver(self)
 
         # Set and unset tracker in async_turn_on and async_turn_off
         self.remove_listeners: list[CALLBACK_TYPE] = []
@@ -1097,6 +1102,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         # backup data for use in change_switch_settings "current" CONF_USE_DEFAULTS
         self._current_settings = data
 
+        self._essential_logging = data[CONF_ESSENTIAL_LOGGING]
+        if hasattr(self, "_essential_observer"):
+            self._essential_observer.refresh()
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
         self._include_config_in_attributes = data[CONF_INCLUDE_CONFIG_IN_ATTRIBUTES]
         self._config: dict[str, Any] = {}
@@ -1255,6 +1263,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     and owner._take_over_control,
                 ),
             )
+        self._essential_observer.refresh()
+        self.async_on_remove(self._essential_observer.close)
         if self.hass.is_running:
             await self._setup_listeners()
         else:
@@ -1290,6 +1300,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         return sorted(set(lights))
 
     def _expand_light_groups(self) -> None:
+        if hasattr(self, "_essential_observer"):
+            self._essential_observer.refresh()
         all_lights = self._resolve_lights()
         removed = set(self.lights) - set(all_lights)
         self.lights = all_lights
@@ -1412,6 +1424,31 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the attributes of the switch."""
+        if self._essential_logging:
+            return {
+                **(
+                    {"configuration": self._config}
+                    if self._include_config_in_attributes
+                    else {}
+                ),
+                "controlled_lights": sorted(self._essential_observer.targets),
+                "initial_light_states": deepcopy(self._essential_observer.snapshots),
+                "sleep_mode": self.sleep_mode_switch.is_on,
+                "adapt_color": self.adapt_color_switch.is_on,
+                "adapt_brightness": self.adapt_brightness_switch.is_on,
+                "manual_control_brightness": [
+                    light
+                    for light in self.lights
+                    if self.manager.get_manual_control_attributes(light)
+                    & LightControlAttributes.BRIGHTNESS
+                ],
+                "manual_control_color": [
+                    light
+                    for light in self.lights
+                    if self.manager.get_manual_control_attributes(light)
+                    & LightControlAttributes.COLOR
+                ],
+            }
         extra_state_attributes: dict[str, Any] = {"configuration": self._config}
         extra_state_attributes["intensity"] = self._intensity
         # The floor actually in use, which `transition_until_sleep` can
