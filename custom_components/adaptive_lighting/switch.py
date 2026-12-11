@@ -2538,9 +2538,9 @@ class AdaptiveLightingManager:
         call directly.
 
         Across multiple switches, adapt the first switch in place and call
-        `_adapt_light` for the others, unless that would drop a caller-supplied
-        value for a disabled axis. Replay the original service for skipped
-        lights so they receive the caller's parameters.
+        `_adapt_light` for the others unless they need the original caller
+        parameters. Replay the original service for skipped lights, alongside
+        the intercepted call when preserving caller color on another switch.
 
         If there are only skipped lights, we can use the intercepted call
         directly.
@@ -2621,6 +2621,7 @@ class AdaptiveLightingManager:
         # Intercept the call for first switch and call _adapt_light for the rest
         has_intercepted = False  # Can only intercept a turn_on call once
         partitions = None
+        replay_in_parallel = False
         for switch, _entity_ids in switch_to_eids.items():
             transition = original_params.get(
                 ATTR_TRANSITION,
@@ -2665,6 +2666,7 @@ class AdaptiveLightingManager:
             if preserve_color or requested & ~switch.enabled_adaptation_attributes:
                 # Replay profiles that need caller values _adapt_light would drop.
                 skipped.extend(_entity_ids)
+                replay_in_parallel |= preserve_color
                 continue
 
             for eid in _entity_ids:
@@ -2705,13 +2707,17 @@ class AdaptiveLightingManager:
                 # HA may add the old mired key during preprocessing. The schema
                 # rejects both color temperature keys together on replay.
                 service_data.pop("color_temp", None)
-            await self.hass.services.async_call(
+            replay = partial(
+                self.hass.services.async_call,
                 LIGHT_DOMAIN,
                 call.service,
                 service_data,
                 blocking=True,
                 context=context,
             )
+            if replay_in_parallel:
+                return [*(partitions or []), replay]
+            await replay()
         return partitions
 
     def _intercepted_kelvin_to_rgb(
@@ -2865,18 +2871,22 @@ class AdaptiveLightingManager:
             # HA resolves steps at dispatch; the replay schema rejects both forms.
             non_color_params.pop(ATTR_BRIGHTNESS, None)
             non_color_params.pop(ATTR_BRIGHTNESS_PCT, None)
+        kelvin_clamps_only = ATTR_COLOR_TEMP_KELVIN in params and all(
+            attribute == ATTR_COLOR_TEMP_KELVIN for attribute, _ in differing_targets
+        )
+        await_partitions = partition_native_colors and not kelvin_clamps_only
         partitions: list[ServiceCallDispatch] = [
             partial(
                 self.hass.services.async_call,
                 LIGHT_DOMAIN,
                 call.service,
                 {**non_color_params, ATTR_ENTITY_ID: group, attribute: value},
-                blocking=partition_native_colors,
+                blocking=await_partitions,
                 context=differing_context,
             )
             for (attribute, value), group in differing_targets.items()
         ]
-        if partition_native_colors:
+        if await_partitions:
             return partitions
         # Preserve the existing nonblocking replay for Kelvin clamping alone.
         for dispatch in partitions:

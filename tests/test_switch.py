@@ -8610,6 +8610,69 @@ async def test_multi_light_intercept_prefers_rgb(hass, monkeypatch, modes, case)
     assert not events
 
 
+async def test_multi_profile_caller_color_replays_in_parallel(hass):
+    """Keep the caller's color without delaying the first profile's lights."""
+    first = _InterceptColorLight("First", ColorMode.RGB)
+    later = _InterceptColorLight("Later", ColorMode.RGB)
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([first, later])
+    await hass.async_block_till_done()
+    for light in (first, later):
+        await setup_switch(
+            hass,
+            {
+                CONF_NAME: light.name,
+                CONF_LIGHTS: [light.entity_id],
+                CONF_INTERCEPT: True,
+                CONF_MULTI_LIGHT_INTERCEPT: True,
+                CONF_PREFER_RGB_COLOR: True,
+                CONF_INITIAL_TRANSITION: 0,
+            },
+        )
+
+    first_on = asyncio.Event()
+    later_started = asyncio.Event()
+    release_later = asyncio.Event()
+    turn_on_first, turn_on_later = first.async_turn_on, later.async_turn_on
+
+    async def mark_first_on(**kwargs):
+        await turn_on_first(**kwargs)
+        first_on.set()
+
+    async def block_later(**kwargs):
+        later_started.set()
+        await release_later.wait()
+        await turn_on_later(**kwargs)
+
+    kelvin = 3125
+    with (
+        patch.object(first, "async_turn_on", side_effect=mark_first_on),
+        patch.object(later, "async_turn_on", side_effect=block_later),
+    ):
+        turning_on = asyncio.create_task(
+            _call_light(
+                hass,
+                SERVICE_TURN_ON,
+                [first.entity_id, later.entity_id],
+                color_temp_kelvin=kelvin,
+            ),
+        )
+        try:
+            async with asyncio.timeout(2):
+                await later_started.wait()
+                await first_on.wait()
+            assert first.color_mode == ColorMode.COLOR_TEMP
+            assert first.color_temp_kelvin == kelvin
+            assert not later.is_on
+        finally:
+            release_later.set()
+            await turning_on
+            await hass.async_block_till_done()
+
+    assert later.color_mode == ColorMode.COLOR_TEMP
+    assert later.color_temp_kelvin == kelvin
+
+
 async def test_multi_light_turn_on_preserves_partial_pause(hass):
     """Do not send a shared full payload to a light whose brightness is paused."""
     first, paused = (await setup_lights(hass))[:2]
@@ -8793,15 +8856,23 @@ async def test_multi_light_intercept_detects_kelvin_changes(
     assert narrow.color_temp_kelvin == changed
 
 
-async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
-    """A slow Kelvin outlier must not hold up other lights in a bare turn-on."""
+@pytest.mark.parametrize(
+    "prefer_rgb_color",
+    [False, True],
+    ids=["default-color", "prefer-rgb"],
+)
+async def test_multi_light_intercept_does_not_wait_for_clamped_light(
+    hass,
+    prefer_rgb_color,
+):
+    """Kelvin clamping alone must not hold up the caller or other lights."""
     _, _, shared, slow, fast = await setup_lights(hass, with_group=True)
     targets = [shared.entity_id, slow.entity_id, fast.entity_id]
     # The first entity supplies the shared target; the next two clamp it differently.
     # Use temperatures that round-trip through mireds on older HA releases.
     for light, minimum in ((shared, 2000), (slow, 3125), (fast, 4000)):
         light._attr_min_color_temp_kelvin = minimum
-        light.async_write_ha_state()
+        set_light_color_mode(light, ColorMode.COLOR_TEMP)
 
     await setup_switch(
         hass,
@@ -8809,6 +8880,7 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
             CONF_LIGHTS: targets,
             CONF_INTERCEPT: True,
             CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_PREFER_RGB_COLOR: prefer_rgb_color,
             CONF_INITIAL_TRANSITION: 0,
             CONF_MIN_COLOR_TEMP: 2500,
             CONF_MAX_COLOR_TEMP: 2500,
@@ -8843,6 +8915,7 @@ async def test_multi_light_intercept_does_not_wait_for_clamped_light(hass):
             async with asyncio.timeout(2):
                 await slow_started.wait()
                 await peers_on.wait()
+                await asyncio.shield(turning_on)
             assert hass.states.get(slow.entity_id).state == STATE_OFF
             assert fast.color_temp_kelvin == 4000
             assert shared.color_temp_kelvin == 2500
