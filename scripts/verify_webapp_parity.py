@@ -177,7 +177,11 @@ def _cases():
             yield f"overridden floor {rgb} {intensity}", config | BLEND
         if floor == "sleep" and intensity == 35:
             yield f"sleep mode {rgb}", config | {"sleep_mode": True}
-    yield "black sleep", {"sleep_mode": True, "sleep_rgb_color": [0, 0, 0]}
+    yield "black sleep", {
+        "sleep_mode": True,
+        "sleep_rgb_or_color_temp": "rgb_color",
+        "sleep_rgb_color": [0, 0, 0],
+    }
 
     schedule_base = (
         CURVES | ASYMMETRIC | SLEEP | BLEND | {"sleep_rgb_or_color_temp": "rgb_color"}

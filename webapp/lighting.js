@@ -298,10 +298,11 @@ function settingsAtMinute(config, sun, minute) {
   let rgb;
   let forceRgb = false;
   if (config.sleep_mode) {
-    // Python always reports the configured sleep RGB here, even in CT sleep mode.
     brightness = config.sleep_brightness;
     kelvin = config.sleep_color_temp;
-    rgb = [...config.sleep_rgb_color];
+    rgb = config.sleep_rgb_or_color_temp === 'rgb_color'
+      ? [...config.sleep_rgb_color]
+      : rgbAtKelvin(kelvin);
   } else {
     brightness = brightnessPct(config, surrounding, now, position);
     [kelvin, rgb, forceRgb] = adaptiveColor(config, sun, now, position);

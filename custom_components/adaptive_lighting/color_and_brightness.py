@@ -598,7 +598,11 @@ class SunLightSettings:
         brightness_pct = self.brightness_pct(dt, is_sleep)
         if is_sleep:
             color_temp_kelvin = self.sleep_color_temp
-            rgb_color = self.sleep_rgb_color
+            if self.sleep_rgb_or_color_temp == "rgb_color":
+                rgb_color = self.sleep_rgb_color
+            else:
+                r, g, b = color_temperature_to_rgb(color_temp_kelvin)
+                rgb_color = (round(r), round(g), round(b))
         else:
             night_rgb = None
             ramp = None

@@ -213,25 +213,30 @@ def test_adapt_until_sleep_overrides_the_floor(datetime, intensity):
 
 @pytest.mark.parametrize("adapt_until_sleep", [True, False])
 @pytest.mark.parametrize("datetime", TIMES)
-def test_zero_intensity_matches_sleep_rgb(datetime, adapt_until_sleep):
-    """0 must reproduce sleep mode's RGB, not a colour derived from Kelvin.
-
-    A switch using `sleep_rgb_or_color_temp: rgb_color` expresses its sleep
-    colour as RGB. Interpolating the colour temperature and re-deriving RGB from
-    it lands 0% on `color_temperature_to_rgb(sleep_color_temp)`, which is a
-    different colour from the configured `sleep_rgb_color`. This held only on
-    the `adapt_until_sleep` path before.
-    """
-    kwargs = {
-        "sleep_rgb_or_color_temp": "rgb_color",
-        "adapt_until_sleep": adapt_until_sleep,
-    }
-    asleep = make_settings(**kwargs).brightness_and_color(datetime, is_sleep=True)
-    dialled = make_settings(intensity=0, **kwargs).brightness_and_color(
-        datetime,
-        is_sleep=False,
+@pytest.mark.parametrize("sleep_color_source", ["color_temp", "rgb_color"])
+def test_zero_intensity_matches_sleep_color(
+    datetime,
+    adapt_until_sleep,
+    sleep_color_source,
+):
+    """The sleep floor and sleep mode use the same configured color source."""
+    settings = make_settings(
+        intensity=0,
+        intensity_floor="sleep",
+        sleep_color_temp=3000,
+        sleep_rgb_or_color_temp=sleep_color_source,
+        adapt_until_sleep=adapt_until_sleep,
     )
-    assert dialled["rgb_color"] == asleep["rgb_color"]
+    asleep = settings.brightness_and_color(datetime, is_sleep=True)
+    dialled = settings.brightness_and_color(datetime, is_sleep=False)
+    expected_rgb = (
+        settings.sleep_rgb_color
+        if sleep_color_source == "rgb_color"
+        else tuple(round(c) for c in color_temperature_to_rgb(3000))
+    )
+    assert asleep["rgb_color"] == expected_rgb
+    for attr in ("rgb_color", "xy_color", "hs_color"):
+        assert asleep[attr] == dialled[attr]
 
 
 @pytest.mark.parametrize("datetime", TIMES)
