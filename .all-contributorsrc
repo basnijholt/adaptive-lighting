@@ -1718,7 +1718,9 @@
       "contributions": [
         "code",
         "doc",
-        "test"
+        "test",
+        "bug",
+        "ideas"
       ]
     },
     {
