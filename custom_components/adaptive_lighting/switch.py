@@ -2872,8 +2872,8 @@ class AdaptiveLightingManager:
             call.context.id,
         )
 
-        # Treat caller color as already applied, including in any split follow-up.
-        already_applied = (
+        # Treat caller color as already applied so we only prepare brightness.
+        caller_color = (
             caller_axes & LightControlAttributes.COLOR
             if planckian_xy
             else LightControlAttributes.NONE
@@ -2884,23 +2884,29 @@ class AdaptiveLightingManager:
         self.reset(*entity_ids, reset_manual_control=False)
         for eid in entity_ids:
             self.clear_proactively_adapting_for_light(eid)
-            if already_applied:
-                # Avoid reactive color adaptation even if there's nothing to inject.
+
+        # With caller color preserved, any member with a brightness target can
+        # supply the shared command. The first member may be an on/off-only light.
+        first_service_data = None
+        for eid in entity_ids if caller_color else entity_ids[:1]:
+            adaptation_data = await switch.prepare_adaptation_data(
+                eid,
+                transition,
+                context=switch.create_context("adapt_lights", parent=call.context),
+                already_applied=caller_color,
+            )
+            if adaptation_data is not None and (
+                first_service_data := await adaptation_data.next_service_call_data()
+            ):
+                break
+
+        # Protect caller color from reactive adaptation even without a brightness target.
+        if caller_color or first_service_data:
+            for eid in entity_ids:
                 self.set_proactively_adapting(call.context.id, eid)
-        adaptation_data = await switch.prepare_adaptation_data(
-            entity_ids[0],
-            transition,
-            context=switch.create_context("adapt_lights", parent=call.context),
-            already_applied=already_applied,
-        )
-        if adaptation_data is None:
-            return None
-
-        # Take first adaptation item to apply it to this service call
-        first_service_data = await adaptation_data.next_service_call_data()
-
         if not first_service_data:
             return None
+        assert adaptation_data is not None
 
         # Update/adapt service call data
         first_service_data.pop(ATTR_ENTITY_ID, None)
@@ -2914,10 +2920,7 @@ class AdaptiveLightingManager:
         preprocess_turn_on_alternatives(self.hass, first_service_data)
         params.update(first_service_data)
 
-        if not already_applied:
-            for entity_id in entity_ids:
-                self.set_proactively_adapting(call.context.id, entity_id)
-        already_applied |= get_light_control_attributes(first_service_data)
+        already_applied = get_light_control_attributes(first_service_data)
         partitions = None
         if track_axes := already_applied & ~caller_axes:
             partitions = await self._record_intercepted_adaptations(
@@ -2928,6 +2931,9 @@ class AdaptiveLightingManager:
                 transition,
                 planckian_xy=planckian_xy,
             )
+        if caller_color:
+            # Brightness is now shared, and the caller supplied color. No follow-up.
+            return partitions
 
         # Schedule additional service calls for the remaining adaptation data.
         # We cannot know here whether there is another call to follow (since the

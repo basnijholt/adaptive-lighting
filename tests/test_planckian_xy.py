@@ -23,6 +23,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_MIN_BRIGHTNESS,
     CONF_MIN_COLOR_TEMP,
     CONF_MULTI_LIGHT_INTERCEPT,
+    CONF_ONLY_ONCE,
     CONF_PREFER_RGB_COLOR,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SLEEP_RGB_COLOR,
@@ -276,6 +277,41 @@ async def test_mixed_turn_on_uses_each_native_target(
             context=Context(),
         )
         assert manager.get_manual_control_attributes(xy.entity_id) == manual
+
+
+async def test_mixed_turn_on_adapts_brightness_with_on_off_light_first(hass):
+    """The first member cannot supply brightness, but the XY bulb still needs it."""
+    on_off = _NativeColorLight("a_on_off", ColorMode.ONOFF)
+    xy = _NativeColorLight("b_xy", ColorMode.XY)
+    await _setup_native_lights(hass, on_off, xy)
+    lights = [on_off.entity_id, xy.entity_id]
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: lights,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_ONLY_ONCE: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+            CONF_MIN_COLOR_TEMP: 3500,
+            CONF_MAX_COLOR_TEMP: 3500,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    caller_xy = (0.5, 0.4)
+    await _call_light(hass, SERVICE_TURN_ON, lights, **{ATTR_XY_COLOR: caller_xy})
+    await hass.async_block_till_done()
+
+    assert on_off.is_on
+    assert xy.is_on
+    assert xy.xy_color == caller_xy
+    assert xy.brightness == 128
+    assert switch.manager.last_service_data[xy.entity_id] == {
+        ATTR_ENTITY_ID: xy.entity_id,
+        ATTR_BRIGHTNESS: 128,
+    }
 
 
 @pytest.mark.parametrize("blend", ["intensity", "sunset"])
