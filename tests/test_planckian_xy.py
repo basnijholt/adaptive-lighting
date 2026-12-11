@@ -31,6 +31,8 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     CONF_USE_XY_FOR_COLOR_TEMP,
+    DEFAULT_SLEEP_COLOR_TEMP,
+    DEFAULT_SLEEP_RGB_COLOR,
     DOMAIN,
     SERVICE_CHANGE_SWITCH_SETTINGS,
 )
@@ -43,11 +45,13 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
+    ATTR_TRANSITION,
     ATTR_XY_COLOR,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     ColorMode,
     LightEntity,
+    LightEntityFeature,
 )
 from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
@@ -63,7 +67,7 @@ from homeassistant.util.color import (
     color_xy_to_temperature,
 )
 
-from .test_switch import _call_light, setup_switch
+from .test_switch import _call_light, _control_transition_clock, setup_switch
 
 PLANCKIAN_XY = (0.4053, 0.3908)  # 3500 K
 LEGACY_XY = (0.453, 0.374)  # HA's conversion of the legacy 3500 K RGB triplet
@@ -179,6 +183,43 @@ async def test_runtime_planckian_option_and_diagnostics(hass):
     await hass.async_block_till_done()
     assert xy.xy_color == color_RGB_to_xy(*sleep_rgb)
     assert ATTR_XY_COLOR not in switch.manager.last_service_data[xy.entity_id]
+
+
+async def test_mixed_sleep_turn_on_partitions_default_rgb_target(hass):
+    """The default list-valued sleep RGB target can be dispatched separately."""
+    xy = _NativeColorLight("a_xy", ColorMode.XY)
+    rgb = _NativeColorLight("b_rgb", ColorMode.RGB)
+    await _setup_native_lights(hass, xy, rgb)
+    lights = [xy.entity_id, rgb.entity_id]
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: lights,
+            CONF_INTERCEPT: True,
+            CONF_MULTI_LIGHT_INTERCEPT: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+        },
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await _call_light(hass, SERVICE_TURN_ON, lights)
+    await hass.async_block_till_done()
+
+    sleep_xy = color_temperature_to_planckian_xy(DEFAULT_SLEEP_COLOR_TEMP)
+    for light, attr, expected_color in (
+        (xy, ATTR_XY_COLOR, sleep_xy),
+        (rgb, ATTR_RGB_COLOR, tuple(DEFAULT_SLEEP_RGB_COLOR)),
+    ):
+        assert getattr(light, attr) == expected_color
+        baseline = switch.manager.last_service_data[light.entity_id]
+        assert baseline.keys() & COLOR_ATTRS == {attr}
+        assert baseline[attr] == expected_color
 
 
 @pytest.mark.parametrize(
@@ -312,6 +353,38 @@ async def test_mixed_turn_on_adapts_brightness_with_on_off_light_first(hass):
         ATTR_ENTITY_ID: xy.entity_id,
         ATTR_BRIGHTNESS: 128,
     }
+
+
+async def test_split_turn_on_preserves_caller_xy_transition(hass):
+    """Caller color and adaptive brightness share the full requested transition."""
+    xy = _NativeColorLight("xy", ColorMode.XY)
+    xy._attr_supported_features = LightEntityFeature.TRANSITION
+    await _setup_native_lights(hass, xy)
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [xy.entity_id],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_USE_XY_FOR_COLOR_TEMP: True,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    caller_xy = (0.5, 0.4)
+    with patch.object(xy, "async_turn_on", wraps=xy.async_turn_on) as sent:
+        async with _control_transition_clock():
+            await _call_light(
+                hass,
+                SERVICE_TURN_ON,
+                xy.entity_id,
+                **{ATTR_XY_COLOR: caller_xy, ATTR_TRANSITION: 30},
+            )
+            await hass.async_block_till_done()
+
+    sent.assert_awaited_once_with(
+        **{ATTR_XY_COLOR: caller_xy, ATTR_BRIGHTNESS: 128, ATTR_TRANSITION: 30},
+    )
 
 
 @pytest.mark.parametrize("blend", ["intensity", "sunset"])

@@ -2811,9 +2811,12 @@ class AdaptiveLightingManager:
                     target.update(color)
             context = call.context
             if color and any(params.get(key) != value for key, value in color.items()):
-                differing_targets.setdefault(next(iter(color.items())), []).append(
-                    entity_id,
-                )
+                attribute, value = next(iter(color.items()))
+                if isinstance(value, list):
+                    # Configured RGB can be a list; use a hashable dispatch target.
+                    value = tuple(value)
+                    target[attribute] = value
+                differing_targets.setdefault((attribute, value), []).append(entity_id)
                 differing_context = differing_context or self.create_context(
                     "intercept",
                     parent=call.context,
@@ -2872,12 +2875,8 @@ class AdaptiveLightingManager:
             call.context.id,
         )
 
-        # Treat caller color as already applied so we only prepare brightness.
-        caller_color = (
-            caller_axes & LightControlAttributes.COLOR
-            if planckian_xy
-            else LightControlAttributes.NONE
-        )
+        # Caller color is not an adaptation phase and must not split the transition.
+        preserve_color = planckian_xy and LightControlAttributes.COLOR in caller_axes
         # Reset because turning on the light, this also happens in
         # `state_changed_event_listener`, however, this function is called
         # before that one.
@@ -2888,12 +2887,12 @@ class AdaptiveLightingManager:
         # With caller color preserved, any member with a brightness target can
         # supply the shared command. The first member may be an on/off-only light.
         first_service_data = None
-        for eid in entity_ids if caller_color else entity_ids[:1]:
+        for eid in entity_ids if preserve_color else entity_ids[:1]:
             adaptation_data = await switch.prepare_adaptation_data(
                 eid,
                 transition,
+                adapt_color=False if preserve_color else None,
                 context=switch.create_context("adapt_lights", parent=call.context),
-                already_applied=caller_color,
             )
             if adaptation_data is not None and (
                 first_service_data := await adaptation_data.next_service_call_data()
@@ -2901,7 +2900,7 @@ class AdaptiveLightingManager:
                 break
 
         # Protect caller color from reactive adaptation even without a brightness target.
-        if caller_color or first_service_data:
+        if preserve_color or first_service_data:
             for eid in entity_ids:
                 self.set_proactively_adapting(call.context.id, eid)
         if not first_service_data:
@@ -2931,7 +2930,7 @@ class AdaptiveLightingManager:
                 transition,
                 planckian_xy=planckian_xy,
             )
-        if caller_color:
+        if preserve_color:
             # Brightness is now shared, and the caller supplied color. No follow-up.
             return partitions
 
