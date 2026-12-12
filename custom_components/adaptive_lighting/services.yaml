@@ -80,6 +80,11 @@ change_switch_settings:
           - current
           - configuration
           - factory
+    essential_logging:
+      required: false
+      selector:
+        boolean: null
+      description: Hide calculated targets from live switch attributes to reduce Recorder writes. Lights still adapt. Manual controls, intensity and its floor remain visible. Active reset timers can still cause periodic writes.
     include_config_in_attributes:
       description: Show all options as attributes on the switch in Home Assistant when set to `true`. 📝
       required: false

@@ -65,6 +65,13 @@ DOCS[CONF_DETECT_COLOR_MODE_CHANGES] = (
     "still detected. Equivalent-color mode-only changes will then be ignored."
 )
 
+CONF_ESSENTIAL_LOGGING, DEFAULT_ESSENTIAL_LOGGING = "essential_logging", False
+DOCS[CONF_ESSENTIAL_LOGGING] = (
+    "Hide calculated targets from live switch attributes to reduce Recorder writes. "
+    "Lights still adapt. Manual controls, intensity and its floor remain visible. "
+    "Active reset timers can still cause periodic writes."
+)
+
 CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES = (
     "include_config_in_attributes",
     False,
@@ -556,6 +563,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     ),
     (CONF_INTERCEPT, DEFAULT_INTERCEPT, bool),
     (CONF_MULTI_LIGHT_INTERCEPT, DEFAULT_MULTI_LIGHT_INTERCEPT, bool),
+    (CONF_ESSENTIAL_LOGGING, DEFAULT_ESSENTIAL_LOGGING, bool),
     (CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES, bool),
     (CONF_EXPAND_LIGHT_GROUPS, DEFAULT_EXPAND_LIGHT_GROUPS, bool),
 ]
