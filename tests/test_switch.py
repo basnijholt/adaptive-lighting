@@ -183,8 +183,12 @@ try:
         async_mock_service,
         mock_restore_cache,
     )
+    from pytest_homeassistant.components.recorder.common import (
+        async_wait_recording_done,
+    )
 except ImportError:
     from tests.common import MockConfigEntry, async_mock_service, mock_restore_cache
+    from tests.components.recorder.common import async_wait_recording_done
 
 # HA 2026.6 removed the legacy `light: platform: template` YAML format
 # (home-assistant/core#169615); use the modern `template:` format there.
@@ -4262,6 +4266,61 @@ async def test_async_update_at_interval_action(hass):
     """Test '_async_update_at_interval_action' method."""
     _, switch = await setup_switch(hass, {})
     await switch._async_update_at_interval_action()
+
+
+async def test_essential_logging_periodic_rows(recorder_mock, hass):
+    """Changing targets only add Recorder rows when published."""
+    switches = []
+    for name, options in (
+        ("default", {}),
+        ("explicit", {"essential_logging": False}),
+        ("compact", {"essential_logging": True}),
+    ):
+        _, switch = await setup_switch(
+            hass,
+            {
+                CONF_NAME: name,
+                CONF_SUNRISE_TIME: SUNRISE.time(),
+                CONF_SUNSET_TIME: SUNSET.time(),
+                **options,
+            },
+        )
+        switches.append(switch)
+
+    def counts():
+        with recorder_mock.engine.connect() as connection:
+            rows = dict(
+                connection.exec_driver_sql(
+                    "SELECT states_meta.entity_id, count(*) FROM states JOIN states_meta "
+                    "USING (metadata_id) GROUP BY states_meta.entity_id",
+                ).all(),
+            )
+            events = connection.exec_driver_sql("SELECT count(*) FROM events").scalar()
+            return [rows.get(s.entity_id, 0) for s in switches], events
+
+    async def recorded():
+        await async_wait_recording_done(hass)
+        return await recorder_mock.async_add_executor_job(counts)
+
+    before, events = await recorded()
+    sunrise = SUNRISE.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE).astimezone(dt_util.UTC)
+    targets = []
+    for hour in (1, 2, 3):
+        with patch(
+            "homeassistant.components.adaptive_lighting.color_and_brightness.utcnow",
+            return_value=sunrise + datetime.timedelta(hours=hour),
+        ):
+            for switch in switches:
+                await switch._async_update_at_interval_action()
+            await hass.async_block_till_done()
+        targets.append([s._settings["color_temp_kelvin"] for s in switches])
+
+    assert all(len(set(values)) > 1 for values in zip(*targets, strict=True))
+    after, new_events = await recorded()
+    default, explicit, compact = [a - b for a, b in zip(after, before, strict=True)]
+    assert default == explicit > 0
+    assert new_events == events
+    assert compact == 0
 
 
 async def test_stagger_offset_deterministic_and_bounded(hass):

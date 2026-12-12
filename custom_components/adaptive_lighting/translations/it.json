@@ -56,6 +56,7 @@
               "skip_redundant_commands": "skip_redundant_commands: Salta l'invio di comandi di adattamento rivolti ad entità in cui lo stato desiderato è identico allo stato attuale. Minimizza il traffico sulla rete e migliora la responsività dell'adattamento in alcune situazioni. 📉 Disabilitalo se lo stato reale delle luci va fuori sincrono con quello registrato da HA.",
               "intercept": "intercept: Intercetta e adatta alle chiamate a`light.turn_on` per abilitare adattamenti istantanei di colore e luminosità. 🏎️ Disabilita per quelle luci che non supportano l'impostazione di luci e colori a seguito dell'evento `light.turn_on`.",
               "multi_light_intercept": "multi_light_intercept: Intercetta e adatta le chiamate a `light.turn_on` destinate a più luci. ➗⚠️ Questo potrebbe causare la divisione della singola chiamata `light.turn_on`in più chiamate, ad esempio quando le luci sono su switch diversi. Richiede che l'opzione `intercept` sia abilitata.",
+              "essential_logging": "essential_logging: Nasconde i valori calcolati dagli attributi dello switch per ridurre le scritture di Recorder. Le luci continuano ad adattarsi. Restano visibili i controlli manuali, l’intensità e la sua soglia minima. I timer di ripristino attivi possono ancora generare scritture periodiche.",
               "include_config_in_attributes": "include_config_in_attributes: Quando impostato come `true`,   mostra tutte le opzioni come attributi dello switch in Home Assistant. 📝"
             },
             "data_description": {
