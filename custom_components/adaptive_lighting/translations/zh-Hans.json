@@ -25,7 +25,7 @@
     "step": {
       "init": {
         "title": "自适应照明选项",
-        "description": "配置自适应照明组件。选项名称与 YAML 配置一致。如果已通过 YAML 定义此配置条目，此处将不显示任何选项。有关参数效果的交互式图表，请访问[网页应用]({webapp_url})。更多详情请参阅[官方文档]({docs_url})。",
+        "description": "仅需颜色时，在此配置文件的设备上关闭“自适应亮度”；仅需亮度时，关闭“自适应颜色”。以下限值仅在自适应开启时决定范围。配置自适应照明组件。选项名称与 YAML 配置一致。如果已通过 YAML 定义此配置条目，此处将不显示任何选项。有关参数效果的交互式图表，请访问[网页应用]({webapp_url})。更多详情请参阅[官方文档]({docs_url})。",
         "data": {
           "lights": "灯光：要控制的灯光实体 ID 列表（可为空）。🌟",
           "interval": "自适应调整间隔",
@@ -50,6 +50,7 @@
             "data": {
               "initial_transition": "初始过渡时长",
               "prefer_rgb_color": "优先使用 RGB 调色：在可行时，以 RGB 颜色调整替代色温调整。🌈",
+              "use_xy_for_color_temp": "色温使用 XY 颜色：对支持 `xy` 但不支持 `color_temp` 的灯，色温自适应改为发送普朗克轨迹上的 CIE `xy_color`，而非 `rgb_color`。启用“优先使用 RGB 调色”或使用 RGB 睡眠颜色时忽略。",
               "sleep_rgb_or_color_temp": "睡眠模式颜色类型",
               "sleep_rgb_color": "睡眠模式 RGB 颜色",
               "sleep_transition": "睡眠模式过渡时长",
@@ -75,7 +76,7 @@
               "detect_color_mode_changes": "检测颜色模式变化：启用“检测非 Home Assistant 更改”时，仅上报的颜色模式变化也会视为手动控制。对于将请求的色温上报为 RGB/HS 的灯，请禁用此选项；亮度和实质性颜色变化仍会被检测。这样，颜色等效但仅颜色模式变化的情况将被忽略。",
               "autoreset_control_seconds": "手动控制自动重置时长",
               "only_once": "仅开启时调整：仅在打开灯光时调整（`true`），或持续调整（`false`）。🔄",
-              "adapt_only_on_bare_turn_on": "仅未指定颜色或亮度时调整：首次打开灯时，若设为 `true`，只有调用 `light.turn_on` 时未指定颜色或亮度才进行自适应。❌🌈 这可避免激活场景时调整，并将灯标记为手动控制。若设为 `false`，无论初始服务数据是否包含颜色或亮度都会调整。需要启用“控制权接管”。🕵️",
+              "adapt_only_on_bare_turn_on": "仅标记已指定的属性：设为 `true` 时，`light.turn_on` 中指定的亮度或颜色，仅在该配置文件已启用对应自适应时才标记为手动控制。这样可保留场景设定的值；配合 `pause_changed`，其他已启用的属性仍会继续自适应。设为 `false` 时，显式指定的值不会在开灯时暂停自适应。需要启用“控制权接管”。🕵️",
               "manual_control_on_external_turn_on": "外部开启时标记手动控制：将未匹配到 Home Assistant `light.turn_on` 上下文的开启操作视为手动控制。常规的手动控制重置规则仍然适用。对于已开启的灯，仍可使用“检测非 Home Assistant 更改”。需要启用“控制权接管”。🕵️",
               "reset_manual_control_on_sleep_mode_change": "睡眠模式变化时重置手动控制：切换睡眠模式开关时重置手动控制。设为 `false` 可在睡眠模式变化时保留手动控制状态。😴",
               "separate_turn_on_commands": "拆分开启命令：使用单独的 `light.turn_on` 调用分别设置颜色和亮度，适用于部分灯光类型。🔀",
@@ -233,6 +234,10 @@
         "prefer_rgb_color": {
           "description": "在可行时，是否优先使用 RGB 颜色调整而非灯光色温。🌈",
           "name": "优先使用 RGB 调色"
+        },
+        "use_xy_for_color_temp": {
+          "description": "对支持 `xy` 但不支持 `color_temp` 的灯，色温自适应改为发送普朗克轨迹上的 CIE `xy_color`，而非 `rgb_color`。启用“优先使用 RGB 调色”或使用 RGB 睡眠颜色时忽略。",
+          "name": "色温使用 XY 颜色"
         },
         "expand_light_groups": {
           "description": "将灯组展开为其成员（`true`，默认）。设为 `false` 时，向灯组发送命令并跟踪灯组的手动控制。服务中显式指定的成员目标仍作为单独目标。",
