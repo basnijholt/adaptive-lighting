@@ -4323,6 +4323,37 @@ async def test_essential_logging_periodic_rows(recorder_mock, hass):
     assert compact == 0
 
 
+@pytest.mark.usefixtures("freezer")
+async def test_essential_logging_preserves_light_commands(hass):
+    """Essential logging leaves interval commands to lights that are on unchanged."""
+    await setup_lights(hass)
+    calls = _track_adaptive_light_calls(hass)
+    commands = []
+    for light, compact in ((ENTITY_LIGHT_1, False), (ENTITY_LIGHT_2, True)):
+        _, switch = await setup_switch(
+            hass,
+            {
+                CONF_NAME: "compact" if compact else "default",
+                CONF_LIGHTS: [light],
+                CONF_INITIAL_TRANSITION: 0,
+                CONF_TRANSITION: 0,
+                CONF_SKIP_REDUNDANT_COMMANDS: False,
+                "essential_logging": compact,
+            },
+        )
+        assert hass.states.is_state(light, STATE_ON)
+        calls.clear()
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        (command,) = calls
+        assert command[ATTR_ENTITY_ID] == light
+        assert ATTR_BRIGHTNESS in command
+        assert ATTR_COLOR_TEMP_KELVIN in command
+        commands.append({k: v for k, v in command.items() if k != ATTR_ENTITY_ID})
+
+    assert commands[0] == commands[1]
+
+
 async def test_stagger_offset_deterministic_and_bounded(hass):
     """Test switches get stable relative delays within the interval."""
     interval = datetime.timedelta(seconds=90)
