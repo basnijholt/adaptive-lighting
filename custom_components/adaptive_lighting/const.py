@@ -338,6 +338,24 @@ DOCS[CONF_SKIP_REDUNDANT_COMMANDS] = (
     "Disable if physical light states get out of sync with HA's recorded state."
 )
 
+CONF_BRIGHTNESS_TOLERANCE, DEFAULT_BRIGHTNESS_TOLERANCE = "brightness_tolerance", 2
+DOCS[CONF_BRIGHTNESS_TOLERANCE] = (
+    "With `skip_redundant_commands`, omit brightness when the reported value "
+    "differs from the target by at most this many steps on Home Assistant's "
+    "0-255 scale. Zero requires an exact match."
+)
+
+CONF_MANUAL_BRIGHTNESS_THRESHOLD, DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD = (
+    "manual_brightness_threshold",
+    25,
+)
+DOCS[CONF_MANUAL_BRIGHTNESS_THRESHOLD] = (
+    "With `detect_non_ha_changes` and `take_over_control`, an external brightness "
+    "change must exceed this many steps on Home Assistant's 0-255 scale to count "
+    "as manual control. Zero detects any nonzero change. A threshold below "
+    "`brightness_tolerance` can pause adaptation even within that tolerance."
+)
+
 CONF_INTERCEPT, DEFAULT_INTERCEPT = "intercept", True
 DOCS[CONF_INTERCEPT] = (
     "Intercept and adapt `light.turn_on` calls to enabling instantaneous color "
@@ -430,6 +448,31 @@ BASIC_OPTIONS: set[str] = {
 def int_between(min_int: int, max_int: int) -> vol.All:
     """Return an integer between 'min_int' and 'max_int'."""
     return vol.All(vol.Coerce(int), vol.Range(min=min_int, max=max_int))
+
+
+class _BrightnessSlider(selector.NumberSelector):
+    """Use the same whole-step validation in YAML, actions and the options form."""
+
+    def __init__(self, maximum: int) -> None:
+        super().__init__(
+            selector.NumberSelectorConfig(
+                min=0,
+                max=maximum,
+                step=1,
+                mode=selector.NumberSelectorMode.SLIDER,
+            ),
+        )
+
+    def __call__(self, data: Any) -> int:
+        """Reject booleans and fractions before NumberSelector coerces to float."""
+        if not (
+            (type(data) is int and self.config["min"] <= data <= self.config["max"])
+            or (isinstance(data, float) and data.is_integer())
+            or (isinstance(data, str) and data.isascii() and data.isdecimal())
+        ):
+            msg = "Expected a whole number of brightness steps"
+            raise vol.Invalid(msg)
+        return int(super().__call__(data))
 
 
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
@@ -528,6 +571,11 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         ),
     ),
     (CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES, bool),
+    (
+        CONF_MANUAL_BRIGHTNESS_THRESHOLD,
+        DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
+        _BrightnessSlider(50),
+    ),
     (CONF_DETECT_COLOR_MODE_CHANGES, DEFAULT_DETECT_COLOR_MODE_CHANGES, bool),
     (
         CONF_AUTORESET_CONTROL,
@@ -554,6 +602,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         DEFAULT_SKIP_REDUNDANT_COMMANDS,
         bool,
     ),
+    (CONF_BRIGHTNESS_TOLERANCE, DEFAULT_BRIGHTNESS_TOLERANCE, _BrightnessSlider(10)),
     (CONF_INTERCEPT, DEFAULT_INTERCEPT, bool),
     (CONF_MULTI_LIGHT_INTERCEPT, DEFAULT_MULTI_LIGHT_INTERCEPT, bool),
     (CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES, bool),

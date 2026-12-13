@@ -47,11 +47,13 @@
               "sunset_time": "'sunset_time': definer tidspunktet for solnedgang manuelt (i følgende format: TT:MM:SS - f. eks: '20:30:00' vil definere tidspunktet for solnegang som halv-ni på kvelden)",
               "sunset_offset": "'sunset_offset': hvor lenge før (-) eller etter (+) tidspunktet solen går ned (lokalt) skal defineres som solnedgang (i sekunder)",
               "take_over_control": "'take_over_control': dersom en annen tjeneste enn adaptiv belysning skrur lysene av eller på, vil automatisk adaptering av lyset stoppes inntil lyset (eller den tilhørende bryteren for adaptiv belysning) blir slått av - og på igjen",
-              "detect_non_ha_changes": "'detect_non_ha_changes': registrerer alle endringer i lysstyrke over 10% med opprinnelse utenfor Home Assistant - krever at 'take_over_control' er aktivert (OBS: tilkaller 'homeassistant.update_entity' ved hvert 'interval'!)",
+              "detect_non_ha_changes": "detect_non_ha_changes · Oppdag endringer utenfor Home Assistant. Krever take_over_control og henter oppdatert lystilstand ved hvert intervall.",
+              "manual_brightness_threshold": "Terskel for manuell lysstyrkeendring",
               "only_once": "'only_once': anvend innstillingene for adaptiv belysning kun når lysene skrus av eller på",
               "adapt_only_on_bare_turn_on": "adapt_only_on_bare_on: Når lysene skrues på. Hvis satt til \"sann\", AL vil bare  hvis \"light.turn_on\" er aktivert uten spesifisert farge og styrke.  Dette f.eks. forhindrer aktivering når en scene aktiveres. Hvis \"false\", AL  vil aktivere uansett om farge og stryke er satt av i opprinnelig \"service_data\". Trenger \"take_over_control\" er aktivert. ",
               "separate_turn_on_commands": "'separate_turn_on_commands': separer kommandone i 'light.turn_on' for hver attributt (farge, lysstyrke, osv.). Dette kan være nødvendig for enkelte typer lys / lyskilder",
-              "skip_redundant_commands": "skip_redundant_commands:  Dropp sending av tilpassnings kommandoer hvor målets tilstand allerede er lik den kjente tilstanden til lyset. Minimerer nettverk trafikk og forbedrer tilpasningens responsitivitet i noen situasjoner. Skru av hvis fysisk tilstand til lyset er ute av synkronisering med HA´s registrere tilstand.",
+              "skip_redundant_commands": "skip_redundant_commands · Hopp over kommandoer når lyset allerede har ønsket verdi.",
+              "brightness_tolerance": "Lysstyrketoleranse",
               "intercept": "Bryt: Bryt og tilpass `light.turn_on` kall for å aktivere umiddelbar farge og styrke tilpassning. Deaktiver for lys som ikke støtter `light.turn_on` med farge og styrke.",
               "multi_light_intercept": "multi_light_incept:  Avskjære og tilpasse \"light.turn_on\" kall til flere lyskilder. Dette kan medføre oppsplitting av et enkelt \"light.turn_on\" kall til flere kall, f.eks når lys tilhører flere brytere. Dette krever at \"intercept\" er aktivert.",
               "include_config_in_attributes": "include_config_in_attributes: Vis alle valg som attributes på bryteren i Home Assistant når satt til `true`."
@@ -72,10 +74,14 @@
               "brightness_mode": "Hvilken lysstyrke moduse skal brukes. Mulige verdier er `default`, `linear`, and `tanh` (bruker `brightness_mode_time_dark` og `brightness_mode_time_light`).",
               "brightness_mode_time_dark": "(Ignorere hvis `brightness_mode='default'`) Varigheten i sekunder for å justere opp/ned lysstyrken før/etter soloppgang/solnedgang.",
               "brightness_mode_time_light": "(Ignorere hvis `brightness_mode='default'`) Varigheten i sekunder for å justere opp/ned lysstyrken før/etter soloppgang/solnedgang.",
+              "manual_brightness_threshold": "Når `detect_non_ha_changes` og `take_over_control` er aktivert, må endringen overstige dette antallet trinn på Home Assistants skala fra 0 til 255. Null fanger opp alle avvik. En terskel under `brightness_tolerance` kan sette tilpasningen på pause selv innenfor toleransen.",
               "autoreset_control_seconds": "Automatisk reset manuell kontroll etter et gitt antall sekunder. Sett til 0 for å skru av.",
               "send_split_delay": "Forsinkelse (ms) mellom `separate_turn_on_commands` for lys som ikke støtter simultane styrke og farge innstillinger.",
-              "adapt_delay": "Ventetid (sekunder) mellom at lyset skrues på og Adaptive Lightning sender endringer. Kan hjelpe til for å unngå blinking."
-            }
+              "adapt_delay": "Ventetid (sekunder) mellom at lyset skrues på og Adaptive Lightning sender endringer. Kan hjelpe til for å unngå blinking.",
+              "brightness_tolerance": "Når `skip_redundant_commands` er aktivert, utelates lysstyrken ved avvik på høyst dette antallet trinn på Home Assistants skala fra 0 til 255. Null krever nøyaktig samsvar."
+            },
+            "name": "Avanserte innstillinger",
+            "description": "Tilpass hvordan Adaptiv belysning styrer lysene."
           }
         }
       }
@@ -158,7 +164,7 @@
           "description": "Sett det tidligeste virituelle tidspunktet for solnedgang (TT:MM:SS), muliggjør for senere solnedgang."
         },
         "detect_non_ha_changes": {
-          "description": "Detekterer og stopper tilpasningen for ikke-`light.turn_on` tilstander . Trenger  `take_over_control` aktivert. Advarsel: Noen lys kan gi falske signal om  'on' tilstand, som kan medføre at lysene  skrur seg på av seg selv. Skru av denne funksjonen om dette inntreffer."
+          "description": "Oppdag endringer utenfor Home Assistant. Krever `take_over_control` og henter oppdatert lystilstand ved hvert intervall. Enkelte lys kan feilaktig rapportere at de er på. Slå av funksjonen hvis lys tennes av seg selv."
         },
         "autoreset_control_seconds": {
           "description": "Automatisk reset manuell kontroll etter et gitt antall sekunder. Sett til 0 for å skru av."
@@ -171,6 +177,18 @@
         },
         "take_over_control": {
           "description": "Skrur av Adaptive Lightning hvis en annen kilde kaller `light.turn_on` mens lysene er på og blir styrt. Merk  at dette kaller `homeassistant.update_entity` hvert eneste`interval`!"
+        },
+        "brightness_tolerance": {
+          "name": "Lysstyrketoleranse",
+          "description": "Når `skip_redundant_commands` er aktivert, utelates lysstyrken ved avvik på høyst dette antallet trinn på Home Assistants skala fra 0 til 255. Null krever nøyaktig samsvar."
+        },
+        "manual_brightness_threshold": {
+          "name": "Terskel for manuell lysstyrkeendring",
+          "description": "Når `detect_non_ha_changes` og `take_over_control` er aktivert, må endringen overstige dette antallet trinn på Home Assistants skala fra 0 til 255. Null fanger opp alle avvik. En terskel under `brightness_tolerance` kan sette tilpasningen på pause selv innenfor toleransen."
+        },
+        "skip_redundant_commands": {
+          "name": "Hopp over overflødige kommandoer",
+          "description": "Utelat verdier som lyset allerede har, med valgt toleranse for lysstyrke."
         }
       },
       "description": "Endre hvilken som helst innstilling i bryteren. Alle valg er det samme som i konfigurasjons prosessen."

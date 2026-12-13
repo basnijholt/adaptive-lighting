@@ -129,6 +129,7 @@ from .const import (
     CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_MODE_TIME_DARK,
     CONF_BRIGHTNESS_MODE_TIME_LIGHT,
+    CONF_BRIGHTNESS_TOLERANCE,
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
@@ -141,6 +142,7 @@ from .const import (
     CONF_INTERCEPT,
     CONF_INTERVAL,
     CONF_LIGHTS,
+    CONF_MANUAL_BRIGHTNESS_THRESHOLD,
     CONF_MANUAL_CONTROL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_MAX_BRIGHTNESS,
@@ -173,8 +175,10 @@ from .const import (
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
     CONF_USE_XY_FOR_COLOR_TEMP,
+    DEFAULT_BRIGHTNESS_TOLERANCE,
     DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DEFAULT_INTENSITY,
+    DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
     DOMAIN,
     EXTRA_VALIDATION,
     ICON_BRIGHTNESS,
@@ -241,7 +245,6 @@ _LOGGER = logging.getLogger(__name__)
 SCAN_INTERVAL = timedelta(seconds=10)
 
 # Consider it a significant change when attribute changes more than
-BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
@@ -457,8 +460,21 @@ async def handle_change_switch_settings(
     else:
         defaults = None
 
+    previous = switch._current_settings
     # Copy the defaults before updating settings.
     switch._set_changeable_settings(data=data, defaults=deepcopy(defaults))
+    # Comparison settings do not change the target. A forced adaptation here
+    # can cancel a pending transition and discard the last real command when
+    # the new tolerance filters its replacement. Apply them on the next tick.
+    comparisons = {CONF_BRIGHTNESS_TOLERANCE, CONF_MANUAL_BRIGHTNESS_THRESHOLD}
+    changed = {
+        key
+        for key in previous.keys() | switch._current_settings.keys()
+        if previous.get(key) != switch._current_settings.get(key)
+    }
+    if changed <= comparisons and (changed or comparisons.intersection(data)):
+        switch.async_write_ha_state()
+        return
     switch._expand_light_groups()
     if switch.is_on:
         switch._update_time_interval_listener()
@@ -915,6 +931,7 @@ def _attributes_have_changed(
     *,
     attributes: LightControlAttributes = LightControlAttributes.ALL,
     detect_color_mode_changes: bool = DEFAULT_DETECT_COLOR_MODE_CHANGES,
+    manual_brightness_threshold: int = DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
 ) -> LightControlAttributes:
     # 2023-11-19: HA core no longer removes light domain attributes when off
     # so we must protect for `None` here
@@ -924,9 +941,9 @@ def _attributes_have_changed(
 
     if (
         LightControlAttributes.BRIGHTNESS in attributes
-        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS))
-        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS))
-        and abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE
+        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS)) is not None
+        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS)) is not None
+        and abs(current_brightness - last_brightness) > manual_brightness_threshold
     ):
         _LOGGER.debug(
             "Brightness of '%s' significantly changed from %s to %s with"
@@ -1145,6 +1162,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE
         ]
         self._skip_redundant_commands = data[CONF_SKIP_REDUNDANT_COMMANDS]
+        self._brightness_tolerance = data[CONF_BRIGHTNESS_TOLERANCE]
+        self._manual_brightness_threshold = data[CONF_MANUAL_BRIGHTNESS_THRESHOLD]
         self._intercept = data[CONF_INTERCEPT]
         self._multi_light_intercept = data[CONF_MULTI_LIGHT_INTERCEPT]
         if not data[CONF_INTERCEPT] and data[CONF_MULTI_LIGHT_INTERCEPT]:
@@ -1599,6 +1618,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             service_data,
             split=self._separate_turn_on_commands,
             filter_by_state=self._skip_redundant_commands,
+            brightness_tolerance=self._brightness_tolerance,
             force=force,
             already_applied=already_applied,
         )
@@ -1764,6 +1784,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 service_data,
                 data.context.id,
                 transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+                brightness_tolerance=data.brightness_tolerance,
             )
             try:
                 await self.hass.services.async_call(
@@ -2795,6 +2816,7 @@ class AdaptiveLightingManager:
         transition: int,
         *,
         planckian_xy: bool,
+        brightness_tolerance: int,
     ) -> list[ServiceCallDispatch] | None:
         """Seed injected targets and prepare dispatches for differing native colors."""
         params = data[CONF_PARAMS]
@@ -2862,6 +2884,7 @@ class AdaptiveLightingManager:
                     {ATTR_ENTITY_ID: entity_id, **target},
                     context.id,
                     transition_grace=SEND_TRANSITION_GRACE,
+                    brightness_tolerance=brightness_tolerance,
                 )
 
         if not differing_targets:
@@ -2963,6 +2986,7 @@ class AdaptiveLightingManager:
                 switch,
                 transition,
                 planckian_xy=planckian_xy,
+                brightness_tolerance=adaptation_data.brightness_tolerance,
             )
         if preserve_color:
             # Brightness is now shared, and the caller supplied color. No follow-up.
@@ -3010,6 +3034,7 @@ class AdaptiveLightingManager:
         context_id: str,
         *,
         transition_grace: float,
+        brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE,
     ) -> asyncio.Task[None] | None:
         """Store comparison targets and start any transition before dispatch."""
         light = service_data[ATTR_ENTITY_ID]
@@ -3035,7 +3060,7 @@ class AdaptiveLightingManager:
             state is None
             or state.state == STATE_OFF
             or get_light_control_attributes(
-                _remove_redundant_attributes(service_data, state),
+                _remove_redundant_attributes(service_data, state, brightness_tolerance),
             ).has_any()
         ):
             return self.start_transition_timer(
@@ -3887,7 +3912,9 @@ class AdaptiveLightingManager:
         if enabled.has_none() or last_service_data is None:
             return LightControlAttributes.NONE
         refreshed_state = self.hass.states.get(light)
-        assert refreshed_state is not None
+        # Zero is a valid brightness report only while the light is on.
+        if refreshed_state is None or refreshed_state.state != STATE_ON:
+            return LightControlAttributes.NONE
         self.consume_pending_manual_control_state(light, refreshed_state)
 
         manual_control = self.get_manual_control_attributes(light)
@@ -3917,6 +3944,7 @@ class AdaptiveLightingManager:
                 context=context,
                 attributes=attribute,
                 detect_color_mode_changes=switch._detect_color_mode_changes,
+                manual_brightness_threshold=switch._manual_brightness_threshold,
             )
         if changed_attributes:
             self.update_manual_control_state(
