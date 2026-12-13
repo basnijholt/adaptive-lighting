@@ -22,6 +22,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
+    CONF_ZWAVE_MULTICAST,
     DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
@@ -118,6 +119,7 @@ async def test_options(hass):
 
     # Build input with advanced options nested in "advanced" section
     advanced_data = ADVANCED_DATA.copy()
+    advanced_data[CONF_ZWAVE_MULTICAST] = True
     advanced_data[CONF_INITIAL_TRANSITION] = 23
     advanced_data[CONF_COLOR_TEMP_MODE] = "tanh"
     advanced_data[CONF_COLOR_TEMP_MODE_TIME_DARK] = 0
@@ -149,6 +151,7 @@ async def test_options(hass):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
     advanced_defaults = _schema_defaults(_advanced_section(result).schema)
+    assert advanced_defaults[CONF_ZWAVE_MULTICAST] is True
     assert advanced_defaults[CONF_INITIAL_TRANSITION] == 23
     assert advanced_defaults[CONF_COLOR_TEMP_MODE] == "tanh"
     assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
