@@ -323,6 +323,20 @@
           "name": "autoreset_control_seconds"
         }
       }
+    },
+    "get_configuration": {
+      "name": "get_configuration",
+      "description": "Retrieve the original (persistent) or live configuration of an Adaptive Lighting switch. Makes its response available in the `response_variable` of a script or automation.",
+      "fields": {
+        "entity_id": {
+          "description": "The `entity_id` of the switch of which to get the configuration. 📝",
+          "name": "entity_id"
+        },
+        "config": {
+          "description": "Which configuration to return: the `original` (persistent switch configuration) or the `live` configuration (including changes made with the `adaptive_lighting.change_switch_settings` service). ⚙️",
+          "name": "config"
+        }
+      }
     }
   },
   "entity": {

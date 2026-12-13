@@ -309,3 +309,23 @@ change_switch_settings:
       example: 0
       selector:
         text: null
+get_configuration:
+  description: Retrieve the original (persistent) or live configuration of an Adaptive Lighting switch. Makes its response available in the `response_variable` of a script or automation.
+  fields:
+    entity_id:
+      description: The `entity_id` of the switch of which to get the configuration. 📝
+      selector:
+        entity:
+          integration: adaptive_lighting
+          domain: switch
+          multiple: false
+    config:
+      description: 'Which configuration to return: the `original` (persistent switch configuration) or the `live` configuration (including changes made with the `adaptive_lighting.change_switch_settings` service). ⚙️'
+      example: original
+      required: false
+      default: original
+      selector:
+        select:
+          options:
+          - original
+          - live

@@ -8,10 +8,12 @@ from homeassistant.helpers import selector
 from .const import (
     DOCS,
     DOCS_APPLY,
+    DOCS_GET_CONFIGURATION,
     DOCS_MANUAL_CONTROL,
     SET_MANUAL_CONTROL_SCHEMA,
     VALIDATION_TUPLES,
     apply_service_schema,
+    get_configuration_schema,
 )
 
 
@@ -116,4 +118,11 @@ def generate_set_manual_control_markdown_table() -> str:
     return _generate_service_markdown_table(
         SET_MANUAL_CONTROL_SCHEMA,
         DOCS_MANUAL_CONTROL,
+    )
+
+
+def generate_get_configuration_markdown_table() -> str:
+    return _generate_service_markdown_table(
+        get_configuration_schema(),
+        DOCS_GET_CONFIGURATION,
     )

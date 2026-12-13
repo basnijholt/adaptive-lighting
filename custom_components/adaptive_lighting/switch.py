@@ -132,6 +132,7 @@ from .const import (
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+    CONF_CONFIG,
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
@@ -476,6 +477,55 @@ async def handle_change_switch_settings(
             transition=switch.initial_transition,
             force=True,
         )
+
+
+def _settings_to_json(settings: dict[str, Any]) -> dict[str, Any]:
+    """Convert validated switch settings to a JSON-serializable dictionary."""
+    result: dict[str, Any] = {}
+    for key, value in settings.items():
+        if isinstance(value, datetime.timedelta):
+            result[key] = value.total_seconds()
+        elif isinstance(value, datetime.date | datetime.time):
+            result[key] = value.isoformat()
+        elif isinstance(value, tuple | set):
+            result[key] = list(value)
+        else:
+            result[key] = value
+    return result
+
+
+async def handle_get_configuration_service(
+    hass: HomeAssistant,
+    service_call: ServiceCall,
+) -> dict[str, Any]:
+    """Return the original or live configuration of an Adaptive Lighting switch."""
+    data = service_call.data
+    which = data[CONF_CONFIG]
+    switches = _switches_from_service_call(hass, service_call)
+    if len(switches) != 1:
+        msg = (
+            "adaptive-lighting: The 'adaptive_lighting.get_configuration' service"
+            " requires the 'entity_id' of exactly one Adaptive Lighting switch."
+            f" Invalid service data received: {data}"
+        )
+        raise ServiceValidationError(msg)
+    switch = switches[0]
+    # The persistent/original configuration or the live one (including changes
+    # made through the 'adaptive_lighting.change_switch_settings' service).
+    # pylint: disable-next-line=protected-access
+    settings = switch._current_settings if which == "live" else switch._config_backup
+    _LOGGER.debug(
+        "Called 'adaptive_lighting.get_configuration' service for '%s' with '%s'",
+        switch._name,  # pylint: disable=protected-access
+        data,
+    )
+    # pylint: disable-next-line=protected-access
+    switch_entity_id = switch.entity_id or data[ATTR_ENTITY_ID][0]
+    return {
+        "entity_id": switch_entity_id,
+        "config": which,
+        "settings": _settings_to_json(settings),
+    }
 
 
 async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -> None:
