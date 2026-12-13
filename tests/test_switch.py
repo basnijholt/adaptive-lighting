@@ -458,6 +458,21 @@ async def setup_lights_and_switch(
     return switch, lights_instances
 
 
+async def _get_configuration_response(
+    hass: HomeAssistant,
+    entity_id: str,
+    config: str,
+) -> dict[str, Any]:
+    """Return the `adaptive_lighting.get_configuration` response for a switch."""
+    return await hass.services.async_call(
+        DOMAIN,
+        SERVICE_GET_CONFIGURATION,
+        {ATTR_ENTITY_ID: entity_id, CONF_CONFIG: config},
+        blocking=True,
+        **{RESPONSE_KWARG: True},
+    )
+
+
 # see https://github.com/home-assistant/core/blob/dev/homeassistant/scripts/benchmark/__init__.py
 # basically just search the repo for EVENT_STATE_CHANGED look for how it's fired.
 def create_transition_events(
@@ -4584,6 +4599,7 @@ async def test_get_configuration_service(hass):
     await hass.async_block_till_done()
     live = await get_configuration(**{CONF_CONFIG: "live"})
     assert live["settings"][CONF_MAX_BRIGHTNESS] == DEFAULT_MAX_BRIGHTNESS
+    assert live["settings"][CONF_NAME] == DEFAULT_NAME
     assert (await get_configuration())["settings"] == settings
 
     # Reverting to the configuration defaults restores the original live config.
@@ -4625,6 +4641,59 @@ async def test_get_configuration_service(hass):
             blocking=True,
             **{RESPONSE_KWARG: True},
         )
+
+
+async def test_get_configuration_live_keeps_fixed_fields_after_factory_reset(hass):
+    """A factory reset must not misreport lights, interval, or name in live."""
+    switch, _ = await setup_lights_and_switch(hass, {CONF_INTERVAL: 300})
+    original_settings = (
+        await _get_configuration_response(hass, switch.entity_id, "original")
+    )["settings"]
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_USE_DEFAULTS: "factory"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The running profile still uses its configured lights, interval, and name.
+    assert set(switch.lights) == {ENTITY_LIGHT_1, ENTITY_LIGHT_2}
+    assert switch._interval == datetime.timedelta(seconds=300)
+
+    live = (await _get_configuration_response(hass, switch.entity_id, "live"))[
+        "settings"
+    ]
+    # The changeable settings were reset to their factory defaults.
+    assert live[CONF_MAX_BRIGHTNESS] == DEFAULT_MAX_BRIGHTNESS
+    # The runtime-fixed fields still report the configured values.
+    assert live[CONF_LIGHTS] == original_settings[CONF_LIGHTS]
+    assert live[CONF_INTERVAL] == 300
+    assert live[CONF_NAME] == original_settings[CONF_NAME]
+    assert (await _get_configuration_response(hass, switch.entity_id, "original"))[
+        "settings"
+    ] == original_settings
+
+
+async def test_get_configuration_response_is_detached(hass):
+    """Mutating a response must not change the stored configuration."""
+    _, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    original = await _get_configuration_response(hass, switch.entity_id, "original")
+    live = await _get_configuration_response(hass, switch.entity_id, "live")
+
+    # `hass.services.async_call(..., blocking=True)` returns the response by
+    # reference, so a caller mutating it must not corrupt the stored settings.
+    original["settings"][CONF_LIGHTS].append("light.bogus")
+    live["settings"][CONF_LIGHTS].append("light.bogus")
+
+    assert "light.bogus" not in switch._config_backup[CONF_LIGHTS]
+    assert "light.bogus" not in switch._current_settings[CONF_LIGHTS]
+    after = await _get_configuration_response(hass, switch.entity_id, "live")
+    assert "light.bogus" not in after["settings"]
+    # Corrupting `_config_backup` would also change what `use_defaults:
+    # "configuration"` restores; verify the entry itself is intact.
+    assert switch._config_backup[CONF_LIGHTS] == [ENTITY_LIGHT_1]
 
 
 @pytest.mark.parametrize("target", ["entity", "area", "device", "all"])
