@@ -80,6 +80,570 @@ change_switch_settings:
           - current
           - configuration
           - factory
+    ambient_preset:
+      description: Choose a starting point for Virtual daylight. A new preset replaces the ambient weights and tuning. Custom keeps the current settings. Explicit YAML or action values override the preset, including zero.
+      required: false
+      selector:
+        select:
+          options:
+          - custom
+          - balanced
+          - daylight
+          - rhythm
+          - strong_sun
+          - weather
+          translation_key: ambient_preset
+    weather_entity:
+      description: Simple and Windows require a weather entity. Ambient and Virtual can use solar position and time of day without one. Virtual assumes clear skies for the lux estimate when weather data is missing.
+      required: false
+      selector:
+        entity:
+          domain: weather
+    daylight_reduction:
+      description: Maximum daytime brightness reduction in strong, clear daylight (0-100%). Used by the simple model when a weather entity is selected.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+          unit_of_measurement: '%'
+    daylight_mode:
+      description: Simple uses solar elevation. Windows filters a daylight factor. Ambient adjusts brightness and color temperature independently. Virtual uses the Ambient settings and adds estimated outdoor lux weighted by window direction.
+      required: false
+      selector:
+        select:
+          options:
+          - simple
+          - windows
+          - ambient
+          - virtual
+          translation_key: daylight_mode
+    daylight_facades:
+      description: Windows and Virtual modes. Enter comma-separated azimuth:weight:half-width entries in degrees, e.g. 180:1:90. Only Windows uses the cardinal sliders to override these weights.
+      required: false
+      selector:
+        text: null
+      example: 180:1:90
+    daylight_window_north:
+      description: Windows only. Set the total weight of windows facing 0°. Use -1 for no contribution, 0 for normal and +1 for double. Clearing uses the configured window directions. A new direction has a 90° half-width.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_window_east:
+      description: Windows only. Set the total weight of windows facing 90°. Use -1 for no contribution, 0 for normal and +1 for double. Clearing uses the configured window directions. A new direction has a 90° half-width.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_window_south:
+      description: Windows only. Set the total weight of windows facing 180°. Use -1 for no contribution, 0 for normal and +1 for double. Clearing uses the configured window directions. A new direction has a 90° half-width.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_window_west:
+      description: Windows only. Set the total weight of windows facing 270°. Use -1 for no contribution, 0 for normal and +1 for double. Clearing uses the configured window directions. A new direction has a 90° half-width.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_sun_weight:
+      description: Windows model. Scale the daylight from solar elevation. Use -1 for no contribution, 0 for normal and +1 for double.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_cloud_weight:
+      description: Windows model. Scale the loss of daylight from cloud cover. Use -1 for no loss, 0 for normal and +1 for double.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_fog_weight:
+      description: Windows model. Scale the loss of daylight in fog. Use -1 for no loss, 0 for normal and +1 for double.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_precipitation_weight:
+      description: Windows model. Scale the loss of daylight from rain, snow and hail. Use -1 for no loss, 0 for normal and +1 for double.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_weather_curve:
+      description: Windows, Ambient and Virtual modes. Shape the response to cloud coverage. Linear treats equal changes equally, logarithmic emphasizes low coverage, and tanh emphasizes the middle of the range. The lux estimate uses its own cloud model.
+      required: false
+      selector:
+        select:
+          options:
+          - linear
+          - logarithmic
+          - tanh
+          translation_key: daylight_weather_curve
+    daylight_calibration:
+      description: Windows model. Add this offset to lighting demand before applying the factor limits.
+      required: false
+      selector:
+        number:
+          min: -0.15
+          max: 0.15
+          step: 0.01
+          mode: slider
+    daylight_response_up:
+      description: Windows model. Percentage of the distance towards a higher lighting demand applied per change in the raw factor.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+          unit_of_measurement: '%'
+    daylight_response_down:
+      description: Windows model. Percentage of the distance towards a lower lighting demand applied per change in the raw factor.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+          unit_of_measurement: '%'
+    daylight_min_factor:
+      description: Windows model. Lowest allowed daylight factor (0-1).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_max_factor:
+      description: Windows model. Highest allowed daylight factor (0-1).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_fallback_factor:
+      description: Windows model. Starting daylight factor when input and a saved factor are unavailable. The configured factor limits still apply.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider
+    daylight_apply_to_profile:
+      description: Apply daytime brightness compensation in Windows, Ambient and Virtual modes. Ambient and Virtual also adjust color temperature. Turn off to preview the results in the switch attributes. In Ambient and Virtual modes, look for `ambient_brightness_pct` and `ambient_color_temp_kelvin`.
+      required: false
+      selector:
+        boolean: null
+    ambient_base_brightness:
+      description: Ambient and Virtual modes. Set the neutral daytime brightness in percent. Zero uses the profile maximum. Choose a lower value to leave room to brighten. The profile limits still apply.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+          unit_of_measurement: '%'
+    ambient_range:
+      description: Ambient and Virtual modes. Set the maximum change in either direction in percentage points. The weights add together before this limit applies.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+    ambient_sun_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunny or partly cloudy skies. Sunlight increases from 0° to 15° elevation and decreases with cloud cover. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_cloud_weight:
+      description: Ambient and Virtual modes. Adjust brightness for cloud cover using the selected weather curve. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_fog_weight:
+      description: Ambient and Virtual modes. Adjust brightness for fog. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_precipitation_weight:
+      description: Ambient and Virtual modes. Adjust brightness for rain, snow or hail. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_north_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunlight through north-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_east_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunlight through east-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_south_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunlight through south-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_west_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunlight through west-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_twilight_weight:
+      description: Ambient and Virtual modes. Adjust brightness for dusk as the sun descends from 0° to -6°. The effect stays at full strength until solar midnight. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_morning_weight:
+      description: Ambient and Virtual modes. Adjust brightness for the morning, peaking at 8 AM local time. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_midday_weight:
+      description: Ambient and Virtual modes. Adjust brightness for midday, peaking at 1 PM local time. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_evening_weight:
+      description: Ambient and Virtual modes. Adjust brightness for the evening, peaking at 6 PM local time. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_lux_weight:
+      description: Virtual only. Adjust brightness for estimated daylight through the configured windows. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_uv_weight:
+      description: Ambient and Virtual modes. Adjust brightness for the weather entity's UV index. The effect increases from zero at index 0 to full strength at 8 or higher. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_elevation_weight:
+      description: Ambient and Virtual modes. Adjust brightness for solar elevation. The effect follows the sine of the angle above the horizon and is zero below it. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_sunrise_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunrise. As the sun rises, the effect peaks at 0° and fades to zero at -6° and +15°. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_sunset_weight:
+      description: Ambient and Virtual modes. Adjust brightness for sunset. As the sun descends, the effect peaks at 0° and fades to zero at +15° and -6°. Positive values brighten, negative values dim and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_base_color_temp:
+      description: Ambient and Virtual modes. Set the neutral daytime color temperature in kelvin. Clear to use the profile maximum. Choose a lower value to leave room for cooler light. The profile limits still apply.
+      required: false
+      selector:
+        number:
+          min: 1000
+          max: 10000
+          step: 1
+          mode: slider
+          unit_of_measurement: K
+    ambient_color_range:
+      description: Ambient and Virtual modes. Set the maximum color temperature change in either direction in kelvin. The color weights add together before this limit applies.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 9000
+          step: 1
+          mode: slider
+          unit_of_measurement: K
+    ambient_color_sun_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunny or partly cloudy skies. Sunlight increases from 0° to 15° elevation and decreases with cloud cover. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_cloud_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for cloud cover using the selected weather curve. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_fog_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for fog. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_precipitation_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for rain, snow or hail. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_north_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunlight through north-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_east_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunlight through east-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_south_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunlight through south-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_west_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunlight through west-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_twilight_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for dusk as the sun descends from 0° to -6°. The effect stays at full strength until solar midnight. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_morning_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for the morning, peaking at 8 AM local time. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_midday_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for midday, peaking at 1 PM local time. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_evening_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for the evening, peaking at 6 PM local time. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_lux_weight:
+      description: Virtual only. Adjust color temperature for estimated daylight through the configured windows. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_uv_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for the weather entity's UV index. The effect increases from zero at index 0 to full strength at 8 or higher. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_elevation_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for solar elevation. The effect follows the sine of the angle above the horizon and is zero below it. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_sunrise_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunrise. As the sun rises, the effect peaks at 0° and fades to zero at -6° and +15°. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_color_sunset_weight:
+      description: Ambient and Virtual modes. Adjust color temperature for sunset. As the sun descends, the effect peaks at 0° and fades to zero at +15° and -6°. Positive values make the light cooler, negative values make it warmer and zero ignores this input.
+      required: false
+      selector:
+        number:
+          min: -1
+          max: 1
+          step: 0.01
+          mode: slider
+    ambient_lux_reference:
+      description: Virtual only. Set the lux level for full effect after weighting outdoor light by window direction. The estimate requires solar elevation from `sun.sun`. See `ambient_estimated_lux` for outdoor lux and `ambient_light_factor` for the resulting 0-1 signal.
+      required: false
+      selector:
+        number:
+          min: 100
+          max: 150000
+          step: 1
+          mode: slider
+          unit_of_measurement: lx
+    ambient_lux_smoothing:
+      description: Virtual only. Set the time constant in seconds for exponential smoothing of the daylight signal. Zero disables smoothing.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1800
+          step: 1
+          mode: slider
+          unit_of_measurement: s
+    ambient_lux_hysteresis:
+      description: Virtual only. Ignore small changes in the daylight signal. Set the threshold as a percentage of the full signal. Zero disables this filter.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 25
+          step: 1
+          mode: slider
+          unit_of_measurement: '%'
     include_config_in_attributes:
       description: Show all options as attributes on the switch in Home Assistant when set to `true`. 📝
       required: false
@@ -307,5 +871,105 @@ change_switch_settings:
       description: Automatically reset the manual control after a number of seconds. Set to 0 to disable. ⏲️
       required: false
       example: 0
+      selector:
+        text: null
+    skip_redundant_commands:
+      description: Skip sending adaptation commands whose target state already equals the light's known state. Minimizes network traffic and improves the adaptation responsivity in some situations. 📉Disable if physical light states get out of sync with HA's recorded state.
+      required: false
+      example: true
+      selector:
+        boolean: null
+explain:
+  description: Show the profile's current output and daytime targets for brightness and color temperature, including each signal's contribution and the limits applied. Leaves the lights and profile unchanged.
+  fields:
+    entity_id:
+      description: Select the main Adaptive Lighting switch for the profile you want to inspect.
+      required: true
+      selector:
+        entity:
+          integration: adaptive_lighting
+          domain: switch
+          multiple: false
+simulate:
+  description: Preview daylight, brightness and color temperature over one local day. Optionally compare two profiles or test a preset or calibration. Leaves the lights and settings unchanged.
+  fields:
+    entity_id:
+      description: Select the main Adaptive Lighting switch for the profile you want to simulate.
+      required: true
+      selector:
+        entity:
+          integration: adaptive_lighting
+          domain: switch
+          multiple: false
+    date:
+      description: Choose a date or a season. Leave both empty to simulate today.
+      selector:
+        date: null
+    season:
+      description: Use an equinox or solstice date for your hemisphere this year. Leave Date empty.
+      selector:
+        select:
+          options:
+          - spring
+          - summer
+          - autumn
+          - winter
+          translation_key: simulation_season
+    weather:
+      description: Use the same weather all day. Current conditions use a snapshot from each profile’s configured weather source.
+      default: clear
+      selector:
+        select:
+          options:
+          - clear
+          - overcast
+          - rain
+          - fog
+          - current
+          translation_key: simulation_weather
+    step_minutes:
+      description: Choose how often to report calculated values.
+      default: '60'
+      selector:
+        select:
+          options:
+          - '15'
+          - '30'
+          - '60'
+          - '120'
+          translation_key: simulation_interval
+    sleep:
+      description: Set sleep mode for the full day. Omit to use each profile’s current sleep mode.
+      selector:
+        boolean: null
+    compare_entity_id:
+      description: Select another main switch. Leave the comparison preset empty.
+      selector:
+        entity:
+          integration: adaptive_lighting
+          domain: switch
+          multiple: false
+    compare_preset:
+      description: Apply this preset to a copy of the first profile. Leave the comparison profile empty.
+      selector:
+        select:
+          options:
+          - balanced
+          - daylight
+          - rhythm
+          - strong_sun
+          - weather
+          translation_key: ambient_preset
+    ambient_lux_reference:
+      description: For Virtual daylight, set the lux level that produces full effect in the comparison only. If no comparison is selected, this tests a copy of the first profile.
+      selector:
+        number:
+          min: 100
+          max: 150000
+          step: 1
+          mode: slider
+          unit_of_measurement: lx
+    daylight_facades:
+      description: Use comma-separated azimuth:weight:half-width entries such as 180:1:90 for the comparison only. If no comparison is selected, this tests a copy of the first profile.
       selector:
         text: null

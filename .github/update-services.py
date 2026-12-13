@@ -13,10 +13,13 @@ services_filename = Path("custom_components") / "adaptive_lighting" / "services.
 with open(services_filename) as f:  # noqa: PTH123
     services = yaml.safe_load(f)
 
-for service_name, dct in services.items():
-    _docs = {"set_manual_control": const.DOCS_MANUAL_CONTROL, "apply": const.DOCS_APPLY}
-    alternative_docs = _docs.get(service_name, const.DOCS)
-    for field_name, field in dct["fields"].items():
+# Only profile actions share descriptions with integration settings.
+for service_name, alternative_docs in (
+    (const.SERVICE_SET_MANUAL_CONTROL, const.DOCS_MANUAL_CONTROL),
+    (const.SERVICE_APPLY, const.DOCS_APPLY),
+    (const.SERVICE_CHANGE_SWITCH_SETTINGS, const.DOCS),
+):
+    for field_name, field in services[service_name]["fields"].items():
         description = alternative_docs.get(field_name, const.DOCS[field_name])
         field["description"] = description
 
