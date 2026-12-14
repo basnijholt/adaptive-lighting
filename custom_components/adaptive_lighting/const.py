@@ -1,5 +1,6 @@
 """Constants for the Adaptive Lighting integration."""
 
+import math
 from datetime import timedelta
 from enum import Enum
 from typing import Any
@@ -9,6 +10,8 @@ import voluptuous as vol
 from homeassistant.components.light import VALID_TRANSITION
 from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.helpers import selector
+
+from .window_daylight import parse_facades
 
 ICON_MAIN = "mdi:theme-light-dark"
 ICON_BRIGHTNESS = "mdi:brightness-4"
@@ -338,6 +341,153 @@ DOCS[CONF_SKIP_REDUNDANT_COMMANDS] = (
     "Disable if physical light states get out of sync with HA's recorded state."
 )
 
+CONF_WEATHER_ENTITY = "weather_entity"
+DOCS[CONF_WEATHER_ENTITY] = (
+    "Simple and Windows require a weather entity. Ambient and Virtual can use "
+    "solar position and time of day without one. Virtual assumes clear skies "
+    "for the lux estimate when weather data is missing."
+)
+CONF_DAYLIGHT_REDUCTION = "daylight_reduction"
+DOCS[CONF_DAYLIGHT_REDUCTION] = (
+    "Maximum daytime brightness reduction in strong, clear daylight (0-100%). "
+    "Used by the simple model when a weather entity is selected."
+)
+
+CONF_AMBIENT_PRESET = "ambient_preset"
+DEFAULT_AMBIENT_PRESET = "custom"
+PRESET_OPTIONS = [
+    DEFAULT_AMBIENT_PRESET,
+    "balanced",
+    "daylight",
+    "rhythm",
+    "strong_sun",
+    "weather",
+]
+DOCS[CONF_AMBIENT_PRESET] = (
+    "Choose a starting point for Virtual daylight. A new preset replaces the "
+    "ambient weights and tuning. Custom keeps the current settings. Explicit "
+    "YAML or action values override the preset, including zero."
+)
+CONF_DAYLIGHT_MODE = "daylight_mode"
+CONF_DAYLIGHT_FACADES = "daylight_facades"
+CONF_DAYLIGHT_WINDOW_NORTH = "daylight_window_north"
+CONF_DAYLIGHT_WINDOW_EAST = "daylight_window_east"
+CONF_DAYLIGHT_WINDOW_SOUTH = "daylight_window_south"
+CONF_DAYLIGHT_WINDOW_WEST = "daylight_window_west"
+CONF_DAYLIGHT_SUN_WEIGHT = "daylight_sun_weight"
+CONF_DAYLIGHT_CLOUD_WEIGHT = "daylight_cloud_weight"
+CONF_DAYLIGHT_FOG_WEIGHT = "daylight_fog_weight"
+CONF_DAYLIGHT_PRECIPITATION_WEIGHT = "daylight_precipitation_weight"
+CONF_DAYLIGHT_WEATHER_CURVE = "daylight_weather_curve"
+DAYLIGHT_WINDOW_BEARINGS = {
+    CONF_DAYLIGHT_WINDOW_NORTH: 0,
+    CONF_DAYLIGHT_WINDOW_EAST: 90,
+    CONF_DAYLIGHT_WINDOW_SOUTH: 180,
+    CONF_DAYLIGHT_WINDOW_WEST: 270,
+}
+DAYLIGHT_WEIGHT_DEFAULTS = {
+    CONF_DAYLIGHT_SUN_WEIGHT: 0.0,
+    CONF_DAYLIGHT_CLOUD_WEIGHT: 0.0,
+    CONF_DAYLIGHT_FOG_WEIGHT: 0.0,
+    CONF_DAYLIGHT_PRECIPITATION_WEIGHT: 0.0,
+}
+CONF_DAYLIGHT_CALIBRATION = "daylight_calibration"
+CONF_DAYLIGHT_RESPONSE_UP = "daylight_response_up"
+CONF_DAYLIGHT_RESPONSE_DOWN = "daylight_response_down"
+CONF_DAYLIGHT_MIN_FACTOR = "daylight_min_factor"
+CONF_DAYLIGHT_MAX_FACTOR = "daylight_max_factor"
+CONF_DAYLIGHT_FALLBACK_FACTOR = "daylight_fallback_factor"
+CONF_DAYLIGHT_APPLY_TO_PROFILE = "daylight_apply_to_profile"
+CONF_AMBIENT_BASE_BRIGHTNESS = "ambient_base_brightness"
+CONF_AMBIENT_RANGE = "ambient_range"
+CONF_AMBIENT_BASE_COLOR_TEMP = "ambient_base_color_temp"
+CONF_AMBIENT_COLOR_RANGE = "ambient_color_range"
+CONF_AMBIENT_LUX_REFERENCE = "ambient_lux_reference"
+CONF_AMBIENT_LUX_SMOOTHING = "ambient_lux_smoothing"
+CONF_AMBIENT_LUX_HYSTERESIS = "ambient_lux_hysteresis"
+
+_AMBIENT_SIGNALS = {
+    "sun": "sunny or partly cloudy skies. Sunlight increases from 0° to 15° elevation and decreases with cloud cover",
+    "cloud": "cloud cover using the selected weather curve",
+    "fog": "fog",
+    "precipitation": "rain, snow or hail",
+    **{
+        direction: f"sunlight through {direction}-facing windows. The effect peaks straight ahead and falls to zero at 90° on either side"
+        for direction in ("north", "east", "south", "west")
+    },
+    "twilight": "dusk as the sun descends from 0° to -6°. The effect stays at full strength until solar midnight",
+    "morning": "the morning, peaking at 8 AM local time",
+    "midday": "midday, peaking at 1 PM local time",
+    "evening": "the evening, peaking at 6 PM local time",
+    "lux": "estimated daylight through the configured windows",
+    "uv": "the weather entity's UV index. The effect increases from zero at index 0 to full strength at 8 or higher",
+    "elevation": "solar elevation. The effect follows the sine of the angle above the horizon and is zero below it",
+    "sunrise": "sunrise. As the sun rises, the effect peaks at 0° and fades to zero at -6° and +15°",
+    "sunset": "sunset. As the sun descends, the effect peaks at 0° and fades to zero at +15° and -6°",
+}
+AMBIENT_WEIGHT_KEYS = {
+    signal: f"ambient_{signal}_weight" for signal in _AMBIENT_SIGNALS
+}
+AMBIENT_COLOR_WEIGHT_KEYS = {
+    signal: f"ambient_color_{signal}_weight" for signal in _AMBIENT_SIGNALS
+}
+
+DOCS.update(
+    {
+        CONF_DAYLIGHT_MODE: "Simple uses solar elevation. Windows filters a daylight factor. Ambient adjusts brightness and color temperature independently. Virtual uses the Ambient settings and adds estimated outdoor lux weighted by window direction.",
+        CONF_DAYLIGHT_FACADES: "Windows and Virtual modes. Enter comma-separated azimuth:weight:half-width entries in degrees, e.g. 180:1:90. Only Windows uses the cardinal sliders to override these weights.",
+        **{
+            key: f"Windows only. Set the total weight of windows facing {bearing}°. Use -1 for no contribution, 0 for normal and +1 for double. Clearing uses the configured window directions. A new direction has a 90° half-width."
+            for key, bearing in DAYLIGHT_WINDOW_BEARINGS.items()
+        },
+        CONF_DAYLIGHT_SUN_WEIGHT: "Windows model. Scale the daylight from solar elevation. Use -1 for no contribution, 0 for normal and +1 for double.",
+        CONF_DAYLIGHT_CLOUD_WEIGHT: "Windows model. Scale the loss of daylight from cloud cover. Use -1 for no loss, 0 for normal and +1 for double.",
+        CONF_DAYLIGHT_FOG_WEIGHT: "Windows model. Scale the loss of daylight in fog. Use -1 for no loss, 0 for normal and +1 for double.",
+        CONF_DAYLIGHT_PRECIPITATION_WEIGHT: "Windows model. Scale the loss of daylight from rain, snow and hail. Use -1 for no loss, 0 for normal and +1 for double.",
+        CONF_DAYLIGHT_WEATHER_CURVE: "Windows, Ambient and Virtual modes. Shape the response to cloud coverage. Linear treats equal changes equally, logarithmic emphasizes low coverage, and tanh emphasizes the middle of the range. The lux estimate uses its own cloud model.",
+        CONF_DAYLIGHT_CALIBRATION: "Windows model. Add this offset to lighting demand before applying the factor limits.",
+        CONF_DAYLIGHT_RESPONSE_UP: "Windows model. Percentage of the distance towards a higher lighting demand applied per change in the raw factor.",
+        CONF_DAYLIGHT_RESPONSE_DOWN: "Windows model. Percentage of the distance towards a lower lighting demand applied per change in the raw factor.",
+        CONF_DAYLIGHT_MIN_FACTOR: "Windows model. Lowest allowed daylight factor (0-1).",
+        CONF_DAYLIGHT_MAX_FACTOR: "Windows model. Highest allowed daylight factor (0-1).",
+        CONF_DAYLIGHT_FALLBACK_FACTOR: "Windows model. Starting daylight factor when input and a saved factor are unavailable. The configured factor limits still apply.",
+        CONF_DAYLIGHT_APPLY_TO_PROFILE: (
+            "Apply daytime brightness compensation in Windows, Ambient and Virtual modes. "
+            "Ambient and Virtual also adjust color temperature. Turn off to preview the results "
+            "in the switch attributes. In Ambient and Virtual modes, look for `ambient_brightness_pct` "
+            "and `ambient_color_temp_kelvin`."
+        ),
+        CONF_AMBIENT_BASE_BRIGHTNESS: "Ambient and Virtual modes. Set the neutral daytime brightness in percent. Zero uses the profile maximum. Choose a lower value to leave room to brighten. The profile limits still apply.",
+        CONF_AMBIENT_RANGE: "Ambient and Virtual modes. Set the maximum change in either direction in percentage points. The weights add together before this limit applies.",
+        CONF_AMBIENT_LUX_REFERENCE: (
+            "Virtual only. Set the lux level for full effect after weighting outdoor light by window direction. "
+            "The estimate requires solar elevation from `sun.sun`. See `ambient_estimated_lux` "
+            "for outdoor lux and `ambient_light_factor` for the resulting 0-1 signal."
+        ),
+        CONF_AMBIENT_LUX_SMOOTHING: "Virtual only. Set the time constant in seconds for exponential smoothing of the daylight signal. Zero disables smoothing.",
+        CONF_AMBIENT_LUX_HYSTERESIS: "Virtual only. Ignore small changes in the daylight signal. Set the threshold as a percentage of the full signal. Zero disables this filter.",
+        **{
+            AMBIENT_WEIGHT_KEYS[signal]: (
+                f"{'Virtual only' if signal == 'lux' else 'Ambient and Virtual modes'}. "
+                f"Adjust brightness for {description}. "
+                "Positive values brighten, negative values dim and zero ignores this input."
+            )
+            for signal, description in _AMBIENT_SIGNALS.items()
+        },
+        CONF_AMBIENT_BASE_COLOR_TEMP: "Ambient and Virtual modes. Set the neutral daytime color temperature in kelvin. Clear to use the profile maximum. Choose a lower value to leave room for cooler light. The profile limits still apply.",
+        CONF_AMBIENT_COLOR_RANGE: "Ambient and Virtual modes. Set the maximum color temperature change in either direction in kelvin. The color weights add together before this limit applies.",
+        **{
+            AMBIENT_COLOR_WEIGHT_KEYS[signal]: (
+                f"{'Virtual only' if signal == 'lux' else 'Ambient and Virtual modes'}. "
+                f"Adjust color temperature for {description}. "
+                "Positive values make the light cooler, negative values make it warmer and zero ignores this input."
+            )
+            for signal, description in _AMBIENT_SIGNALS.items()
+        },
+    },
+)
+
+
 CONF_INTERCEPT, DEFAULT_INTERCEPT = "intercept", True
 DOCS[CONF_INTERCEPT] = (
     "Intercept and adapt `light.turn_on` calls to enabling instantaneous color "
@@ -415,6 +565,15 @@ DOCS_APPLY = {
 
 # Basic options shown at top level in options flow (not in collapsed section)
 BASIC_OPTIONS: set[str] = {
+    CONF_AMBIENT_PRESET,
+    CONF_DAYLIGHT_APPLY_TO_PROFILE,
+    CONF_AMBIENT_BASE_BRIGHTNESS,
+    CONF_AMBIENT_RANGE,
+    CONF_AMBIENT_BASE_COLOR_TEMP,
+    CONF_AMBIENT_COLOR_RANGE,
+    CONF_WEATHER_ENTITY,
+    CONF_DAYLIGHT_REDUCTION,
+    CONF_DAYLIGHT_MODE,
     CONF_LIGHTS,
     CONF_MIN_BRIGHTNESS,
     CONF_MAX_BRIGHTNESS,
@@ -432,7 +591,179 @@ def int_between(min_int: int, max_int: int) -> vol.All:
     return vol.All(vol.Coerce(int), vol.Range(min=min_int, max=max_int))
 
 
+def validate_daylight_bounds(profile: dict[str, Any]) -> dict[str, Any]:
+    """Validate the effective pair, including settings retained by a partial update."""
+    if profile[CONF_DAYLIGHT_MIN_FACTOR] > profile[CONF_DAYLIGHT_MAX_FACTOR]:
+        msg = "Minimum daylight factor exceeds the maximum"
+        raise vol.Invalid(msg, path=[CONF_DAYLIGHT_MIN_FACTOR])
+    return profile
+
+
+def validate_facade_spec(value: str) -> str:
+    """Validate window directions and keep the original string in storage."""
+    try:
+        parse_facades(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+    return value.strip()
+
+
+def _finite_number(value: float | str) -> float:
+    """Accept finite numeric settings."""
+    if isinstance(value, bool):
+        msg = "Expected a number"
+        raise vol.Invalid(msg)
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError) as err:
+        msg = "Expected a number"
+        raise vol.Invalid(msg) from err
+    if not math.isfinite(number):
+        msg = "Expected a finite number"
+        raise vol.Invalid(msg)
+    return number
+
+
+def _whole_number(value: float) -> int:
+    """Require a whole value before converting it to an integer."""
+    if not value.is_integer():
+        msg = "Expected a whole number"
+        raise vol.Invalid(msg)
+    return int(value)
+
+
+class ProfileSlider(selector.NumberSelector):
+    """Reject booleans and non-finite numbers before the UI coerces them."""
+
+    def __call__(self, data: Any) -> float:
+        """Require whole numbers for sliders with a step of one."""
+        value = super().__call__(_finite_number(data))
+        return _whole_number(value) if self.config.get("step") == 1 else value
+
+
+PROFILE_SLIDERS = {
+    **dict.fromkeys(
+        (
+            *DAYLIGHT_WINDOW_BEARINGS,
+            *DAYLIGHT_WEIGHT_DEFAULTS,
+            *AMBIENT_WEIGHT_KEYS.values(),
+            *AMBIENT_COLOR_WEIGHT_KEYS.values(),
+        ),
+        (-1, 1, 0.01),
+    ),
+    CONF_DAYLIGHT_CALIBRATION: (-0.15, 0.15, 0.01),
+    CONF_DAYLIGHT_RESPONSE_UP: (0, 100, 1),
+    CONF_DAYLIGHT_RESPONSE_DOWN: (0, 100, 1),
+    CONF_DAYLIGHT_MIN_FACTOR: (0, 1, 0.01),
+    CONF_DAYLIGHT_MAX_FACTOR: (0, 1, 0.01),
+    CONF_DAYLIGHT_FALLBACK_FACTOR: (0, 1, 0.01),
+    CONF_AMBIENT_BASE_BRIGHTNESS: (0, 100, 1),
+    CONF_AMBIENT_RANGE: (0, 100, 1),
+    CONF_AMBIENT_BASE_COLOR_TEMP: (1000, 10000, 1),
+    CONF_AMBIENT_COLOR_RANGE: (0, 9000, 1),
+    CONF_AMBIENT_LUX_REFERENCE: (100, 150000, 1),
+    CONF_AMBIENT_LUX_SMOOTHING: (0, 1800, 1),
+    CONF_AMBIENT_LUX_HYSTERESIS: (0, 25, 1),
+}
+
+_SLIDER_VALIDATORS: dict[str, vol.All | vol.Any] = {
+    name: vol.All(
+        _finite_number,
+        vol.Range(min=low, max=high),
+        _whole_number if step == 1 else float,
+    )
+    for name, (low, high, step) in PROFILE_SLIDERS.items()
+}
+
+# Clear an optional slider with YAML null or the marker used by the options flow.
+for _key in (*DAYLIGHT_WINDOW_BEARINGS, CONF_AMBIENT_BASE_COLOR_TEMP):
+    _SLIDER_VALIDATORS[_key] = vol.Any(None, NONE_STR, _SLIDER_VALIDATORS[_key])
+
+
+VALID_WEATHER_ENTITY = vol.Any(NONE_STR, cv.entity_domain("weather"))
+
+
+DAYLIGHT_VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
+    (
+        CONF_AMBIENT_PRESET,
+        DEFAULT_AMBIENT_PRESET,
+        selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=PRESET_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_AMBIENT_PRESET,
+            ),
+        ),
+    ),
+    (CONF_WEATHER_ENTITY, NONE_STR, VALID_WEATHER_ENTITY),
+    (CONF_DAYLIGHT_REDUCTION, 30, int_between(0, 100)),
+    (
+        CONF_DAYLIGHT_MODE,
+        "simple",
+        selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=["simple", "windows", "ambient", "virtual"],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_DAYLIGHT_MODE,
+            ),
+        ),
+    ),
+    (CONF_DAYLIGHT_FACADES, "", validate_facade_spec),
+    *((key, NONE_STR, _SLIDER_VALIDATORS[key]) for key in DAYLIGHT_WINDOW_BEARINGS),
+    *(
+        (key, default, _SLIDER_VALIDATORS[key])
+        for key, default in DAYLIGHT_WEIGHT_DEFAULTS.items()
+    ),
+    (
+        CONF_DAYLIGHT_WEATHER_CURVE,
+        "linear",
+        selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=["linear", "logarithmic", "tanh"],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_DAYLIGHT_WEATHER_CURVE,
+            ),
+        ),
+    ),
+    (CONF_DAYLIGHT_CALIBRATION, 0.0, _SLIDER_VALIDATORS[CONF_DAYLIGHT_CALIBRATION]),
+    (CONF_DAYLIGHT_RESPONSE_UP, 30, _SLIDER_VALIDATORS[CONF_DAYLIGHT_RESPONSE_UP]),
+    (
+        CONF_DAYLIGHT_RESPONSE_DOWN,
+        14,
+        _SLIDER_VALIDATORS[CONF_DAYLIGHT_RESPONSE_DOWN],
+    ),
+    (CONF_DAYLIGHT_MIN_FACTOR, 0.70, _SLIDER_VALIDATORS[CONF_DAYLIGHT_MIN_FACTOR]),
+    (CONF_DAYLIGHT_MAX_FACTOR, 1.0, _SLIDER_VALIDATORS[CONF_DAYLIGHT_MAX_FACTOR]),
+    (
+        CONF_DAYLIGHT_FALLBACK_FACTOR,
+        0.85,
+        _SLIDER_VALIDATORS[CONF_DAYLIGHT_FALLBACK_FACTOR],
+    ),
+    (CONF_DAYLIGHT_APPLY_TO_PROFILE, True, cv.boolean),
+    (
+        CONF_AMBIENT_BASE_BRIGHTNESS,
+        0,
+        _SLIDER_VALIDATORS[CONF_AMBIENT_BASE_BRIGHTNESS],
+    ),
+    (CONF_AMBIENT_RANGE, 20, _SLIDER_VALIDATORS[CONF_AMBIENT_RANGE]),
+    *((key, 0.0, _SLIDER_VALIDATORS[key]) for key in AMBIENT_WEIGHT_KEYS.values()),
+    (
+        CONF_AMBIENT_BASE_COLOR_TEMP,
+        NONE_STR,
+        _SLIDER_VALIDATORS[CONF_AMBIENT_BASE_COLOR_TEMP],
+    ),
+    (CONF_AMBIENT_COLOR_RANGE, 500, _SLIDER_VALIDATORS[CONF_AMBIENT_COLOR_RANGE]),
+    *(
+        (key, 0.0, _SLIDER_VALIDATORS[key])
+        for key in AMBIENT_COLOR_WEIGHT_KEYS.values()
+    ),
+    (CONF_AMBIENT_LUX_REFERENCE, 10000, _SLIDER_VALIDATORS[CONF_AMBIENT_LUX_REFERENCE]),
+    (CONF_AMBIENT_LUX_SMOOTHING, 0, _SLIDER_VALIDATORS[CONF_AMBIENT_LUX_SMOOTHING]),
+    (CONF_AMBIENT_LUX_HYSTERESIS, 0, _SLIDER_VALIDATORS[CONF_AMBIENT_LUX_HYSTERESIS]),
+]
+
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
+    *DAYLIGHT_VALIDATION_TUPLES,
     (CONF_LIGHTS, DEFAULT_LIGHTS, cv.entity_ids),  # type: ignore[arg-type]
     (
         CONF_INTERVAL,
@@ -561,6 +892,56 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
 ]
 
 
+def _weight_fields(*signals: str) -> tuple[str, ...]:
+    """Keep brightness and color weights for each input next to one another."""
+    return tuple(
+        keys[signal]
+        for signal in signals
+        for keys in (AMBIENT_WEIGHT_KEYS, AMBIENT_COLOR_WEIGHT_KEYS)
+    )
+
+
+def _option_sections() -> dict[str, tuple[str, ...]]:
+    """Share the form layout with the translation generator."""
+    sections = {
+        "virtual_daylight": (
+            CONF_DAYLIGHT_FACADES,
+            CONF_AMBIENT_LUX_REFERENCE,
+            CONF_AMBIENT_LUX_SMOOTHING,
+            CONF_AMBIENT_LUX_HYSTERESIS,
+            *_weight_fields("lux"),
+        ),
+        "sun_weather": (
+            CONF_DAYLIGHT_WEATHER_CURVE,
+            *_weight_fields(
+                "sun",
+                "cloud",
+                "fog",
+                "precipitation",
+                "uv",
+                "elevation",
+                "sunrise",
+                "sunset",
+                "twilight",
+            ),
+        ),
+        "window_exposure": _weight_fields("north", "east", "south", "west"),
+        "time_of_day": _weight_fields("morning", "midday", "evening"),
+    }
+    assigned = BASIC_OPTIONS.union(*sections.values())
+    sections["windows_model"] = tuple(
+        key for key, _, _ in DAYLIGHT_VALIDATION_TUPLES if key not in assigned
+    )
+    assigned.update(sections["windows_model"])
+    sections["advanced"] = tuple(
+        key for key, _, _ in VALIDATION_TUPLES if key not in assigned
+    )
+    return sections
+
+
+OPTION_SECTIONS = _option_sections()
+
+
 def timedelta_as_int(value: timedelta) -> float:
     """Convert a `datetime.timedelta` object to an integer.
 
@@ -582,6 +963,9 @@ def validate_interval(value: Any, *, fallback_to_default: bool = False) -> timed
 # conf_option: (validator, coerce) tuples
 # these validators cannot be serialized but can be serialized when coerced by coerce.
 EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
+    CONF_WEATHER_ENTITY: (VALID_WEATHER_ENTITY, str),
+    CONF_DAYLIGHT_FACADES: (validate_facade_spec, str),
+    **{name: (check, None) for name, check in _SLIDER_VALIDATORS.items()},
     CONF_INTERVAL: (validate_interval, timedelta_as_int),
     CONF_SUNRISE_OFFSET: (cv.time_period, timedelta_as_int),
     CONF_SUNRISE_TIME: (cv.time, str),

@@ -17,64 +17,279 @@
   "options": {
     "step": {
       "init": {
-        "title": "Adaptiv Belysning Innstillinger",
-        "description": "Alle innstillinger for en adaptiv belysning konfigurasjon. Innstillingene er identiske med innstillingene for YAML konfigurasjon. Ingen innstillinger vises dersom du har definert adaptive_lighting i din YAML konfigurasjon. For interaktive grafer som viser effekten av parametrene, besøk [denne nettappen]({webapp_url}). For flere detaljer, se [den offisielle dokumentasjonen]({docs_url}).",
+        "title": "Innstillinger for adaptiv belysning (ALC)",
+        "description": "Velg en forhåndsinnstilling eller juster verdiene selv. Slå av «Bruk kompensasjonen i profilen» for å forhåndsvise resultatet. Profiler fra YAML må redigeres i YAML. [Grafer]({webapp_url}) · [Dokumentasjon]({docs_url})",
         "data": {
-          "lights": "Lys / Lyskilder",
-          "interval": "'interval': tiden mellom oppdateringer (i sekunder)",
-          "transition": "'transition': varigheten (i sekunder) på overgangen når lysene oppdateres ",
-          "min_brightness": "'min_brightness': den laveste lysstyrken (i prosent) på lysene i løpet av en syklus",
-          "max_brightness": "'max_brightness': den høyeste lysstyrken (i prosent) på lysene i løpet av en syklus",
-          "min_color_temp": "'min_color_temp': den laveste fargetemperaturen (i kelvin) på lysene i løpet av en syklus",
-          "max_color_temp": "'max_color_temp': den høyeste fargetemperaturen (i kelvin) på lysene i løpet av en syklus",
-          "sleep_brightness": "'sleep_brightness': lysstyrken på lysene (i prosent) når 'sleep_mode' (søvnmodus) er aktiv",
-          "sleep_color_temp": "'sleep_color_temp': fargetemperaturen på lysene (i kelvin) når 'sleep_mode' (søvnmodus) er aktiv"
+          "ambient_preset": "Forhåndsinnstilling for dagslys",
+          "weather_entity": "Værkilde",
+          "daylight_reduction": "Maksimal dagslysreduksjon",
+          "daylight_mode": "Dagslysmodell (ALC)",
+          "daylight_apply_to_profile": "Bruk kompensasjonen i profilen",
+          "ambient_base_brightness": "Ambient · Grunnlysstyrke",
+          "ambient_range": "Ambient · Maksimal endring i lysstyrke (prosentpoeng)",
+          "ambient_base_color_temp": "Ambient · Grunnverdi for fargetemperatur",
+          "ambient_color_range": "Ambient · Maksimal endring i fargetemperatur",
+          "lights": "Lys",
+          "interval": "Oppdateringsintervall (sekunder)",
+          "transition": "Overgangstid (sekunder)",
+          "min_brightness": "Laveste lysstyrke (%)",
+          "max_brightness": "Høyeste lysstyrke (%)",
+          "min_color_temp": "Laveste fargetemperatur (K)",
+          "max_color_temp": "Høyeste fargetemperatur (K)",
+          "sleep_brightness": "Lysstyrke i søvnmodus (%)",
+          "sleep_color_temp": "Fargetemperatur i søvnmodus (K)"
         },
         "data_description": {
-          "interval": "Frekvens til å tilpasse lys, i sekunder.",
-          "transition": "Varighet på overgang når lysene  endres, i sekunder.",
-          "sleep_brightness": "Lysstyrkeprosent på lysene i sove modus.",
-          "sleep_color_temp": "Fargetemperatur i sove modus (brukes når `sleep_rgb_or_color_temp` er `color_temp`) i Kelvin."
+          "ambient_preset": "Når du lagrer et nytt valg, lastes innstillinger for Virtuelt dagslys inn og vektene erstattes. Endringene du gjør i dette skjemaet eller senere, har forrang. Egendefinert beholder gjeldende verdier.",
+          "weather_entity": "Den enkle modellen og vindusmodellen krever en værkilde. Ambient og Virtuelt dagslys kan bruke solposisjon og klokkeslett uten værkilde. Når værdata mangler, beregner Virtuelt dagslys lysnivået for klar himmel.",
+          "daylight_reduction": "Enkel modell. Maksimal reduksjon ved høy sol og klar himmel. Verdien 0 % slår av reduksjonen.",
+          "daylight_mode": "Den enkle modellen bruker solhøyde og vær. Vindusmodellen beregner en filtrert lysfaktor. Ambient lar deg justere lysstyrke og fargetemperatur hver for seg. Virtuelt dagslys bruker innstillingene for Ambient og beregner i tillegg dagslys ut fra sol, vær og vindusretning.",
+          "daylight_apply_to_profile": "Vindusmodellen justerer lysstyrken på dagtid. Ambient og Virtuelt dagslys kan også justere fargetemperaturen. Slå av for å forhåndsvise resultatet i bryterens attributter. I Ambient og Virtuelt dagslys heter de `ambient_brightness_pct` og `ambient_color_temp_kelvin`.",
+          "ambient_base_brightness": "Gjelder Ambient og Virtuelt dagslys. Velg et utgangspunkt for lysstyrken på dagtid. 0 bruker profilens maksimum. Velg en lavere verdi for å gi rom for sterkere lys. Profilens minste og største lysstyrke gjelder fortsatt.",
+          "ambient_range": "Gjelder Ambient og Virtuelt dagslys. Angi hvor mange prosentpoeng lysstyrken kan øke eller synke fra grunnverdien. Alle bidrag summeres før grensen brukes. Med 60 % som grunnverdi og 20 prosentpoeng i utslag blir området 40–80 % innenfor profilens grenser.",
+          "ambient_base_color_temp": "Gjelder Ambient og Virtuelt dagslys. Velg fargetemperaturen på dagtid i kelvin. Et tomt felt bruker profilens høyeste fargetemperatur. Velg en lavere verdi for å gi rom for kaldere lys. Profilens grenser gjelder når resultatet tas i bruk.",
+          "ambient_color_range": "Gjelder Ambient og Virtuelt dagslys. Angi hvor mange kelvin fargetemperaturen kan øke eller synke fra grunnverdien. Bidragene summeres før grensen brukes. Med 4000 K som grunnverdi og 500 K i utslag blir området 3500–4500 K innenfor profilens grenser.",
+          "lights": "Velg lysene som profilen skal styre. Listen kan være tom.",
+          "interval": "Velg hvor ofte lyset skal tilpasses.",
+          "transition": "Velg hvor lang tid hver lysendring skal ta.",
+          "min_brightness": "Angi den laveste lysstyrken i den vanlige døgnsyklusen.",
+          "max_brightness": "Angi den høyeste lysstyrken i den vanlige døgnsyklusen.",
+          "min_color_temp": "Angi det varmeste lyset i døgnsyklusen.",
+          "max_color_temp": "Angi det kaldeste lyset i døgnsyklusen.",
+          "sleep_brightness": "Angi lysstyrken som brukes når søvnmodus er aktiv.",
+          "sleep_color_temp": "Brukes når fargemodusen for søvn er satt til `color_temp`."
         },
         "sections": {
-          "advanced": {
+          "virtual_daylight": {
+            "name": "Virtuelt dagslys",
+            "description": "Beregn dagslyset ut fra sol, vær og vindusretning. Velg hvor mye og hvor raskt lyset skal endres.",
             "data": {
-              "initial_transition": "'initial_transition': overgangen (i sekunder) når lysene skrus av eller på - eller når 'sleep_state' endres",
-              "prefer_rgb_color": "'prefer_rgb_color': benytt rgb i stedet for fargetemperatur dersom det er mulig",
-              "transition_until_sleep": "transition_until_sleep: Når aktivert, Adaptive lightning vil behandle sove innstillingene som minimum, bevege seg til disse verdiene etter solnedgang.",
-              "sunrise_time": "'sunrise_time': definer tidspunktet for soloppgang manuelt (i følgende format: TT:MM:SS)",
-              "sunrise_offset": "'sunrise_offset': hvor lenge før (-) eller etter (+) tidspunktet solen står opp (lokalt) skal defineres som soloppgang (i sekunder)",
-              "sunset_time": "'sunset_time': definer tidspunktet for solnedgang manuelt (i følgende format: TT:MM:SS - f. eks: '20:30:00' vil definere tidspunktet for solnegang som halv-ni på kvelden)",
-              "sunset_offset": "'sunset_offset': hvor lenge før (-) eller etter (+) tidspunktet solen går ned (lokalt) skal defineres som solnedgang (i sekunder)",
-              "take_over_control": "'take_over_control': dersom en annen tjeneste enn adaptiv belysning skrur lysene av eller på, vil automatisk adaptering av lyset stoppes inntil lyset (eller den tilhørende bryteren for adaptiv belysning) blir slått av - og på igjen",
-              "detect_non_ha_changes": "'detect_non_ha_changes': registrerer alle endringer i lysstyrke over 10% med opprinnelse utenfor Home Assistant - krever at 'take_over_control' er aktivert (OBS: tilkaller 'homeassistant.update_entity' ved hvert 'interval'!)",
-              "only_once": "'only_once': anvend innstillingene for adaptiv belysning kun når lysene skrus av eller på",
-              "adapt_only_on_bare_turn_on": "adapt_only_on_bare_on: Når lysene skrues på. Hvis satt til \"sann\", AL vil bare  hvis \"light.turn_on\" er aktivert uten spesifisert farge og styrke.  Dette f.eks. forhindrer aktivering når en scene aktiveres. Hvis \"false\", AL  vil aktivere uansett om farge og stryke er satt av i opprinnelig \"service_data\". Trenger \"take_over_control\" er aktivert. ",
-              "separate_turn_on_commands": "'separate_turn_on_commands': separer kommandone i 'light.turn_on' for hver attributt (farge, lysstyrke, osv.). Dette kan være nødvendig for enkelte typer lys / lyskilder",
-              "skip_redundant_commands": "skip_redundant_commands:  Dropp sending av tilpassnings kommandoer hvor målets tilstand allerede er lik den kjente tilstanden til lyset. Minimerer nettverk trafikk og forbedrer tilpasningens responsitivitet i noen situasjoner. Skru av hvis fysisk tilstand til lyset er ute av synkronisering med HA´s registrere tilstand.",
-              "intercept": "Bryt: Bryt og tilpass `light.turn_on` kall for å aktivere umiddelbar farge og styrke tilpassning. Deaktiver for lys som ikke støtter `light.turn_on` med farge og styrke.",
-              "multi_light_intercept": "multi_light_incept:  Avskjære og tilpasse \"light.turn_on\" kall til flere lyskilder. Dette kan medføre oppsplitting av et enkelt \"light.turn_on\" kall til flere kall, f.eks når lys tilhører flere brytere. Dette krever at \"intercept\" er aktivert.",
-              "include_config_in_attributes": "include_config_in_attributes: Vis alle valg som attributes på bryteren i Home Assistant når satt til `true`."
+              "daylight_facades": "Vindusretninger",
+              "ambient_lux_reference": "Virtuelt dagslys · Referanseverdi",
+              "ambient_lux_smoothing": "Virtuelt dagslys · Utjevningstid",
+              "ambient_lux_hysteresis": "Virtuelt dagslys · Hysterese",
+              "ambient_lux_weight": "Virtuelt dagslys · Lysstyrke",
+              "ambient_color_lux_weight": "Virtuelt dagslys · Fargetemperatur"
             },
             "data_description": {
-              "initial_transition": "Varighet på første overgang når lysene endres fra `off` til `on` i sekunder.",
-              "sleep_rgb_or_color_temp": "Bruk enten `\"rgb_color\"` eller `\"color_temp\"` i sove modus.",
-              "sleep_rgb_color": "RGB farger i sove modus (brukes når \"sleep_rgb_or_color_temp\" er \"rgb_color\")",
-              "sleep_transition": "Varighet på overgang når \"sleep mode\" er aktivert i sekunder.",
-              "sunrise_time": "Sett et fast tidspunkt (TT:MM:SS) for soloppgang.",
-              "min_sunrise_time": "Sett tidligste virituelle tidspunkt for soloppgang (TT:MM:SS), muliggjør for senere soloppganger",
-              "max_sunrise_time": "Sett det seneste virituelle tidspunktet for soloppgang (TT:MM:SS), muliggjør for tidligere soloppganger.",
-              "sunrise_offset": "Juster soloppgang tidspunkt med en positiv eller negativ forskyvning i sekunder. ⏰",
-              "sunset_time": "Sett et fast tidspunkt (TT:MM:SS) for solnedgang.",
-              "min_sunset_time": "Sett det tidligste virituelle tidspunktet for solnedgang (TT:MM:SS), muliggjør for senere solnedgang.",
-              "max_sunset_time": "Sett det seneste virituelle tidspunktet for solnedgang (TT:MM:SS), muliggjør for tidligere solnedgang.",
-              "sunset_offset": "Juster soloppgang tidspunkt med en positiv eller negativ forskyvning i sekunder. ⏰",
-              "brightness_mode": "Hvilken lysstyrke moduse skal brukes. Mulige verdier er `default`, `linear`, and `tanh` (bruker `brightness_mode_time_dark` og `brightness_mode_time_light`).",
-              "brightness_mode_time_dark": "(Ignorere hvis `brightness_mode='default'`) Varigheten i sekunder for å justere opp/ned lysstyrken før/etter soloppgang/solnedgang.",
-              "brightness_mode_time_light": "(Ignorere hvis `brightness_mode='default'`) Varigheten i sekunder for å justere opp/ned lysstyrken før/etter soloppgang/solnedgang.",
-              "autoreset_control_seconds": "Automatisk reset manuell kontroll etter et gitt antall sekunder. Sett til 0 for å skru av.",
-              "send_split_delay": "Forsinkelse (ms) mellom `separate_turn_on_commands` for lys som ikke støtter simultane styrke og farge innstillinger.",
-              "adapt_delay": "Ventetid (sekunder) mellom at lyset skrues på og Adaptive Lightning sender endringer. Kan hjelpe til for å unngå blinking."
+              "daylight_facades": "Gjelder vindusmodellen og Virtuelt dagslys. Angi asimut, vekt og halvbredde for hvert vindu, for eksempel 180:1:90,270:0.8:70. Bare vindusmodellen bruker skyveknappene for himmelretning til å overstyre vektene.",
+              "ambient_lux_reference": "Kun Virtuelt dagslys. Angi hvor mange lux som gir fullt utslag etter at vindusretningen er tatt med. Beregningen krever solhøyden fra `sun.sun`. Bryteren viser beregnet utelys i `ambient_estimated_lux` og lysfaktoren fra 0 til 1 i `ambient_light_factor`.",
+              "ambient_lux_smoothing": "Kun Virtuelt dagslys. Angi tidskonstanten i sekunder for å jevne ut endringer i lysfaktoren. Høyere verdi gir tregere respons. 0 slår av utjevningen.",
+              "ambient_lux_hysteresis": "Kun Virtuelt dagslys. Ignorer små endringer i lysfaktoren. Terskelen angis i prosent av fullt utslag. 0 slår av filteret.",
+              "ambient_lux_weight": "Kun Virtuelt dagslys. Bruker lysfaktoren etter at vindusretning og eventuell utjevning er tatt med. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_lux_weight": "Kun Virtuelt dagslys. Bruker lysfaktoren etter at vindusretning og eventuell utjevning er tatt med. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+            }
+          },
+          "sun_weather": {
+            "name": "Sol og vær",
+            "description": "I Ambient og Virtuelt dagslys gir positive vekter sterkere eller kaldere lys. Negative vekter gir svakere eller varmere lys. Sett vekten til 0 for å slå av bidraget.",
+            "data": {
+              "daylight_weather_curve": "Responskurve for skydekke",
+              "ambient_sun_weight": "Ambient · Lysstyrke · Sollys",
+              "ambient_color_sun_weight": "Ambient · Fargetemperatur · Sollys",
+              "ambient_cloud_weight": "Ambient · Lysstyrke · Skydekke",
+              "ambient_color_cloud_weight": "Ambient · Fargetemperatur · Skydekke",
+              "ambient_fog_weight": "Ambient · Lysstyrke · Tåke",
+              "ambient_color_fog_weight": "Ambient · Fargetemperatur · Tåke",
+              "ambient_precipitation_weight": "Ambient · Lysstyrke · Nedbør",
+              "ambient_color_precipitation_weight": "Ambient · Fargetemperatur · Nedbør",
+              "ambient_uv_weight": "Ambient · Lysstyrke · UV-indeks",
+              "ambient_color_uv_weight": "Ambient · Fargetemperatur · UV-indeks",
+              "ambient_elevation_weight": "Ambient · Lysstyrke · Solhøyde",
+              "ambient_color_elevation_weight": "Ambient · Fargetemperatur · Solhøyde",
+              "ambient_sunrise_weight": "Ambient · Lysstyrke · Soloppgang",
+              "ambient_color_sunrise_weight": "Ambient · Fargetemperatur · Soloppgang",
+              "ambient_sunset_weight": "Ambient · Lysstyrke · Solnedgang",
+              "ambient_color_sunset_weight": "Ambient · Fargetemperatur · Solnedgang",
+              "ambient_twilight_weight": "Ambient · Lysstyrke · Skumring",
+              "ambient_color_twilight_weight": "Ambient · Fargetemperatur · Skumring"
+            },
+            "data_description": {
+              "daylight_weather_curve": "Gjelder vindusmodellen, Ambient og Virtuelt dagslys. Lineær gir jevn endring, logaritmisk gir størst utslag ved lite skydekke, og S-kurven gir størst utslag midt i området. Luxberegningen bruker en egen modell for skydekke.",
+              "ambient_sun_weight": "Ambient og Virtuelt dagslys. Ved sol eller delvis skyet vær øker bidraget fra horisonten til 15° solhøyde. Skydekke svekker bidraget. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_sun_weight": "Ambient og Virtuelt dagslys. Ved sol eller delvis skyet vær øker bidraget fra horisonten til 15° solhøyde. Skydekke svekker bidraget. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_cloud_weight": "Ambient og Virtuelt dagslys. Skydekket påvirker lysstyrken etter den valgte responskurven. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_cloud_weight": "Ambient og Virtuelt dagslys. Skydekket påvirker fargetemperaturen etter den valgte responskurven. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_fog_weight": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder tåke. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_fog_weight": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder tåke. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_precipitation_weight": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder regn, snø, sludd eller hagl. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_precipitation_weight": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder regn, snø, sludd eller hagl. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_uv_weight": "Ambient og Virtuelt dagslys. Bidraget øker fra null ved UV-indeks 0 til fullt utslag ved 8 eller høyere. Krever at værkilden oppgir UV-indeks. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_uv_weight": "Ambient og Virtuelt dagslys. Bidraget øker fra null ved UV-indeks 0 til fullt utslag ved 8 eller høyere. Krever at værkilden oppgir UV-indeks. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_elevation_weight": "Ambient og Virtuelt dagslys. Bidraget øker med solhøyden uavhengig av været. Det er null under horisonten, halvt ved 30° og fullt ved 90°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_elevation_weight": "Ambient og Virtuelt dagslys. Bidraget øker med solhøyden uavhengig av været. Det er null under horisonten, halvt ved 30° og fullt ved 90°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_sunrise_weight": "Ambient og Virtuelt dagslys. Når solen stiger, øker bidraget fra null ved −6° til fullt utslag ved horisonten og avtar til null ved 15°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_sunrise_weight": "Ambient og Virtuelt dagslys. Når solen stiger, øker bidraget fra null ved −6° til fullt utslag ved horisonten og avtar til null ved 15°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_sunset_weight": "Ambient og Virtuelt dagslys. Når solen synker, øker bidraget fra null ved 15° til fullt utslag ved horisonten og avtar til null ved −6°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_sunset_weight": "Ambient og Virtuelt dagslys. Når solen synker, øker bidraget fra null ved 15° til fullt utslag ved horisonten og avtar til null ved −6°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_twilight_weight": "Ambient og Virtuelt dagslys. Vekten øker fra solnedgang til solen står 6° under horisonten. Den beholder full verdi så lenge solen synker videre. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_twilight_weight": "Ambient og Virtuelt dagslys. Vekten øker fra solnedgang til solen står 6° under horisonten. Den beholder full verdi så lenge solen synker videre. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+            }
+          },
+          "window_exposure": {
+            "name": "Sol gjennom vinduene",
+            "description": "Juster lysstyrke og fargetemperatur hver for seg når solen treffer vinduene i ulike himmelretninger. Gjelder Ambient og Virtuelt dagslys.",
+            "data": {
+              "ambient_north_weight": "Ambient · Lysstyrke · Vinduer mot nord",
+              "ambient_color_north_weight": "Ambient · Fargetemperatur · Vinduer mot nord",
+              "ambient_east_weight": "Ambient · Lysstyrke · Vinduer mot øst",
+              "ambient_color_east_weight": "Ambient · Fargetemperatur · Vinduer mot øst",
+              "ambient_south_weight": "Ambient · Lysstyrke · Vinduer mot sør",
+              "ambient_color_south_weight": "Ambient · Fargetemperatur · Vinduer mot sør",
+              "ambient_west_weight": "Ambient · Lysstyrke · Vinduer mot vest",
+              "ambient_color_west_weight": "Ambient · Fargetemperatur · Vinduer mot vest"
+            },
+            "data_description": {
+              "ambient_north_weight": "Ambient og Virtuelt dagslys. Sollys fra nord gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_north_weight": "Ambient og Virtuelt dagslys. Sollys fra nord gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_east_weight": "Ambient og Virtuelt dagslys. Sollys fra øst gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_east_weight": "Ambient og Virtuelt dagslys. Sollys fra øst gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_south_weight": "Ambient og Virtuelt dagslys. Sollys fra sør gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_south_weight": "Ambient og Virtuelt dagslys. Sollys fra sør gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_west_weight": "Ambient og Virtuelt dagslys. Sollys fra vest gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_west_weight": "Ambient og Virtuelt dagslys. Sollys fra vest gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+            }
+          },
+          "time_of_day": {
+            "name": "Tid på døgnet",
+            "description": "Juster lyset om morgenen, midt på dagen og om kvelden i Ambient og Virtuelt dagslys.",
+            "data": {
+              "ambient_morning_weight": "Ambient · Lysstyrke · Morgen",
+              "ambient_color_morning_weight": "Ambient · Fargetemperatur · Morgen",
+              "ambient_midday_weight": "Ambient · Lysstyrke · Midt på dagen",
+              "ambient_color_midday_weight": "Ambient · Fargetemperatur · Midt på dagen",
+              "ambient_evening_weight": "Ambient · Lysstyrke · Kveld",
+              "ambient_color_evening_weight": "Ambient · Fargetemperatur · Kveld"
+            },
+            "data_description": {
+              "ambient_morning_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra midnatt til kl. 08 og avtar frem mot kl. 13 lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_morning_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra midnatt til kl. 08 og avtar frem mot kl. 13 lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_midday_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 08 til kl. 13 og avtar frem mot kl. 18 lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_midday_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 08 til kl. 13 og avtar frem mot kl. 18 lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget.",
+              "ambient_evening_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 13 til kl. 18 og avtar frem mot midnatt lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget.",
+              "ambient_color_evening_weight": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 13 til kl. 18 og avtar frem mot midnatt lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+            }
+          },
+          "windows_model": {
+            "name": "Vindusmodellen",
+            "description": "Juster lysfaktorer, vindusretninger og responstid for modellen «Sol, vær og vindusretning».",
+            "data": {
+              "daylight_window_north": "Vinduer mot nord",
+              "daylight_window_east": "Vinduer mot øst",
+              "daylight_window_south": "Vinduer mot sør",
+              "daylight_window_west": "Vinduer mot vest",
+              "daylight_sun_weight": "Vekt for solhøyde",
+              "daylight_cloud_weight": "Vekt for skydekke",
+              "daylight_fog_weight": "Vekt for tåke",
+              "daylight_precipitation_weight": "Vekt for nedbør",
+              "daylight_calibration": "Kalibrering av lysbehov",
+              "daylight_response_up": "Respons når det mørkner ute",
+              "daylight_response_down": "Respons når det lysner ute",
+              "daylight_min_factor": "Laveste lysfaktor",
+              "daylight_max_factor": "Høyeste lysfaktor",
+              "daylight_fallback_factor": "Reserveverdi for lysfaktor"
+            },
+            "data_description": {
+              "daylight_window_north": "Kun vindusmodellen. Samlet vindusvekt mot nord. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde.",
+              "daylight_window_east": "Kun vindusmodellen. Samlet vindusvekt mot øst. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde.",
+              "daylight_window_south": "Kun vindusmodellen. Samlet vindusvekt mot sør. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde.",
+              "daylight_window_west": "Kun vindusmodellen. Samlet vindusvekt mot vest. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde.",
+              "daylight_sun_weight": "Hvor mye solhøyden bidrar til beregnet dagslys. −1 slår av bidraget, 0 gir normal vekt og +1 dobler bidraget.",
+              "daylight_cloud_weight": "Hvor mye skydekke reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den.",
+              "daylight_fog_weight": "Hvor mye meldt tåke reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den.",
+              "daylight_precipitation_weight": "Hvor mye meldt regn, snø, sludd og hagl reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den.",
+              "daylight_calibration": "Vindusmodell. Legges til beregnet lysbehov før faktoren avgrenses.",
+              "daylight_response_up": "Vindusmodell. Hvor stor andel av avstanden opp til det nye lysbehovet som tas ved hver endring i råfaktoren.",
+              "daylight_response_down": "Vindusmodell. Hvor stor andel av avstanden ned til det nye lysbehovet som tas ved hver endring i råfaktoren.",
+              "daylight_min_factor": "Vindusmodell. Nedre grense for lysfaktoren (0–1).",
+              "daylight_max_factor": "Vindusmodell. Øvre grense for lysfaktoren (0–1).",
+              "daylight_fallback_factor": "Vindusmodell. Startverdi når både inndata og en lagret faktor mangler. Verdien avgrenses av den nedre og øvre grensen."
+            }
+          },
+          "advanced": {
+            "name": "Avanserte innstillinger",
+            "description": "Tilpass overganger, søvnmodus, soloppgang og solnedgang, manuell styring og hvordan kommandoer sendes.",
+            "data": {
+              "initial_transition": "Overgang ved påslag (sekunder)",
+              "prefer_rgb_color": "Foretrekk RGB-farge",
+              "use_xy_for_color_temp": "Bruk XY for fargetemperatur",
+              "sleep_rgb_or_color_temp": "Fargemodus for søvn",
+              "sleep_rgb_color": "RGB-farge i søvnmodus",
+              "sleep_transition": "Overgang til og fra søvnmodus (sekunder)",
+              "transition_until_sleep": "Gradvis overgang til søvnfargen",
+              "intensity_floor": "Verdier ved 0 % intensitet",
+              "sunrise_time": "Fast soloppgang",
+              "min_sunrise_time": "Tidligste soloppgang",
+              "max_sunrise_time": "Seneste soloppgang",
+              "sunrise_offset": "Forskyvning av soloppgang (sekunder)",
+              "sunset_time": "Fast solnedgang",
+              "min_sunset_time": "Tidligste solnedgang",
+              "max_sunset_time": "Seneste solnedgang",
+              "sunset_offset": "Forskyvning av solnedgang (sekunder)",
+              "brightness_mode": "Lysstyrkekurve",
+              "brightness_mode_time_dark": "Overgang for lysstyrke om natten (sekunder)",
+              "brightness_mode_time_light": "Overgang for lysstyrke om dagen (sekunder)",
+              "color_temp_mode": "Kurve for fargetemperatur",
+              "color_temp_mode_time_dark": "Overgang for fargetemperatur om natten (sekunder)",
+              "color_temp_mode_time_light": "Overgang for fargetemperatur om dagen (sekunder)",
+              "take_over_control": "Tillat manuell styring",
+              "take_over_control_mode": "Pause ved manuell styring",
+              "detect_non_ha_changes": "Oppdag endringer utenfor Home Assistant",
+              "detect_color_mode_changes": "Oppdag endret fargemodus",
+              "autoreset_control_seconds": "Avslutt manuell styring etter (sekunder)",
+              "only_once": "Tilpass bare når lyset slås på",
+              "adapt_only_on_bare_turn_on": "Bevar valgte verdier ved påslag",
+              "manual_control_on_external_turn_on": "Manuell styring ved eksternt påslag",
+              "reset_manual_control_on_sleep_mode_change": "Tilbakestill manuell styring ved endring av søvnmodus",
+              "separate_turn_on_commands": "Send separate kommandoer",
+              "send_split_delay": "Pause mellom kommandoer (ms)",
+              "adapt_delay": "Ventetid etter påslag (sekunder)",
+              "skip_redundant_commands": "Hopp over overflødige kommandoer",
+              "intercept": "Tilpass ved påslag",
+              "multi_light_intercept": "Tilpass flere lys ved påslag",
+              "include_config_in_attributes": "Vis innstillinger som attributter",
+              "expand_light_groups": "Utvid lysgrupper"
+            },
+            "data_description": {
+              "initial_transition": "Velg hvor lenge den første overgangen skal vare når lyset slås på.",
+              "prefer_rgb_color": "Bruk RGB fremfor fargetemperatur når lyset støtter det.",
+              "use_xy_for_color_temp": "Bruk XY på lys som støtter XY og mangler fargetemperatur. Gjelder ikke ved foretrukket RGB eller RGB i søvnmodus.",
+              "sleep_rgb_or_color_temp": "Velg RGB-farge eller fargetemperatur i søvnmodus.",
+              "sleep_rgb_color": "Brukes når fargemodusen for søvn er satt til `rgb_color`.",
+              "sleep_transition": "Angi hvor lenge overgangen varer ved endring av søvnmodus.",
+              "transition_until_sleep": "La lyset nærme seg søvnfargen ved solmidnatt når fargekurven gir rom for det. Dette setter den laveste intensiteten til søvnverdiene.",
+              "intensity_floor": "Velg søvnverdier eller profilens minsteverdier. Lavere intensitet demper bare lyset hvis sluttverdien er lavere enn gjeldende lysstyrke.",
+              "sunrise_time": "Angi et fast klokkeslett for soloppgang.",
+              "min_sunrise_time": "Tillat senere soloppgang, men aldri før dette klokkeslettet.",
+              "max_sunrise_time": "Tillat tidligere soloppgang, men aldri etter dette klokkeslettet.",
+              "sunrise_offset": "Bruk en negativ verdi for tidligere soloppgang og en positiv verdi for senere soloppgang.",
+              "sunset_time": "Angi et fast klokkeslett for solnedgang.",
+              "min_sunset_time": "Tillat senere solnedgang, men aldri før dette klokkeslettet.",
+              "max_sunset_time": "Tillat tidligere solnedgang, men aldri etter dette klokkeslettet.",
+              "sunset_offset": "Bruk en negativ verdi for tidligere solnedgang og en positiv verdi for senere solnedgang.",
+              "brightness_mode": "Velg standardkurve, lineær kurve eller S-kurve (tanh).",
+              "brightness_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
+              "brightness_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve.",
+              "color_temp_mode": "Standardkurven følger solhøyden. Lineær kurve og S-kurve (tanh) endrer fargetemperaturen rundt soloppgang og solnedgang.",
+              "color_temp_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
+              "color_temp_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve.",
+              "take_over_control": "Sett automatisk tilpasning på pause når andre endrer et lys som allerede er på.",
+              "take_over_control_mode": "Velg om begge tilpasningene skal settes på pause eller bare den som ble endret.",
+              "detect_non_ha_changes": "Oppdaterer lysenes tilstand ved hvert intervall. Kan tilpasse lys som slås på utenfra og registrere manuelle endringer. Krever manuell styring. Slå av hvis feilrapportering får lys til å slå seg på uventet.",
+              "detect_color_mode_changes": "Regn endret fargemodus alene som manuell styring. Slå av for lys som rapporterer samme farge i ulike moduser.",
+              "autoreset_control_seconds": "Angi hvor lenge manuell styring skal vare. Verdien 0 slår av automatisk tilbakestilling.",
+              "only_once": "Slå av for å fortsette å tilpasse lyset mens det er på.",
+              "adapt_only_on_bare_turn_on": "Behandle lysstyrke og farge angitt ved påslag som manuelle valg for aktive tilpasninger. Krever manuell styring.",
+              "manual_control_on_external_turn_on": "Bruk manuell styring når lyset slås på utenfor Home Assistant. Krever at manuell styring er tillatt.",
+              "reset_manual_control_on_sleep_mode_change": "Gjenoppta tilpasning når søvnmodus slås av eller på.",
+              "separate_turn_on_commands": "Send lysstyrke og farge hver for seg til lys som krever det.",
+              "send_split_delay": "Velg hvor lenge profilen skal vente mellom separate kommandoer for lysstyrke og farge.",
+              "adapt_delay": "Vent før første tilpasning for å unngå flimring.",
+              "skip_redundant_commands": "Unngå å sende verdier lyset allerede har rapportert. Slå av hvis rapporterte verdier avviker fra faktisk lys.",
+              "intercept": "Tilpass lysstyrke og farge direkte i `light.turn_on`. Slå av for lys som ikke støtter dette.",
+              "multi_light_intercept": "Tilpass kommandoer som gjelder flere lys. En kommando kan bli delt opp. Krever tilpasning ved påslag.",
+              "include_config_in_attributes": "Ta med alle profilinnstillingene i bryterens attributter.",
+              "expand_light_groups": "Styr hvert lys i gruppen separat. Slå av for å sende kommandoer og registrere manuell styring for hele gruppen."
             }
           }
         }
@@ -82,138 +297,573 @@
     },
     "error": {
       "option_error": "En eller flere valgte innstillinger er ugyldige",
-      "entity_missing": "Et utvalgt lys ble ikke funnet"
+      "entity_missing": "Et utvalgt lys ble ikke funnet",
+      "invalid_daylight_bounds": "Laveste lysfaktor må være mindre enn eller lik høyeste lysfaktor.",
+      "invalid_daylight_facades": "Skriv vindusretningene som asimut:vekt:halvbredde, adskilt med komma."
     }
   },
   "services": {
     "change_switch_settings": {
       "fields": {
-        "sunrise_offset": {
-          "description": "Juster soloppgang tidspunkt med en positiv eller negativ forskyvning i sekunder.  ⏰"
-        },
-        "only_once": {
-          "description": "Tilpass lys kun når dei er skrudd på (`true`) eller fortsett å tilpasse dei (`false`)"
-        },
-        "sunset_offset": {
-          "description": "Juster soloppgang tidspunkt med en positiv eller negativ forskyvning i sekunder. ⏰"
-        },
         "use_defaults": {
-          "description": "Sett  default verdier ikke spesifisert i dette service kallet. Muligheter: \"current\" (default, fortsetter med nåværende verdier), \"factory\" (nullstiller til dokumenterte defaults), eller \"configuration\" (går tilbake til bryter defaults)."
+          "name": "Utgangspunkt",
+          "description": "Behold gjeldende verdier med `current`, bruk de lagrede innstillingene med `configuration` eller bruk fabrikkinnstillingene med `factory`."
+        },
+        "ambient_preset": {
+          "name": "Forhåndsinnstilling for dagslys",
+          "description": "Bruk standardverdier for Virtuelt dagslys. Verdier du angir i handlingen har forrang, også 0. Egendefinert beholder gjeldende verdier."
+        },
+        "weather_entity": {
+          "name": "Værkilde",
+          "description": "Den enkle modellen og vindusmodellen krever en værkilde. Ambient og Virtuelt dagslys kan bruke solposisjon og klokkeslett uten værkilde. Når værdata mangler, beregner Virtuelt dagslys lysnivået for klar himmel."
+        },
+        "daylight_reduction": {
+          "name": "Maksimal dagslysreduksjon",
+          "description": "Enkel modell. Maksimal reduksjon ved høy sol og klar himmel. Verdien 0 % slår av reduksjonen."
+        },
+        "daylight_mode": {
+          "name": "Dagslysmodell (ALC)",
+          "description": "Den enkle modellen bruker solhøyde og vær. Vindusmodellen beregner en filtrert lysfaktor. Ambient lar deg justere lysstyrke og fargetemperatur hver for seg. Virtuelt dagslys bruker innstillingene for Ambient og beregner i tillegg dagslys ut fra sol, vær og vindusretning."
+        },
+        "daylight_facades": {
+          "name": "Vindusretninger",
+          "description": "Gjelder vindusmodellen og Virtuelt dagslys. Angi asimut, vekt og halvbredde for hvert vindu, for eksempel 180:1:90,270:0.8:70. Bare vindusmodellen bruker skyveknappene for himmelretning til å overstyre vektene."
+        },
+        "daylight_window_north": {
+          "name": "Vinduer mot nord",
+          "description": "Kun vindusmodellen. Samlet vindusvekt mot nord. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde."
+        },
+        "daylight_window_east": {
+          "name": "Vinduer mot øst",
+          "description": "Kun vindusmodellen. Samlet vindusvekt mot øst. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde."
+        },
+        "daylight_window_south": {
+          "name": "Vinduer mot sør",
+          "description": "Kun vindusmodellen. Samlet vindusvekt mot sør. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde."
+        },
+        "daylight_window_west": {
+          "name": "Vinduer mot vest",
+          "description": "Kun vindusmodellen. Samlet vindusvekt mot vest. −1 gir ingen påvirkning, 0 gir normal vekt og +1 gir dobbel vekt. Et tomt felt bruker vekten fra vindusretningene. Oppgitt halvbredde beholdes, og nye retninger får 90° halvbredde."
+        },
+        "daylight_sun_weight": {
+          "name": "Vekt for solhøyde",
+          "description": "Hvor mye solhøyden bidrar til beregnet dagslys. −1 slår av bidraget, 0 gir normal vekt og +1 dobler bidraget."
+        },
+        "daylight_cloud_weight": {
+          "name": "Vekt for skydekke",
+          "description": "Hvor mye skydekke reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den."
+        },
+        "daylight_fog_weight": {
+          "name": "Vekt for tåke",
+          "description": "Hvor mye meldt tåke reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den."
+        },
+        "daylight_precipitation_weight": {
+          "name": "Vekt for nedbør",
+          "description": "Hvor mye meldt regn, snø, sludd og hagl reduserer beregnet dagslys. −1 slår av påvirkningen, 0 gir normal vekt og +1 dobler den."
+        },
+        "daylight_weather_curve": {
+          "name": "Responskurve for skydekke",
+          "description": "Gjelder vindusmodellen, Ambient og Virtuelt dagslys. Lineær gir jevn endring, logaritmisk gir størst utslag ved lite skydekke, og S-kurven gir størst utslag midt i området. Luxberegningen bruker en egen modell for skydekke."
+        },
+        "daylight_calibration": {
+          "name": "Kalibrering av lysbehov",
+          "description": "Vindusmodell. Legges til beregnet lysbehov før faktoren avgrenses."
+        },
+        "daylight_response_up": {
+          "name": "Respons når det mørkner ute",
+          "description": "Vindusmodell. Hvor stor andel av avstanden opp til det nye lysbehovet som tas ved hver endring i råfaktoren."
+        },
+        "daylight_response_down": {
+          "name": "Respons når det lysner ute",
+          "description": "Vindusmodell. Hvor stor andel av avstanden ned til det nye lysbehovet som tas ved hver endring i råfaktoren."
+        },
+        "daylight_min_factor": {
+          "name": "Laveste lysfaktor",
+          "description": "Vindusmodell. Nedre grense for lysfaktoren (0–1)."
+        },
+        "daylight_max_factor": {
+          "name": "Høyeste lysfaktor",
+          "description": "Vindusmodell. Øvre grense for lysfaktoren (0–1)."
+        },
+        "daylight_fallback_factor": {
+          "name": "Reserveverdi for lysfaktor",
+          "description": "Vindusmodell. Startverdi når både inndata og en lagret faktor mangler. Verdien avgrenses av den nedre og øvre grensen."
+        },
+        "daylight_apply_to_profile": {
+          "name": "Bruk kompensasjonen i profilen",
+          "description": "Vindusmodellen justerer lysstyrken på dagtid. Ambient og Virtuelt dagslys kan også justere fargetemperaturen. Slå av for å forhåndsvise resultatet i bryterens attributter. I Ambient og Virtuelt dagslys heter de `ambient_brightness_pct` og `ambient_color_temp_kelvin`."
+        },
+        "ambient_base_brightness": {
+          "name": "Ambient · Grunnlysstyrke",
+          "description": "Gjelder Ambient og Virtuelt dagslys. Velg et utgangspunkt for lysstyrken på dagtid. 0 bruker profilens maksimum. Velg en lavere verdi for å gi rom for sterkere lys. Profilens minste og største lysstyrke gjelder fortsatt."
+        },
+        "ambient_range": {
+          "name": "Ambient · Maksimal endring i lysstyrke (prosentpoeng)",
+          "description": "Gjelder Ambient og Virtuelt dagslys. Angi hvor mange prosentpoeng lysstyrken kan øke eller synke fra grunnverdien. Alle bidrag summeres før grensen brukes. Med 60 % som grunnverdi og 20 prosentpoeng i utslag blir området 40–80 % innenfor profilens grenser."
+        },
+        "ambient_sun_weight": {
+          "name": "Ambient · Lysstyrke · Sollys",
+          "description": "Ambient og Virtuelt dagslys. Ved sol eller delvis skyet vær øker bidraget fra horisonten til 15° solhøyde. Skydekke svekker bidraget. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_cloud_weight": {
+          "name": "Ambient · Lysstyrke · Skydekke",
+          "description": "Ambient og Virtuelt dagslys. Skydekket påvirker lysstyrken etter den valgte responskurven. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_fog_weight": {
+          "name": "Ambient · Lysstyrke · Tåke",
+          "description": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder tåke. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_precipitation_weight": {
+          "name": "Ambient · Lysstyrke · Nedbør",
+          "description": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder regn, snø, sludd eller hagl. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_north_weight": {
+          "name": "Ambient · Lysstyrke · Vinduer mot nord",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra nord gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_east_weight": {
+          "name": "Ambient · Lysstyrke · Vinduer mot øst",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra øst gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_south_weight": {
+          "name": "Ambient · Lysstyrke · Vinduer mot sør",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra sør gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_west_weight": {
+          "name": "Ambient · Lysstyrke · Vinduer mot vest",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra vest gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_twilight_weight": {
+          "name": "Ambient · Lysstyrke · Skumring",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker fra solnedgang til solen står 6° under horisonten. Den beholder full verdi så lenge solen synker videre. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_morning_weight": {
+          "name": "Ambient · Lysstyrke · Morgen",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra midnatt til kl. 08 og avtar frem mot kl. 13 lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_midday_weight": {
+          "name": "Ambient · Lysstyrke · Midt på dagen",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 08 til kl. 13 og avtar frem mot kl. 18 lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_evening_weight": {
+          "name": "Ambient · Lysstyrke · Kveld",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 13 til kl. 18 og avtar frem mot midnatt lokal tid. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_lux_weight": {
+          "name": "Virtuelt dagslys · Lysstyrke",
+          "description": "Kun Virtuelt dagslys. Bruker lysfaktoren etter at vindusretning og eventuell utjevning er tatt med. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_uv_weight": {
+          "name": "Ambient · Lysstyrke · UV-indeks",
+          "description": "Ambient og Virtuelt dagslys. Bidraget øker fra null ved UV-indeks 0 til fullt utslag ved 8 eller høyere. Krever at værkilden oppgir UV-indeks. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_elevation_weight": {
+          "name": "Ambient · Lysstyrke · Solhøyde",
+          "description": "Ambient og Virtuelt dagslys. Bidraget øker med solhøyden uavhengig av været. Det er null under horisonten, halvt ved 30° og fullt ved 90°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_sunrise_weight": {
+          "name": "Ambient · Lysstyrke · Soloppgang",
+          "description": "Ambient og Virtuelt dagslys. Når solen stiger, øker bidraget fra null ved −6° til fullt utslag ved horisonten og avtar til null ved 15°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_sunset_weight": {
+          "name": "Ambient · Lysstyrke · Solnedgang",
+          "description": "Ambient og Virtuelt dagslys. Når solen synker, øker bidraget fra null ved 15° til fullt utslag ved horisonten og avtar til null ved −6°. Pluss gir sterkere lys, minus gir svakere lys og 0 slår av bidraget."
+        },
+        "ambient_base_color_temp": {
+          "name": "Ambient · Grunnverdi for fargetemperatur",
+          "description": "Gjelder Ambient og Virtuelt dagslys. Velg fargetemperaturen på dagtid i kelvin. Et tomt felt bruker profilens høyeste fargetemperatur. Velg en lavere verdi for å gi rom for kaldere lys. Profilens grenser gjelder når resultatet tas i bruk."
+        },
+        "ambient_color_range": {
+          "name": "Ambient · Maksimal endring i fargetemperatur",
+          "description": "Gjelder Ambient og Virtuelt dagslys. Angi hvor mange kelvin fargetemperaturen kan øke eller synke fra grunnverdien. Bidragene summeres før grensen brukes. Med 4000 K som grunnverdi og 500 K i utslag blir området 3500–4500 K innenfor profilens grenser."
+        },
+        "ambient_color_sun_weight": {
+          "name": "Ambient · Fargetemperatur · Sollys",
+          "description": "Ambient og Virtuelt dagslys. Ved sol eller delvis skyet vær øker bidraget fra horisonten til 15° solhøyde. Skydekke svekker bidraget. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_cloud_weight": {
+          "name": "Ambient · Fargetemperatur · Skydekke",
+          "description": "Ambient og Virtuelt dagslys. Skydekket påvirker fargetemperaturen etter den valgte responskurven. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_fog_weight": {
+          "name": "Ambient · Fargetemperatur · Tåke",
+          "description": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder tåke. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_precipitation_weight": {
+          "name": "Ambient · Fargetemperatur · Nedbør",
+          "description": "Ambient og Virtuelt dagslys. Gjelder når værkilden melder regn, snø, sludd eller hagl. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_north_weight": {
+          "name": "Ambient · Fargetemperatur · Vinduer mot nord",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra nord gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_east_weight": {
+          "name": "Ambient · Fargetemperatur · Vinduer mot øst",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra øst gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_south_weight": {
+          "name": "Ambient · Fargetemperatur · Vinduer mot sør",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra sør gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_west_weight": {
+          "name": "Ambient · Fargetemperatur · Vinduer mot vest",
+          "description": "Ambient og Virtuelt dagslys. Sollys fra vest gir størst utslag. Bidraget avtar til null ved 90° avvik i begge retninger. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_twilight_weight": {
+          "name": "Ambient · Fargetemperatur · Skumring",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker fra solnedgang til solen står 6° under horisonten. Den beholder full verdi så lenge solen synker videre. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_morning_weight": {
+          "name": "Ambient · Fargetemperatur · Morgen",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra midnatt til kl. 08 og avtar frem mot kl. 13 lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_midday_weight": {
+          "name": "Ambient · Fargetemperatur · Midt på dagen",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 08 til kl. 13 og avtar frem mot kl. 18 lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_evening_weight": {
+          "name": "Ambient · Fargetemperatur · Kveld",
+          "description": "Ambient og Virtuelt dagslys. Vekten øker gradvis fra kl. 13 til kl. 18 og avtar frem mot midnatt lokal tid. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_lux_weight": {
+          "name": "Virtuelt dagslys · Fargetemperatur",
+          "description": "Kun Virtuelt dagslys. Bruker lysfaktoren etter at vindusretning og eventuell utjevning er tatt med. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_uv_weight": {
+          "name": "Ambient · Fargetemperatur · UV-indeks",
+          "description": "Ambient og Virtuelt dagslys. Bidraget øker fra null ved UV-indeks 0 til fullt utslag ved 8 eller høyere. Krever at værkilden oppgir UV-indeks. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_elevation_weight": {
+          "name": "Ambient · Fargetemperatur · Solhøyde",
+          "description": "Ambient og Virtuelt dagslys. Bidraget øker med solhøyden uavhengig av været. Det er null under horisonten, halvt ved 30° og fullt ved 90°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_sunrise_weight": {
+          "name": "Ambient · Fargetemperatur · Soloppgang",
+          "description": "Ambient og Virtuelt dagslys. Når solen stiger, øker bidraget fra null ved −6° til fullt utslag ved horisonten og avtar til null ved 15°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_color_sunset_weight": {
+          "name": "Ambient · Fargetemperatur · Solnedgang",
+          "description": "Ambient og Virtuelt dagslys. Når solen synker, øker bidraget fra null ved 15° til fullt utslag ved horisonten og avtar til null ved −6°. Pluss gir kaldere hvitt lys, minus gir varmere hvitt lys og 0 slår av bidraget."
+        },
+        "ambient_lux_reference": {
+          "name": "Virtuelt dagslys · Referanseverdi",
+          "description": "Kun Virtuelt dagslys. Angi hvor mange lux som gir fullt utslag etter at vindusretningen er tatt med. Beregningen krever solhøyden fra `sun.sun`. Bryteren viser beregnet utelys i `ambient_estimated_lux` og lysfaktoren fra 0 til 1 i `ambient_light_factor`."
+        },
+        "ambient_lux_smoothing": {
+          "name": "Virtuelt dagslys · Utjevningstid",
+          "description": "Kun Virtuelt dagslys. Angi tidskonstanten i sekunder for å jevne ut endringer i lysfaktoren. Høyere verdi gir tregere respons. 0 slår av utjevningen."
+        },
+        "ambient_lux_hysteresis": {
+          "name": "Virtuelt dagslys · Hysterese",
+          "description": "Kun Virtuelt dagslys. Ignorer små endringer i lysfaktoren. Terskelen angis i prosent av fullt utslag. 0 slår av filteret."
         },
         "include_config_in_attributes": {
-          "description": "Vis alle muligheter som valg på bryteren i Home Assistant når satt til \"true\"."
+          "name": "Vis innstillinger som attributter",
+          "description": "Ta med alle profilinnstillingene i bryterens attributter."
         },
         "initial_transition": {
-          "description": "Varighet på første overgang når lysene endres fra `off` til `on` i sekunder."
-        },
-        "entity_id": {
-          "description": "Bryterens Entity ID."
+          "name": "Overgang ved påslag (sekunder)",
+          "description": "Velg hvor lenge den første overgangen skal vare når lyset slås på."
         },
         "sleep_transition": {
-          "description": "Varighet på overgang når \"sleep mode\" er aktivert i sekunder."
+          "name": "Overgang til og fra søvnmodus (sekunder)",
+          "description": "Angi hvor lenge overgangen varer ved endring av søvnmodus."
+        },
+        "intensity_floor": {
+          "name": "Verdier ved 0 % intensitet",
+          "description": "Velg søvnverdier eller profilens minsteverdier. Lavere intensitet demper bare lyset hvis sluttverdien er lavere enn gjeldende lysstyrke."
         },
         "max_brightness": {
-          "description": "Maksimal lysstyrke prosent."
-        },
-        "separate_turn_on_commands": {
-          "description": "Bruk separat `light.turn_on` kall for farge og styrke, nødvendig for noen typer lys."
-        },
-        "min_color_temp": {
-          "description": "Varmeste farge temperatur i Kelvin."
-        },
-        "prefer_rgb_color": {
-          "description": "Foretrekke RGB farge inntsillinger over  lysets fargetemperatur innstilling når mulig."
+          "name": "Høyeste lysstyrke (%)",
+          "description": "Angi den høyeste lysstyrken i den vanlige døgnsyklusen."
         },
         "max_color_temp": {
-          "description": "Kaldeste farge temperatur i Kelvin."
+          "name": "Høyeste fargetemperatur (K)",
+          "description": "Angi det kaldeste lyset i døgnsyklusen."
+        },
+        "color_temp_mode": {
+          "name": "Kurve for fargetemperatur",
+          "description": "Standardkurven følger solhøyden. Lineær kurve og S-kurve (tanh) endrer fargetemperaturen rundt soloppgang og solnedgang."
+        },
+        "color_temp_mode_time_dark": {
+          "name": "Overgang for fargetemperatur om natten (sekunder)",
+          "description": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve."
+        },
+        "color_temp_mode_time_light": {
+          "name": "Overgang for fargetemperatur om dagen (sekunder)",
+          "description": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve."
         },
         "min_brightness": {
-          "description": "Minste lysstyrke prosent."
+          "name": "Laveste lysstyrke (%)",
+          "description": "Angi den laveste lysstyrken i den vanlige døgnsyklusen."
         },
-        "sleep_rgb_or_color_temp": {
-          "description": "Bruk enten `\"rgb_color\"` eller `\"color_temp\"` i sove modus."
+        "min_color_temp": {
+          "name": "Laveste fargetemperatur (K)",
+          "description": "Angi det varmeste lyset i døgnsyklusen."
         },
-        "sleep_brightness": {
-          "description": "Lysstyrkeprosent på lysene i sove modus."
+        "only_once": {
+          "name": "Tilpass bare når lyset slås på",
+          "description": "Slå av for å fortsette å tilpasse lyset mens det er på."
+        },
+        "prefer_rgb_color": {
+          "name": "Foretrekk RGB-farge",
+          "description": "Bruk RGB fremfor fargetemperatur når lyset støtter det."
+        },
+        "use_xy_for_color_temp": {
+          "name": "Bruk XY for fargetemperatur",
+          "description": "Bruk XY på lys som støtter XY og mangler fargetemperatur. Gjelder ikke ved foretrukket RGB eller RGB i søvnmodus."
+        },
+        "expand_light_groups": {
+          "name": "Utvid lysgrupper",
+          "description": "Styr hvert lys i gruppen separat. Slå av for å sende kommandoer og registrere manuell styring for hele gruppen."
+        },
+        "separate_turn_on_commands": {
+          "name": "Send separate kommandoer",
+          "description": "Send lysstyrke og farge hver for seg til lys som krever det."
         },
         "send_split_delay": {
-          "description": "Forsinkelse (ms) mellom `separate_turn_on_commands` for lys som ikke støtter simultane styrke og farge innstillinger."
+          "name": "Pause mellom kommandoer (ms)",
+          "description": "Velg hvor lenge profilen skal vente mellom separate kommandoer for lysstyrke og farge."
+        },
+        "sleep_brightness": {
+          "name": "Lysstyrke i søvnmodus (%)",
+          "description": "Angi lysstyrken som brukes når søvnmodus er aktiv."
+        },
+        "sleep_rgb_or_color_temp": {
+          "name": "Fargemodus for søvn",
+          "description": "Velg RGB-farge eller fargetemperatur i søvnmodus."
         },
         "sleep_rgb_color": {
-          "description": "RGB farger i sove modus (brukes når \"sleep_rgb_or_color_temp\" er \"rgb_color\")"
+          "name": "RGB-farge i søvnmodus",
+          "description": "Brukes når fargemodusen for søvn er satt til `rgb_color`."
         },
         "sleep_color_temp": {
-          "description": "Fargetemperatur i sove modus (brukes når `sleep_rgb_or_color_temp` er `color_temp`) i Kelvin."
+          "name": "Fargetemperatur i søvnmodus (K)",
+          "description": "Brukes når fargemodusen for søvn er satt til `color_temp`."
+        },
+        "sunrise_offset": {
+          "name": "Forskyvning av soloppgang (sekunder)",
+          "description": "Bruk en negativ verdi for tidligere soloppgang og en positiv verdi for senere soloppgang."
         },
         "sunrise_time": {
-          "description": "Sett et fast tidspunkt (TT:MM:SS) for soloppgang."
+          "name": "Fast soloppgang",
+          "description": "Angi et fast klokkeslett for soloppgang."
+        },
+        "sunset_offset": {
+          "name": "Forskyvning av solnedgang (sekunder)",
+          "description": "Bruk en negativ verdi for tidligere solnedgang og en positiv verdi for senere solnedgang."
         },
         "sunset_time": {
-          "description": "Set et fast tidspunkt (TT:MM:SS) for solnedgang"
+          "name": "Fast solnedgang",
+          "description": "Angi et fast klokkeslett for solnedgang."
         },
         "max_sunrise_time": {
-          "description": "Sett det seneste virituelle tidspunktet for soloppgang (TT:MM:SS), muliggjør for tidligere soloppganger."
+          "name": "Seneste soloppgang",
+          "description": "Tillat tidligere soloppgang, men aldri etter dette klokkeslettet."
         },
         "min_sunset_time": {
-          "description": "Sett det tidligeste virituelle tidspunktet for solnedgang (TT:MM:SS), muliggjør for senere solnedgang."
-        },
-        "detect_non_ha_changes": {
-          "description": "Detekterer og stopper tilpasningen for ikke-`light.turn_on` tilstander . Trenger  `take_over_control` aktivert. Advarsel: Noen lys kan gi falske signal om  'on' tilstand, som kan medføre at lysene  skrur seg på av seg selv. Skru av denne funksjonen om dette inntreffer."
-        },
-        "autoreset_control_seconds": {
-          "description": "Automatisk reset manuell kontroll etter et gitt antall sekunder. Sett til 0 for å skru av."
-        },
-        "transition": {
-          "description": "Varighet på overgang når lysene  endres, i sekunder."
-        },
-        "adapt_delay": {
-          "description": "Ventetid (sekunder) mellom at lyset skrues på og Adaptive Lightning sender endringer. Kan hjelpe til for å unngå blinking."
+          "name": "Tidligste solnedgang",
+          "description": "Tillat senere solnedgang, men aldri før dette klokkeslettet."
         },
         "take_over_control": {
-          "description": "Skrur av Adaptive Lightning hvis en annen kilde kaller `light.turn_on` mens lysene er på og blir styrt. Merk  at dette kaller `homeassistant.update_entity` hvert eneste`interval`!"
+          "name": "Tillat manuell styring",
+          "description": "Sett automatisk tilpasning på pause når andre endrer et lys som allerede er på."
+        },
+        "take_over_control_mode": {
+          "name": "Pause ved manuell styring",
+          "description": "Velg om begge tilpasningene skal settes på pause eller bare den som ble endret."
+        },
+        "detect_color_mode_changes": {
+          "name": "Oppdag endret fargemodus",
+          "description": "Regn endret fargemodus alene som manuell styring. Slå av for lys som rapporterer samme farge i ulike moduser."
+        },
+        "detect_non_ha_changes": {
+          "name": "Oppdag endringer utenfor Home Assistant",
+          "description": "Oppdaterer lysenes tilstand ved hvert intervall. Kan tilpasse lys som slås på utenfra og registrere manuelle endringer. Krever manuell styring. Slå av hvis feilrapportering får lys til å slå seg på uventet."
+        },
+        "manual_control_on_external_turn_on": {
+          "name": "Manuell styring ved eksternt påslag",
+          "description": "Bruk manuell styring når lyset slås på utenfor Home Assistant. Krever at manuell styring er tillatt."
+        },
+        "transition": {
+          "name": "Overgangstid (sekunder)",
+          "description": "Velg hvor lang tid hver lysendring skal ta."
+        },
+        "adapt_delay": {
+          "name": "Ventetid etter påslag (sekunder)",
+          "description": "Vent før første tilpasning for å unngå flimring."
+        },
+        "autoreset_control_seconds": {
+          "name": "Avslutt manuell styring etter (sekunder)",
+          "description": "Angi hvor lenge manuell styring skal vare. Verdien 0 slår av automatisk tilbakestilling."
+        },
+        "skip_redundant_commands": {
+          "name": "Hopp over overflødige kommandoer",
+          "description": "Unngå å sende verdier lyset allerede har rapportert. Slå av hvis rapporterte verdier avviker fra faktisk lys."
         }
       },
-      "description": "Endre hvilken som helst innstilling i bryteren. Alle valg er det samme som i konfigurasjons prosessen."
+      "description": "Endre innstillingene for en profil mens den er i bruk.",
+      "name": "Endre profilinnstillinger"
     },
     "apply": {
       "fields": {
-        "lights": {
-          "description": "Et lys (eller ei liste av lys) instillingene skal påvirke. 💡"
-        },
         "entity_id": {
-          "description": "\"entity_id\" på bryteren hvor innstillingene skal legges til."
+          "name": "Bryter for adaptiv belysning",
+          "description": "Velg profilen handlingen gjelder."
+        },
+        "lights": {
+          "name": "Lys",
+          "description": "Velg lysene handlingen gjelder."
         },
         "transition": {
-          "description": "Varighet på overgang når lysene  endres, i sekunder."
+          "name": "Overgangstid (sekunder)",
+          "description": "Velg hvor lang tid hver lysendring skal ta."
         },
         "adapt_brightness": {
-          "description": "Om å tilpasse styrken til lyset."
+          "name": "Tilpass lysstyrke",
+          "description": "Angi om lysstyrken skal tilpasses."
         },
         "adapt_color": {
-          "description": "Om å tilpasse fargen på støttelysene."
+          "name": "Tilpass farge",
+          "description": "Angi om fargen skal tilpasses."
         },
         "prefer_rgb_color": {
-          "description": "Foretrekke RGB farge inntsillinger over  lysets fargetemperatur innstilling når mulig."
+          "name": "Foretrekk RGB-farge",
+          "description": "Bruk RGB fremfor fargetemperatur når lyset støtter det."
         },
         "turn_on_lights": {
-          "description": "Skru på lys som fortiden er skrudd av."
+          "name": "Slå på lys",
+          "description": "Slå også på lysene som er av."
         }
       },
-      "description": "Aktiver nåværende Adaptive Lighting innstillinger til lysene."
+      "description": "Bruk profilens innstillinger på de valgte lysene.",
+      "name": "Tilpass lys"
     },
     "set_manual_control": {
       "fields": {
         "entity_id": {
-          "description": "\"entity_id\" på bryteren som skal (u)markeres med at lyset er \"manuelt kontrollert\""
-        },
-        "manual_control": {
-          "description": "Enten å legge til (\"true\") eller fjerne (\"false\") lys fra \"manual_control\" listen."
+          "name": "Bryter for adaptiv belysning",
+          "description": "Velg profilen handlingen gjelder."
         },
         "lights": {
-          "description": "entity_id(s) til lysene, hvis ikke spesifisert, alle lys i bryteren som er valgt."
+          "name": "Lys",
+          "description": "Velg lysene handlingen gjelder. La feltet stå tomt for å velge alle lysene i profilen."
+        },
+        "manual_control": {
+          "name": "Manuell styring",
+          "description": "Bruk `true` for å aktivere manuell styring, `false` for å oppheve den eller velg et enkelt attributt."
         }
       },
-      "description": "Marker om et lys er 'manually controlled'"
+      "description": "Velg hvilke lys som skal styres manuelt.",
+      "name": "Endre manuell styring"
+    },
+    "explain": {
+      "name": "Forklar gjeldende lysinnstillinger",
+      "description": "Vis profilens gjeldende lysverdier og mål for lysstyrke og fargetemperatur på dagtid. Se hvor mye hvert signal bidrar og hvilke grenser som gjelder. Lys og profil forblir uendret.",
+      "fields": {
+        "entity_id": {
+          "name": "Profil for adaptiv belysning",
+          "description": "Velg hovedbryteren for profilen du vil undersøke."
+        }
+      }
+    },
+    "simulate": {
+      "name": "Simuler belysningen gjennom et døgn",
+      "description": "Forhåndsvis dagslys, lysstyrke og fargetemperatur gjennom et lokalt døgn. Du kan sammenligne to profiler eller prøve en forhåndsinnstilling eller kalibrering. Lys og innstillinger forblir uendret.",
+      "fields": {
+        "entity_id": {
+          "name": "Profil for adaptiv belysning",
+          "description": "Velg hovedbryteren for profilen du vil simulere."
+        },
+        "date": {
+          "name": "Dato",
+          "description": "Velg en dato eller en årstid. La begge feltene stå tomme for å simulere dagen i dag."
+        },
+        "season": {
+          "name": "Årstid",
+          "description": "Bruk en dato ved jevndøgn eller solverv på din halvkule i år. La datofeltet stå tomt."
+        },
+        "weather": {
+          "name": "Vær",
+          "description": "Bruk samme vær hele døgnet. «Været nå» henter et øyeblikksbilde fra værkilden i hver profil."
+        },
+        "step_minutes": {
+          "name": "Tid mellom målepunkter",
+          "description": "Velg hvor ofte de beregnede verdiene skal vises."
+        },
+        "sleep": {
+          "name": "Søvnmodus",
+          "description": "Angi søvnmodus for hele døgnet. Utelat feltet for å bruke gjeldende søvnmodus i hver profil."
+        },
+        "compare_entity_id": {
+          "name": "Sammenlign med en annen profil",
+          "description": "Velg en annen hovedbryter. La forhåndsinnstillingen for sammenligning stå tom."
+        },
+        "compare_preset": {
+          "name": "Sammenlign med en forhåndsinnstilling",
+          "description": "Prøv denne forhåndsinnstillingen på en kopi av den første profilen. La sammenligningsprofilen stå tom."
+        },
+        "ambient_lux_reference": {
+          "name": "Dagslysreferanse for sammenligning",
+          "description": "Angi hvor mange lux som gir fullt utslag i Virtuelt dagslys, kun for sammenligningen. Hvis du ikke har valgt en sammenligning, brukes en kopi av den første profilen."
+        },
+        "daylight_facades": {
+          "name": "Vindusretninger for sammenligning",
+          "description": "Angi retninger som asimut:vekt:halvbredde, for eksempel 180:1:90. Skill flere med komma. Verdiene gjelder bare for sammenligningen. Hvis du ikke har valgt en sammenligning, brukes en kopi av den første profilen."
+        }
+      }
+    }
+  },
+  "selector": {
+    "daylight_mode": {
+      "options": {
+        "simple": "Solhøyde og vær",
+        "windows": "Sol, vær og vindusretning",
+        "ambient": "Ambient (lysstyrke og fargetemperatur)",
+        "virtual": "Virtuelt dagslys (beregnet lux)"
+      }
+    },
+    "daylight_weather_curve": {
+      "options": {
+        "linear": "Lineær",
+        "logarithmic": "Logaritmisk",
+        "tanh": "S-kurve (tanh)"
+      }
+    },
+    "ambient_preset": {
+      "options": {
+        "custom": "Egendefinert",
+        "balanced": "Balansert",
+        "daylight": "Dagslyskompensasjon",
+        "rhythm": "Døgnrytme",
+        "strong_sun": "Sterkere lys i sol",
+        "weather": "Værkompensasjon"
+      }
+    },
+    "simulation_season": {
+      "options": {
+        "spring": "Vår",
+        "summer": "Sommer",
+        "autumn": "Høst",
+        "winter": "Vinter"
+      }
+    },
+    "simulation_weather": {
+      "options": {
+        "clear": "Klar himmel",
+        "overcast": "Overskyet",
+        "rain": "Regn",
+        "fog": "Tåke",
+        "current": "Været nå"
+      }
+    },
+    "simulation_interval": {
+      "options": {
+        "15": "15 minutter",
+        "30": "30 minutter",
+        "60": "60 minutter",
+        "120": "120 minutter"
+      }
     }
   }
 }
