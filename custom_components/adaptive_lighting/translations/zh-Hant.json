@@ -25,7 +25,7 @@
     "step": {
       "init": {
         "title": "自適應照明選項",
-        "description": "設定自適應照明元件。選項名稱與 YAML 設定一致。若您已在 YAML 中定義此項目，此處將不會顯示任何選項。如要查看展示參數效果的互動式圖表，請造訪[此網頁應用程式]({webapp_url})。如需進一步詳細資訊，請參閱[官方文件]({docs_url})。",
+        "description": "僅需顏色時，請在此設定檔的裝置上關閉「自適應亮度」；僅需亮度時，關閉「自適應顏色」。以下限值僅在自適應開啟時決定範圍。設定自適應照明元件。選項名稱與 YAML 設定一致。若您已在 YAML 中定義此項目，此處將不會顯示任何選項。如要查看展示參數效果的互動式圖表，請造訪[此網頁應用程式]({webapp_url})。如需進一步詳細資訊，請參閱[官方文件]({docs_url})。",
         "data": {
           "lights": "燈光：要控制的燈光實體 ID 清單（可為空）。🌟",
           "interval": "自適應調整間隔",
@@ -50,6 +50,7 @@
             "data": {
               "initial_transition": "初始過渡時長",
               "prefer_rgb_color": "優先使用 RGB 調色：在可行時，以 RGB 顏色調整取代色溫調整。🌈",
+              "use_xy_for_color_temp": "色溫使用 XY 顏色：對支援 `xy` 但不支援 `color_temp` 的燈光，色溫自適應改為傳送普朗克軌跡上的 CIE `xy_color`，而非 `rgb_color`。啟用「優先使用 RGB 調色」或使用 RGB 睡眠顏色時忽略。",
               "sleep_rgb_or_color_temp": "睡眠模式顏色類型",
               "sleep_rgb_color": "睡眠模式 RGB 顏色",
               "sleep_transition": "睡眠模式過渡時長",
@@ -75,7 +76,7 @@
               "detect_color_mode_changes": "偵測色彩模式變化：啟用 `detect_non_ha_changes` 時，僅憑回報的色彩模式變更也視為手動控制。若燈光會將要求的色溫回報為 RGB/HS，請停用此選項；仍能偵測亮度與實質顏色變更。停用後，顏色等效而僅模式改變的情況會被忽略。",
               "autoreset_control_seconds": "手動控制自動重設時長",
               "only_once": "僅開啟時調整：僅在開啟燈光時調整（`true`），或持續調整（`false`）。🔄",
-              "adapt_only_on_bare_turn_on": "僅未指定顏色或亮度時調整：首次開啟燈光時，若設為 `true`，只有呼叫 `light.turn_on` 時未指定顏色或亮度才進行自適應調整。❌🌈 這可避免啟用場景時調整，並將燈光標記為手動控制。若設為 `false`，無論初始 `service_data` 是否包含顏色或亮度都會調整。需要啟用 `take_over_control`。🕵️",
+              "adapt_only_on_bare_turn_on": "僅標記已指定的屬性：設為 `true` 時，`light.turn_on` 中指定的亮度或顏色，僅在該設定檔已啟用對應自適應時才標記為手動控制。如此可保留場景設定的值；搭配 `pause_changed`，其他已啟用的屬性仍會繼續自適應。設為 `false` 時，明確指定的值不會在開燈時暫停自適應。需要啟用 `take_over_control`。🕵️",
               "manual_control_on_external_turn_on": "外部開啟時標記手動控制：將沒有相符 Home Assistant `light.turn_on` 上下文的開燈操作視為手動控制。適用一般的手動控制重設規則。對於已開啟的燈光，仍允許使用 `detect_non_ha_changes`。需要啟用 `take_over_control`。🕵️",
               "reset_manual_control_on_sleep_mode_change": "睡眠模式變化時重設手動控制：切換睡眠模式開關時重設手動控制。設為 `false` 可在睡眠模式變更後保留手動控制狀態。😴",
               "separate_turn_on_commands": "拆分開啟指令：分別使用 `light.turn_on` 呼叫設定顏色與亮度，適用於部分燈光類型。🔀",
@@ -233,6 +234,10 @@
         "prefer_rgb_color": {
           "description": "在可行時，是否優先使用 RGB 顏色調整而非燈光色溫。🌈",
           "name": "優先使用 RGB 調色"
+        },
+        "use_xy_for_color_temp": {
+          "description": "對支援 `xy` 但不支援 `color_temp` 的燈光，色溫自適應改為傳送普朗克軌跡上的 CIE `xy_color`，而非 `rgb_color`。啟用「優先使用 RGB 調色」或使用 RGB 睡眠顏色時忽略。",
+          "name": "色溫使用 XY 顏色"
         },
         "expand_light_groups": {
           "description": "將燈光群組展開為其成員（`true`，預設）。設為 `false` 時，會將指令傳送至群組，並追蹤群組的手動控制。服務中明確指定成員為目標時，仍會個別處理。",
