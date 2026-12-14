@@ -109,6 +109,7 @@ from .adaptation_utils import (
     ServiceData,
     _is_xy_color_satisfied,
     _remove_redundant_attributes,
+    build_adaptation_service_data,
     get_light_control_attributes,
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
@@ -1547,30 +1548,29 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             transition,
         )
 
-        # Build service data.
-        service_data: dict[str, Any] = {ATTR_ENTITY_ID: light}
         state = self.hass.states.get(light)
         assert state is not None
         features = _supported_features(state)
-
-        # Check transition == 0 to fix #378
-        use_transition = "transition" in features and transition > 0
-        if use_transition:
-            service_data[ATTR_TRANSITION] = transition
-
-        if "brightness" in features and adapt_brightness:
-            brightness = round(255 * self._settings["brightness_pct"] / 100)
-            service_data[ATTR_BRIGHTNESS] = brightness
-
-        if adapt_color:
-            service_data.update(
+        service_data = build_adaptation_service_data(
+            light,
+            transition=transition,
+            supports_transition="transition" in features,
+            brightness_pct=(
+                self._settings["brightness_pct"]
+                if "brightness" in features and adapt_brightness
+                else None
+            ),
+            color_target=(
                 self._color_adaptation_target(
                     state,
                     features,
                     prefer_rgb_color,
                     transition,
-                ),
-            )
+                )
+                if adapt_color
+                else {}
+            ),
+        )
 
         required_attrs = [
             ATTR_RGB_COLOR,
@@ -1594,7 +1594,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self.hass,
             light,
             context,
-            transition if use_transition else 0,
+            service_data.get(ATTR_TRANSITION, 0),
             self._send_split_delay / 1000.0,
             service_data,
             split=self._separate_turn_on_commands,
