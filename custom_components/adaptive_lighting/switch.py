@@ -135,6 +135,7 @@ from .const import (
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
+    CONF_ESSENTIAL_LOGGING,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
     CONF_INITIAL_TRANSITION,
@@ -1420,8 +1421,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         extra_state_attributes["intensity_floor"] = (
             "sleep" if self._sun_light_settings.intensity_floor_is_sleep else "minimum"
         )
+        targets = (
+            {} if self._current_settings[CONF_ESSENTIAL_LOGGING] else self._settings
+        )
         if not self.is_on:
-            for key in self._settings:
+            for key in targets:
                 extra_state_attributes[key] = None
             return extra_state_attributes
         extra_state_attributes["manual_control"] = [
@@ -1439,7 +1443,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if self.manager.manual_control.get(light, LightControlAttributes.NONE)
             & LightControlAttributes.COLOR
         ]
-        extra_state_attributes.update(self._settings)
+        extra_state_attributes.update(targets)
         timers = self.manager.auto_reset_manual_control_timers
         extra_state_attributes["autoreset_time_remaining"] = {
             light: time
