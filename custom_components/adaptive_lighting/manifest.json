@@ -1,6 +1,7 @@
 {
   "domain": "adaptive_lighting",
   "name": "Adaptive Lighting",
+  "after_dependencies": ["zwave_js"],
   "codeowners": ["@basnijholt", "@RubenKelevra", "@th3w1zard1", "@protyposis"],
   "config_flow": true,
   "dependencies": ["light"],

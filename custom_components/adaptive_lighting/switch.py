@@ -174,6 +174,7 @@ from .const import (
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
     CONF_USE_XY_FOR_COLOR_TEMP,
+    CONF_ZWAVE_MULTICAST,
     DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DEFAULT_INTENSITY,
     DOMAIN,
@@ -204,6 +205,7 @@ from .helpers import (
     remove_vowels,
     short_hash,
 )
+from .zwave_multicast import adapt_multicast, eligible_node, interval_is_current
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterable, Mapping
@@ -1146,6 +1148,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE
         ]
         self._skip_redundant_commands = data[CONF_SKIP_REDUNDANT_COMMANDS]
+        self._zwave_multicast = data[CONF_ZWAVE_MULTICAST]
         self._intercept = data[CONF_INTERCEPT]
         self._multi_light_intercept = data[CONF_MULTI_LIGHT_INTERCEPT]
         if not data[CONF_INTERCEPT] and data[CONF_MULTI_LIGHT_INTERCEPT]:
@@ -1866,7 +1869,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 filtered_lights.append(light)
         return filtered_lights
 
-    async def _update_attrs_and_maybe_adapt_lights(  # noqa: PLR0912
+    async def _update_attrs_and_maybe_adapt_lights(
         self,
         *,
         context: Context,
@@ -1939,8 +1942,43 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if not filtered_lights:
             return
 
+        await self._adapt_filtered_lights(
+            filtered_lights,
+            context,
+            transition,
+            force=force,
+            intensity_changed=intensity_changed,
+            recovery_is_current=recovery_is_current,
+        )
+
+    async def _adapt_filtered_lights(
+        self,
+        filtered_lights: list[str],
+        context: Context,
+        transition: int | None,
+        *,
+        force: bool,
+        intensity_changed: bool,
+        recovery_is_current: Callable[[], bool] | None,
+    ) -> None:
+        """Check manual overrides before scheduling individual or grouped commands."""
         tasks: list[asyncio.Task[None]] = []
+        mc_candidates = []
+        mc_settings = self._sun_light_settings
+        mc_sleep = self.sleep_mode_switch.is_on
+        use_multicast = (
+            self._zwave_multicast
+            and not force
+            and not intensity_changed
+            and recovery_is_current is None
+            and is_our_context(context, "interval")
+        )
         for light in filtered_lights:
+            is_current = (
+                partial(interval_is_current, self, mc_settings, mc_sleep, light)
+                if use_multicast
+                else recovery_is_current
+            )
             # A dial change can supersede our own transition, but its in-flight
             # state is not evidence of a physical override.
             await self.manager.update_manually_controlled_from_untracked_change(
@@ -1952,7 +1990,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     and self.manager.is_transition_timer_running(light)
                 ),
                 context,
-                is_current=recovery_is_current,
+                is_current=is_current,
             )
             if intensity_changed and (
                 self._removed
@@ -1963,12 +2001,13 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 continue
 
             # Polling may yield before a cancellable adaptation task exists.
-            if recovery_is_current is not None and not recovery_is_current():
+            if is_current is not None and not is_current():
                 continue
 
             # Performance optimization: Skip adaptation task if all attributes are
             # manually controlled and the task wouldn't actually do anything.
-            if self.manager.get_adaption_control_attributes(self, light).has_none():
+            attributes = self.manager.get_adaption_control_attributes(self, light)
+            if attributes.has_none():
                 _LOGGER.debug(
                     "%s: '%s' is being manually controlled, skip adaptation, context.id=%s.",
                     self._name,
@@ -1985,6 +2024,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 transition,
                 context.id,
             )
+            if (
+                use_multicast
+                and len(filtered_lights) > 1
+                and LightControlAttributes.BRIGHTNESS in attributes
+                and (node := eligible_node(self.hass, light)) is not None
+                and (snapshot := self.hass.states.get(light)) is not None
+            ):
+                mc_candidates.append((light, snapshot, node))
+                continue
+
             coro = self._adapt_light(light, context, transition, force=force)
             if recovery_is_current is not None:
                 turn_off = self.manager.turn_off_event.get(light)
@@ -1995,6 +2044,20 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 await coro
             else:
                 tasks.append(self.hass.async_create_task(coro))
+        if mc_candidates:
+            tasks.append(
+                self.hass.async_create_task(
+                    adapt_multicast(
+                        self,
+                        mc_candidates,
+                        context,
+                        transition,
+                        SEND_TRANSITION_GRACE,
+                        mc_settings,
+                        mc_sleep,
+                    ),
+                ),
+            )
         if tasks:
             await asyncio.gather(*tasks)
 

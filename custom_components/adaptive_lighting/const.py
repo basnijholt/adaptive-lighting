@@ -338,6 +338,12 @@ DOCS[CONF_SKIP_REDUNDANT_COMMANDS] = (
     "Disable if physical light states get out of sync with HA's recorded state."
 )
 
+CONF_ZWAVE_MULTICAST, DEFAULT_ZWAVE_MULTICAST = "zwave_multicast", False
+DOCS[CONF_ZWAVE_MULTICAST] = (
+    "Group compatible non-secure Z-Wave dimmers during periodic "
+    "brightness adaptation. Unsupported devices use standard adaptation."
+)
+
 CONF_INTERCEPT, DEFAULT_INTERCEPT = "intercept", True
 DOCS[CONF_INTERCEPT] = (
     "Intercept and adapt `light.turn_on` calls to enabling instantaneous color "
@@ -554,6 +560,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         DEFAULT_SKIP_REDUNDANT_COMMANDS,
         bool,
     ),
+    (CONF_ZWAVE_MULTICAST, DEFAULT_ZWAVE_MULTICAST, bool),
     (CONF_INTERCEPT, DEFAULT_INTERCEPT, bool),
     (CONF_MULTI_LIGHT_INTERCEPT, DEFAULT_MULTI_LIGHT_INTERCEPT, bool),
     (CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES, bool),
