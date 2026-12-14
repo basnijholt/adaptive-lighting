@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_SOURCE, MAJOR_VERSION, MINOR_VERSION, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import service
 
 from .config import CONFIG_SCHEMA as CONFIG_SCHEMA
@@ -16,16 +16,19 @@ from .const import (
     DOMAIN,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
+    SERVICE_GET_CONFIGURATION,
     SERVICE_SET_MANUAL_CONTROL,
     SET_MANUAL_CONTROL_SCHEMA,
     UNDO_UPDATE_LISTENER,
     apply_service_schema,
     change_switch_settings_schema,
+    get_configuration_schema,
 )
 from .switch import (
     AdaptiveLightingManager,
     handle_apply_service,
     handle_change_switch_settings,
+    handle_get_configuration_service,
     handle_set_manual_control_service,
 )
 
@@ -59,6 +62,14 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         service=SERVICE_SET_MANUAL_CONTROL,
         service_func=partial(handle_set_manual_control_service, hass),
         schema=SET_MANUAL_CONTROL_SCHEMA,
+    )
+
+    hass.services.async_register(
+        domain=DOMAIN,
+        service=SERVICE_GET_CONFIGURATION,
+        service_func=partial(handle_get_configuration_service, hass),
+        schema=get_configuration_schema(),
+        supports_response=SupportsResponse.ONLY,
     )
 
     if register_platform_service := getattr(

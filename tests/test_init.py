@@ -1,6 +1,7 @@
 """Tests for Adaptive Lighting integration."""
 
 import asyncio
+import inspect
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -16,12 +17,14 @@ from homeassistant.components.adaptive_lighting.const import (
     DEFAULT_NAME,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
+    SERVICE_GET_CONFIGURATION,
     SERVICE_SET_MANUAL_CONTROL,
     UNDO_UPDATE_LISTENER,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_NAME
+from homeassistant.core import ServiceRegistry, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry, service
 from homeassistant.setup import async_setup_component
@@ -42,6 +45,16 @@ try:
     )
 except ImportError:
     INVALID_ERRORS = (voluptuous.error.Invalid,)
+
+# `ServiceRegistry.async_call` took `returning` since 2023.7; HA 2026.11
+# renamed the parameter to `return_response`. A `SupportsResponse.ONLY`
+# service rejects a call without it, so tests must pass whichever name
+# this HA release uses.
+RESPONSE_KWARG = (
+    "return_response"
+    if "return_response" in inspect.signature(ServiceRegistry.async_call).parameters
+    else "returning"
+)
 
 
 async def test_setup_with_config(hass):
@@ -291,6 +304,7 @@ async def test_services_survive_entry_unload_and_reload(hass):
     service_names = (
         SERVICE_APPLY,
         SERVICE_CHANGE_SWITCH_SETTINGS,
+        SERVICE_GET_CONFIGURATION,
         SERVICE_SET_MANUAL_CONTROL,
     )
     services = hass.services.async_services()[adaptive_lighting.DOMAIN]
@@ -343,6 +357,15 @@ async def test_services_survive_entry_unload_and_reload(hass):
     )
 
 
+async def test_get_configuration_returns_a_response(hass):
+    """Test get_configuration is registered to always return a response."""
+    assert await async_setup_component(hass, adaptive_lighting.DOMAIN, {})
+    registration = hass.services.async_services()[adaptive_lighting.DOMAIN][
+        SERVICE_GET_CONFIGURATION
+    ]
+    assert registration.supports_response == SupportsResponse.ONLY
+
+
 async def test_service_call_without_loaded_entry(hass):
     """Test global services reject calls when no profile is loaded."""
     assert await async_setup_component(hass, adaptive_lighting.DOMAIN, {})
@@ -353,6 +376,15 @@ async def test_service_call_without_loaded_entry(hass):
             SERVICE_APPLY,
             {CONF_LIGHTS: ["light.test"]},
             blocking=True,
+        )
+
+    with pytest.raises(ServiceValidationError, match="No Adaptive Lighting"):
+        await hass.services.async_call(
+            adaptive_lighting.DOMAIN,
+            SERVICE_GET_CONFIGURATION,
+            {ATTR_ENTITY_ID: "switch.adaptive_lighting_default"},
+            blocking=True,
+            **{RESPONSE_KWARG: True},
         )
 
     pending_entry = MockConfigEntry(

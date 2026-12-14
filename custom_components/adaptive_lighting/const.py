@@ -390,6 +390,13 @@ DOCS[CONF_USE_DEFAULTS] = (
     '"current" (default, retains current values), "factory" (resets to '
     'documented defaults), or "configuration" (reverts to switch config defaults). ⚙️'
 )
+SERVICE_GET_CONFIGURATION = "get_configuration"
+CONF_CONFIG = "config"
+DOCS[CONF_CONFIG] = (
+    "Which configuration to return: the `original` (persistent switch"
+    " configuration) or the `live` configuration (including changes made with"
+    " the `adaptive_lighting.change_switch_settings` service). ⚙️"
+)
 
 TURNING_OFF_DELAY = 5
 
@@ -410,6 +417,15 @@ DOCS_APPLY = {
         "Whether to prefer RGB color over color temperature for this call only "
         "(defaults to `false`). Use `adaptive_lighting.change_switch_settings` to "
         "change it for subsequent automatic adaptations. 🌈"
+    ),
+}
+
+DOCS_GET_CONFIGURATION = {
+    CONF_ENTITY_ID: "The `entity_id` of the switch of which to get the configuration. 📝",
+    CONF_CONFIG: (
+        "Which configuration to return: the `original` (persistent switch"
+        " configuration) or the `live` configuration (including changes made with"
+        " the `adaptive_lighting.change_switch_settings` service). ⚙️"
     ),
 }
 
@@ -655,6 +671,18 @@ def change_switch_settings_schema() -> dict[vol.Marker, Any]:
         if k not in skip:
             args[vol.Optional(k)] = valid
     return args
+
+
+def get_configuration_schema() -> vol.Schema:
+    """Return the schema for the get_configuration service."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_ENTITY_ID): cv.entity_ids,  # type: ignore[arg-type]
+            vol.Optional(CONF_CONFIG, default="original"): vol.In(
+                ["original", "live"],
+            ),
+        },
+    )
 
 
 SET_MANUAL_CONTROL_SCHEMA = vol.Schema(

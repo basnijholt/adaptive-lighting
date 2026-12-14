@@ -4,6 +4,8 @@
 import asyncio
 import contextlib
 import datetime
+import inspect
+import json
 import logging
 from copy import deepcopy
 from random import randint
@@ -42,6 +44,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+    CONF_CONFIG,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
@@ -72,6 +75,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_TRANSITION,
     CONF_TURN_ON_LIGHTS,
     CONF_USE_DEFAULTS,
+    DEFAULT_INTERVAL,
     DEFAULT_MAX_BRIGHTNESS,
     DEFAULT_NAME,
     DEFAULT_SLEEP_BRIGHTNESS,
@@ -81,6 +85,7 @@ from homeassistant.components.adaptive_lighting.const import (
     INTENSITY_NUMBER,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
+    SERVICE_GET_CONFIGURATION,
     SERVICE_SET_MANUAL_CONTROL,
     SLEEP_MODE_SWITCH,
     TURNING_OFF_DELAY,
@@ -157,10 +162,15 @@ from homeassistant.core import (
     Event,
     HomeAssistant,
     ServiceCall,
+    ServiceRegistry,
     State,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry
@@ -185,6 +195,16 @@ try:
     )
 except ImportError:
     from tests.common import MockConfigEntry, async_mock_service, mock_restore_cache
+
+# `ServiceRegistry.async_call` took `returning` since 2023.7; HA 2026.11
+# renamed the parameter to `return_response`. A `SupportsResponse.ONLY`
+# service rejects a call without it, so tests must pass whichever name
+# this HA release uses.
+RESPONSE_KWARG = (
+    "return_response"
+    if "return_response" in inspect.signature(ServiceRegistry.async_call).parameters
+    else "returning"
+)
 
 # HA 2026.6 removed the legacy `light: platform: template` YAML format
 # (home-assistant/core#169615); use the modern `template:` format there.
@@ -436,6 +456,21 @@ async def setup_lights_and_switch(
     )
     await hass.async_block_till_done()
     return switch, lights_instances
+
+
+async def _get_configuration_response(
+    hass: HomeAssistant,
+    entity_id: str,
+    config: str,
+) -> dict[str, Any]:
+    """Return the `adaptive_lighting.get_configuration` response for a switch."""
+    return await hass.services.async_call(
+        DOMAIN,
+        SERVICE_GET_CONFIGURATION,
+        {ATTR_ENTITY_ID: entity_id, CONF_CONFIG: config},
+        blocking=True,
+        **{RESPONSE_KWARG: True},
+    )
 
 
 # see https://github.com/home-assistant/core/blob/dev/homeassistant/scripts/benchmark/__init__.py
@@ -4502,6 +4537,163 @@ async def test_change_switch_settings_service(hass):
     # testing with "configuration" should revert back to 2500
     await change_switch_settings(**{CONF_USE_DEFAULTS: "configuration"})
     assert switch._sun_light_settings.min_color_temp == 2500
+
+
+async def test_get_configuration_service(hass):
+    """Test adaptive_lighting.get_configuration returns the original and live config."""
+    _, switch = await setup_switch(
+        hass,
+        {CONF_MAX_BRIGHTNESS: 90, CONF_SUNRISE_OFFSET: 10},
+    )
+
+    async def get_configuration(entity_id=None, **kwargs):
+        return await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_CONFIGURATION,
+            {ATTR_ENTITY_ID: entity_id or switch.entity_id, **kwargs},
+            blocking=True,
+            **{RESPONSE_KWARG: True},
+        )
+
+    # Without 'config' the persistent (original) configuration is returned.
+    original = await get_configuration()
+    assert set(original) == {"entity_id", "config", "settings"}
+    assert original["entity_id"] == switch.entity_id
+    assert original["config"] == "original"
+    settings = original["settings"]
+    assert settings[CONF_NAME] == DEFAULT_NAME
+    assert settings[CONF_MAX_BRIGHTNESS] == 90
+    # `timedelta` values are serialized to seconds.
+    assert settings[CONF_SUNRISE_OFFSET] == 10
+    assert settings[CONF_INTERVAL] == DEFAULT_INTERVAL
+    # Tuples (the sleep color) are serialized to lists.
+    assert settings[CONF_SLEEP_RGB_COLOR] == list(DEFAULT_SLEEP_RGB_COLOR)
+    # The response must be JSON-serializable.
+    assert json.loads(json.dumps(original)) == original
+
+    # The live configuration equals the original one before any runtime change.
+    live = await get_configuration(**{CONF_CONFIG: "live"})
+    assert live["config"] == "live"
+    assert live["settings"] == settings
+
+    # Changing a setting updates the live configuration only.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_MAX_BRIGHTNESS: 50},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    live = await get_configuration(**{CONF_CONFIG: "live"})
+    assert live["settings"][CONF_MAX_BRIGHTNESS] == 50
+    assert live["settings"] != settings
+    assert (await get_configuration())["settings"] == settings
+
+    # Factory defaults change the live configuration only.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_USE_DEFAULTS: "factory"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    live = await get_configuration(**{CONF_CONFIG: "live"})
+    assert live["settings"][CONF_MAX_BRIGHTNESS] == DEFAULT_MAX_BRIGHTNESS
+    assert live["settings"][CONF_NAME] == DEFAULT_NAME
+    assert (await get_configuration())["settings"] == settings
+
+    # Reverting to the configuration defaults restores the original live config.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_USE_DEFAULTS: "configuration"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    live = await get_configuration(**{CONF_CONFIG: "live"})
+    assert live["settings"] == settings
+
+    # A sub-switch (e.g. sleep mode) resolves to its parent profile's config.
+    sub_switch = await get_configuration(
+        entity_id=switch.sleep_mode_switch.entity_id,
+        **{CONF_CONFIG: "live"},
+    )
+    assert sub_switch["entity_id"] == switch.entity_id
+    assert sub_switch["settings"] == settings
+
+    # The service requires exactly one switch.
+    _, other = await setup_switch(hass, {CONF_NAME: "other"})
+    with pytest.raises(ServiceValidationError, match="exactly one"):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_CONFIGURATION,
+            {ATTR_ENTITY_ID: [switch.entity_id, other.entity_id]},
+            blocking=True,
+            **{RESPONSE_KWARG: True},
+        )
+
+    # Unknown entities are rejected.
+    with pytest.raises(ServiceValidationError, match="not found in registry"):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_CONFIGURATION,
+            {ATTR_ENTITY_ID: "switch.does_not_exist"},
+            blocking=True,
+            **{RESPONSE_KWARG: True},
+        )
+
+
+async def test_get_configuration_live_keeps_fixed_fields_after_factory_reset(hass):
+    """A factory reset must not misreport lights, interval, or name in live."""
+    switch, _ = await setup_lights_and_switch(hass, {CONF_INTERVAL: 300})
+    original_settings = (
+        await _get_configuration_response(hass, switch.entity_id, "original")
+    )["settings"]
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_USE_DEFAULTS: "factory"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The running profile still uses its configured lights, interval, and name.
+    assert set(switch.lights) == {ENTITY_LIGHT_1, ENTITY_LIGHT_2}
+    assert switch._interval == datetime.timedelta(seconds=300)
+
+    live = (await _get_configuration_response(hass, switch.entity_id, "live"))[
+        "settings"
+    ]
+    # The changeable settings were reset to their factory defaults.
+    assert live[CONF_MAX_BRIGHTNESS] == DEFAULT_MAX_BRIGHTNESS
+    # The runtime-fixed fields still report the configured values.
+    assert live[CONF_LIGHTS] == original_settings[CONF_LIGHTS]
+    assert live[CONF_INTERVAL] == 300
+    assert live[CONF_NAME] == original_settings[CONF_NAME]
+    assert (await _get_configuration_response(hass, switch.entity_id, "original"))[
+        "settings"
+    ] == original_settings
+
+
+async def test_get_configuration_response_is_detached(hass):
+    """Mutating a response must not change the stored configuration."""
+    _, switch = await setup_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    original = await _get_configuration_response(hass, switch.entity_id, "original")
+    live = await _get_configuration_response(hass, switch.entity_id, "live")
+
+    # `hass.services.async_call(..., blocking=True)` returns the response by
+    # reference, so a caller mutating it must not corrupt the stored settings.
+    original["settings"][CONF_LIGHTS].append("light.bogus")
+    live["settings"][CONF_LIGHTS].append("light.bogus")
+
+    assert "light.bogus" not in switch._config_backup[CONF_LIGHTS]
+    assert "light.bogus" not in switch._current_settings[CONF_LIGHTS]
+    after = await _get_configuration_response(hass, switch.entity_id, "live")
+    assert "light.bogus" not in after["settings"]
+    # Corrupting `_config_backup` would also change what `use_defaults:
+    # "configuration"` restores; verify the entry itself is intact.
+    assert switch._config_backup[CONF_LIGHTS] == [ENTITY_LIGHT_1]
 
 
 @pytest.mark.parametrize("target", ["entity", "area", "device", "all"])
