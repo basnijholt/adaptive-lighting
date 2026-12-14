@@ -917,3 +917,76 @@ async def test_remaining_split_commands_preserve_transition(
     )
     assert [command async for command in data.service_call_datas] == expected
     assert data.sleep_time == 1.1
+
+
+@pytest.mark.parametrize(
+    ("target", "reported", "tolerance", "redundant"),
+    [
+        (102, 106, 2, False),
+        (102, 106, 4, True),
+        (102, 106, 3, False),
+        (106, 102, 4, True),
+        (102, 102, 0, True),
+        (102, 103, 0, False),
+        (102, 112, 10, True),
+        (102, 113, 10, False),
+    ],
+)
+def test_profile_brightness_tolerance(target, reported, tolerance, redundant):
+    """Only differences within the selected inclusive tolerance are redundant."""
+    state = State("light.test", STATE_ON, {ATTR_BRIGHTNESS: reported})
+    command = {ATTR_BRIGHTNESS: target}
+    assert _remove_redundant_attributes(
+        command,
+        state,
+        brightness_tolerance=tolerance,
+    ) == ({} if redundant else command)
+
+
+@pytest.mark.parametrize("filter_by_state", [True, False])
+async def test_profile_brightness_tolerance_iterator(hass, filter_by_state):
+    """The custom tolerance only filters outgoing commands when enabled."""
+    hass.states.async_set("light.test", STATE_ON, {ATTR_BRIGHTNESS: 106})
+    command = {ATTR_ENTITY_ID: "light.test", ATTR_BRIGHTNESS: 102}
+    results = [
+        data
+        async for data in _create_service_call_data_iterator(
+            hass,
+            [command],
+            filter_by_state,
+            brightness_tolerance=4,
+        )
+    ]
+    assert results == ([] if filter_by_state else [command])
+
+
+@pytest.mark.parametrize("tolerance", [0, 1, 2, 3, 4, 5, 10])
+@pytest.mark.parametrize(("target", "direction"), [(1, 1), (255, -1)])
+def test_brightness_tolerance_endpoints(tolerance, target, direction):
+    """A reported endpoint only drops brightness up to the inclusive limit."""
+    command = {ATTR_BRIGHTNESS: target}
+    for offset in (0, tolerance, tolerance + 1):
+        state = State(
+            "light.test",
+            STATE_ON,
+            {ATTR_BRIGHTNESS: target + direction * offset},
+        )
+        assert _remove_redundant_attributes(command, state, tolerance) == (
+            command if offset > tolerance else {}
+        )
+
+
+@pytest.mark.parametrize("tolerance", [0, 2, 10])
+def test_missing_brightness_keeps_target_and_color_policy(tolerance):
+    """The brightness setting never relaxes RGB or mired comparisons."""
+    for key, target, reported, redundant in (
+        (ATTR_COLOR_TEMP_KELVIN, 4000, 4016, True),
+        (ATTR_COLOR_TEMP_KELVIN, 4000, 4040, False),
+        (ATTR_RGB_COLOR, (1, 2, 3), (1, 2, 3), True),
+        (ATTR_RGB_COLOR, (1, 2, 3), (2, 2, 3), False),
+    ):
+        state = State("light.test", STATE_ON, {key: reported})
+        command = {ATTR_BRIGHTNESS: 1, key: target}
+        assert _remove_redundant_attributes(command, state, tolerance) == (
+            {ATTR_BRIGHTNESS: 1} if redundant else command
+        )

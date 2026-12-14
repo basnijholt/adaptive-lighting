@@ -53,6 +53,8 @@ def _type_to_str(type_: Any) -> str:  # noqa: PLR0911
         return " or ".join(_type_to_str(t) for t in type_.validators)
     if isinstance(type_, vol.In):
         return f"one of `{type_.container}`"
+    if isinstance(type_, selector.NumberSelector):
+        return f"`int` {type_.config['min']:g}-{type_.config['max']:g}"
     if isinstance(type_, selector.SelectSelector):
         return f"one of `{type_.config['options']}`"
     if isinstance(type_, selector.ColorRGBSelector):
