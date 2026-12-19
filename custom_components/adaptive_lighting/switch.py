@@ -1590,6 +1590,13 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         context = context or self.create_context("adapt_lights")
 
+        # Send full brightness even when the previous ramp step is within the
+        # tolerance. Once requested, allow rounded reports to suppress repeats.
+        exact_brightness = (
+            service_data.get(ATTR_BRIGHTNESS) == 255
+            and self.manager.last_service_data.get(light, {}).get(ATTR_BRIGHTNESS)
+            != 255
+        )
         return prepare_adaptation_data(
             self.hass,
             light,
@@ -1601,6 +1608,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            exact_brightness=exact_brightness,
         )
 
     @property
@@ -1760,11 +1768,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
+            baselines = self.manager.last_service_data
+            previous_brightness = baselines.get(light, {}).get(ATTR_BRIGHTNESS)
             started_timer_task = self.manager.record_adaptation_command(
                 service_data,
                 data.context.id,
                 transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
             )
+            baseline = baselines[light]
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -1774,6 +1785,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     context=data.context,
                 )
             except BaseException:
+                # A rejected full-brightness request must remain eligible to retry.
+                if (
+                    service_data.get(ATTR_BRIGHTNESS) == 255
+                    and baselines.get(light) is baseline
+                    and baseline.get(ATTR_BRIGHTNESS) == 255
+                ):
+                    if previous_brightness is None:
+                        baseline.pop(ATTR_BRIGHTNESS)
+                    else:
+                        baseline[ATTR_BRIGHTNESS] = previous_brightness
                 if (
                     started_timer_task is not None
                     and (timer := self.manager.transition_timers.get(light)) is not None
