@@ -332,6 +332,8 @@ def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) ->
 def _remove_redundant_attributes(
     service_data: ServiceData,
     state: State,
+    *,
+    previous: ServiceData | None = None,
 ) -> ServiceData:
     """Filter service data by removing attributes already satisfied by the state.
 
@@ -344,10 +346,18 @@ def _remove_redundant_attributes(
     where needed for other modes.
     """
     attributes: dict[str, Any] = dict(state.attributes)
+    # Compare exactly at full brightness until that target has been requested.
+    first_full_brightness = (
+        previous is not None
+        and previous.get(ATTR_BRIGHTNESS) != 255
+        and service_data.get(ATTR_BRIGHTNESS) == 255
+        and attributes.get(ATTR_BRIGHTNESS) != 255
+    )
     return {
         k: v
         for k, v in service_data.items()
-        if not _is_attribute_satisfied(k, v, attributes)
+        if (first_full_brightness and k == ATTR_BRIGHTNESS)
+        or not _is_attribute_satisfied(k, v, attributes)
     }
 
 
@@ -366,6 +376,8 @@ async def _create_service_call_data_iterator(
     hass: HomeAssistant,
     service_datas: list[ServiceData],
     filter_by_state: bool,
+    *,
+    previous: ServiceData | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -385,6 +397,7 @@ async def _create_service_call_data_iterator(
                 service_data = _remove_redundant_attributes(  # noqa: PLW2901
                     service_data,
                     state=current_entity_state,
+                    previous=previous,
                 )
 
             # Emit service data if it still contains relevant attributes (else try next)
@@ -462,6 +475,8 @@ def prepare_adaptation_data(
     filter_by_state: bool,
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
+    *,
+    previous: ServiceData | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
@@ -502,6 +517,7 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
+        previous=previous,
     )
 
     attributes = _identify_light_control_attributes(service_data)

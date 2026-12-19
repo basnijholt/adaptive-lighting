@@ -1601,6 +1601,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            previous=self.manager.last_service_data.get(light, {}),
         )
 
     @property
@@ -1760,11 +1761,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
+            baselines = self.manager.last_service_data
+            previous = baselines.get(light, {})
+            previous_brightness = previous.get(ATTR_BRIGHTNESS)
             started_timer_task = self.manager.record_adaptation_command(
                 service_data,
                 data.context.id,
                 transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+                previous=previous if self._skip_redundant_commands else None,
             )
+            baseline = baselines[light]
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -1774,6 +1780,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     context=data.context,
                 )
             except BaseException:
+                # A rejected full-brightness request must remain eligible to retry.
+                if (
+                    service_data.get(ATTR_BRIGHTNESS) == 255
+                    and baselines.get(light) is baseline
+                    and baseline.get(ATTR_BRIGHTNESS) == 255
+                ):
+                    if previous_brightness is None:
+                        baseline.pop(ATTR_BRIGHTNESS)
+                    else:
+                        baseline[ATTR_BRIGHTNESS] = previous_brightness
                 if (
                     started_timer_task is not None
                     and (timer := self.manager.transition_timers.get(light)) is not None
@@ -3010,6 +3026,7 @@ class AdaptiveLightingManager:
         context_id: str,
         *,
         transition_grace: float,
+        previous: ServiceData | None = None,
     ) -> asyncio.Task[None] | None:
         """Store comparison targets and start any transition before dispatch."""
         light = service_data[ATTR_ENTITY_ID]
@@ -3035,7 +3052,7 @@ class AdaptiveLightingManager:
             state is None
             or state.state == STATE_OFF
             or get_light_control_attributes(
-                _remove_redundant_attributes(service_data, state),
+                _remove_redundant_attributes(service_data, state, previous=previous),
             ).has_any()
         ):
             return self.start_transition_timer(
