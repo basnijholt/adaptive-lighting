@@ -112,6 +112,8 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_HS_COLOR,
+    ATTR_MAX_COLOR_TEMP_KELVIN,
+    ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
@@ -10502,6 +10504,57 @@ async def test_skip_redundant_commands_reaches_full_brightness(
     await switch._async_update_at_interval_action()
     await hass.async_block_till_done()
     assert calls == [{ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 255}]
+
+
+@pytest.mark.parametrize("brightness", [253, 254])
+async def test_first_full_brightness_protects_transition(hass, cleanup, brightness):
+    """Keep the next interval from interrupting the first full-brightness fade."""
+    light = ENTITY_LIGHT_3
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light],
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_DETECT_NON_HA_CHANGES: False,
+            CONF_TRANSITION: 60,
+        },
+    )
+    settings = {
+        ATTR_BRIGHTNESS_PCT: 100,
+        ATTR_COLOR_TEMP_KELVIN: 3400,
+        "force_rgb_color": False,
+    }
+    _mock_sun_light_settings(switch, settings)
+    hass.states.async_set(
+        light,
+        STATE_ON,
+        {
+            **_TRANSITION_LIGHT_ATTRS,
+            ATTR_BRIGHTNESS: brightness,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
+            ATTR_COLOR_TEMP_KELVIN: 3400,
+            ATTR_MIN_COLOR_TEMP_KELVIN: 2000,
+            ATTR_MAX_COLOR_TEMP_KELVIN: 6500,
+        },
+    )
+    calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    async with _control_transition_clock() as clock:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        assert [call.data[ATTR_BRIGHTNESS] for call in calls] == [255]
+
+        settings[ATTR_COLOR_TEMP_KELVIN] = 3425
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+
+        await clock.advance(61)
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+        assert len(calls) == 2
+        assert calls[1].data[ATTR_COLOR_TEMP_KELVIN] == 3425
+        assert ATTR_BRIGHTNESS not in calls[1].data
 
 
 async def test_skip_redundant_commands_sleep_rgb_color(hass):

@@ -1590,13 +1590,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         context = context or self.create_context("adapt_lights")
 
-        # Send full brightness even when the previous ramp step is within the
-        # tolerance. Once requested, allow rounded reports to suppress repeats.
-        exact_brightness = (
-            service_data.get(ATTR_BRIGHTNESS) == 255
-            and self.manager.last_service_data.get(light, {}).get(ATTR_BRIGHTNESS)
-            != 255
-        )
         return prepare_adaptation_data(
             self.hass,
             light,
@@ -1608,7 +1601,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
-            exact_brightness=exact_brightness,
+            previous=self.manager.last_service_data.get(light, {}),
         )
 
     @property
@@ -1769,11 +1762,13 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             )
             light = service_data[ATTR_ENTITY_ID]
             baselines = self.manager.last_service_data
-            previous_brightness = baselines.get(light, {}).get(ATTR_BRIGHTNESS)
+            previous = baselines.get(light, {})
+            previous_brightness = previous.get(ATTR_BRIGHTNESS)
             started_timer_task = self.manager.record_adaptation_command(
                 service_data,
                 data.context.id,
                 transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+                previous=previous if self._skip_redundant_commands else None,
             )
             baseline = baselines[light]
             try:
@@ -3031,6 +3026,7 @@ class AdaptiveLightingManager:
         context_id: str,
         *,
         transition_grace: float,
+        previous: ServiceData | None = None,
     ) -> asyncio.Task[None] | None:
         """Store comparison targets and start any transition before dispatch."""
         light = service_data[ATTR_ENTITY_ID]
@@ -3056,7 +3052,7 @@ class AdaptiveLightingManager:
             state is None
             or state.state == STATE_OFF
             or get_light_control_attributes(
-                _remove_redundant_attributes(service_data, state),
+                _remove_redundant_attributes(service_data, state, previous=previous),
             ).has_any()
         ):
             return self.start_transition_timer(

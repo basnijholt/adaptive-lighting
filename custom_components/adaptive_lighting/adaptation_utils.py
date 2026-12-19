@@ -304,13 +304,7 @@ def _is_xy_color_satisfied(value: Any, attributes: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_attribute_satisfied(
-    key: str,
-    value: Any,
-    attributes: dict[str, Any],
-    *,
-    exact_brightness: bool = False,
-) -> bool:
+def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) -> bool:
     """Whether the light's current state already satisfies this target value."""
     if key == ATTR_RGB_COLOR:
         return _is_rgb_color_satisfied(value, attributes)
@@ -320,7 +314,7 @@ def _is_attribute_satisfied(
     if not isinstance(current, (int, float)) or not isinstance(value, (int, float)):
         return key in attributes and value == current
     if key == ATTR_BRIGHTNESS:
-        return abs(value - current) <= (0 if exact_brightness else BRIGHTNESS_TOLERANCE)
+        return abs(value - current) <= BRIGHTNESS_TOLERANCE
     if key == ATTR_COLOR_TEMP_KELVIN and value > 0 and current > 0:
         # Compare in mired space: most integrations quantize color temperature
         # to whole mireds, and the kelvin error of that quantization grows
@@ -339,7 +333,7 @@ def _remove_redundant_attributes(
     service_data: ServiceData,
     state: State,
     *,
-    exact_brightness: bool = False,
+    previous: ServiceData | None = None,
 ) -> ServiceData:
     """Filter service data by removing attributes already satisfied by the state.
 
@@ -349,18 +343,21 @@ def _remove_redundant_attributes(
     Assistant's cannot report back the exact value it was given, so exact equality
     would never hold and the attribute would never be filtered. RGB targets use
     exact channel matches when RGB is supported, with native color comparisons
-    where needed for other modes. Brightness can also require an exact match.
+    where needed for other modes.
     """
     attributes: dict[str, Any] = dict(state.attributes)
+    # Compare exactly at full brightness until that target has been requested.
+    first_full_brightness = (
+        previous is not None
+        and previous.get(ATTR_BRIGHTNESS) != 255
+        and service_data.get(ATTR_BRIGHTNESS) == 255
+        and attributes.get(ATTR_BRIGHTNESS) != 255
+    )
     return {
         k: v
         for k, v in service_data.items()
-        if not _is_attribute_satisfied(
-            k,
-            v,
-            attributes,
-            exact_brightness=exact_brightness,
-        )
+        if (first_full_brightness and k == ATTR_BRIGHTNESS)
+        or not _is_attribute_satisfied(k, v, attributes)
     }
 
 
@@ -380,7 +377,7 @@ async def _create_service_call_data_iterator(
     service_datas: list[ServiceData],
     filter_by_state: bool,
     *,
-    exact_brightness: bool = False,
+    previous: ServiceData | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -400,7 +397,7 @@ async def _create_service_call_data_iterator(
                 service_data = _remove_redundant_attributes(  # noqa: PLW2901
                     service_data,
                     state=current_entity_state,
-                    exact_brightness=exact_brightness,
+                    previous=previous,
                 )
 
             # Emit service data if it still contains relevant attributes (else try next)
@@ -479,7 +476,7 @@ def prepare_adaptation_data(
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
     *,
-    exact_brightness: bool = False,
+    previous: ServiceData | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
@@ -520,7 +517,7 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
-        exact_brightness=exact_brightness,
+        previous=previous,
     )
 
     attributes = _identify_light_control_attributes(service_data)
