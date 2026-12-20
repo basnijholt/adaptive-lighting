@@ -2189,14 +2189,10 @@ class SimpleSwitch(SwitchEntity, RestoreEntity):
         self._which = which
         self._config_name = data[CONF_NAME]
         self._unique_id = f"{self._config_name}_{slugify(self._which)}"
+        self._attr_translation_key = slugify(which)
         self._name = f"Adaptive Lighting {which}: {self._config_name}"
         self._initial_state = initial_state
         self.before_turn_on: CALLBACK_TYPE | None = None
-
-    @property
-    def name(self) -> str:
-        """Return the name of the entity within its device."""
-        return self._which
 
     @property
     def unique_id(self) -> str:
