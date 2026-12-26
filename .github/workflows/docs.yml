@@ -45,7 +45,7 @@ jobs:
           cp webapp/{index.html,styles.css,app.js,charts.js,codec.js,lighting.js,sun.svg} site/simulator/
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v5.0.0
+        uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: ./site
 
