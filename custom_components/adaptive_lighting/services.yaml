@@ -192,7 +192,11 @@ change_switch_settings:
       required: false
       example: 0
       selector:
-        boolean: null
+        number:
+          min: 0
+          max: 10000
+          mode: box
+          unit_of_measurement: ms
     sleep_brightness:
       description: Brightness percentage of lights in sleep mode. 😴
       required: false
