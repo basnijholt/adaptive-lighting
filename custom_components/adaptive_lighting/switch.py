@@ -124,6 +124,7 @@ from .const import (
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_ADAPT_DELAY,
+    CONF_ADAPT_LIGHT_SPACING,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
     CONF_AUTORESET_CONTROL,
@@ -1119,6 +1120,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._transition: int = data[CONF_TRANSITION]
         self._adapt_delay = data[CONF_ADAPT_DELAY]
         self._send_split_delay = data[CONF_SEND_SPLIT_DELAY]
+        self._adapt_light_spacing = data[CONF_ADAPT_LIGHT_SPACING]
         self._take_over_control = data[CONF_TAKE_OVER_CONTROL]
         if not data[CONF_TAKE_OVER_CONTROL] and (
             data[CONF_DETECT_NON_HA_CHANGES]
@@ -1939,7 +1941,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if not filtered_lights:
             return
 
+        # Only periodic interval updates are spread out (see #1751).
+        spacing_s = (
+            self._adapt_light_spacing / 1000.0
+            if is_our_context(context, "interval")
+            else 0.0
+        )
         tasks: list[asyncio.Task[None]] = []
+        spaced_lights = 0
         for light in filtered_lights:
             # A dial change can supersede our own transition, but its in-flight
             # state is not evidence of a physical override.
@@ -1985,18 +1994,51 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 transition,
                 context.id,
             )
-            coro = self._adapt_light(light, context, transition, force=force)
             if recovery_is_current is not None:
                 turn_off = self.manager.turn_off_event.get(light)
                 state = self.hass.states.get(light)
                 if turn_off and state and turn_off.time_fired < state.last_changed:
                     self.manager.turn_off_event.pop(light, None)
                 # Keep reconnect work (including split delays) in its background task.
-                await coro
+                await self._adapt_light(light, context, transition, force=force)
+            elif spacing_s > 0:
+                # Spread periodic interval adaptations over the lights (#1751).
+                tasks.append(
+                    self.hass.async_create_task(
+                        self._adapt_light_after_delay(
+                            light,
+                            context,
+                            transition,
+                            force=force,
+                            delay=spaced_lights * spacing_s,
+                        ),
+                    ),
+                )
+                spaced_lights += 1
             else:
-                tasks.append(self.hass.async_create_task(coro))
+                tasks.append(
+                    self.hass.async_create_task(
+                        self._adapt_light(light, context, transition, force=force),
+                    ),
+                )
         if tasks:
             await asyncio.gather(*tasks)
+
+    async def _adapt_light_after_delay(
+        self,
+        light: str,
+        context: Context,
+        transition: int | None,
+        *,
+        force: bool,
+        delay: float,
+    ) -> None:
+        """Adapt a light after waiting ``delay`` seconds (see #1751)."""
+        if delay > 0:
+            await asyncio.sleep(delay)
+        if self._removed or self.hass.is_stopping:
+            return
+        await self._adapt_light(light, context, transition, force=force)
 
     def _recovery_is_current(
         self,
