@@ -32,6 +32,7 @@ from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPT_BRIGHTNESS,
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    ATTR_SETTINGS_OVERRIDE_UNTIL,
     CONF_ADAPT_DELAY,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
@@ -43,7 +44,9 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_DETECT_NON_HA_CHANGES,
+    CONF_DURATION,
     CONF_EXPAND_LIGHT_GROUPS,
+    CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
     CONF_INITIAL_TRANSITION,
     CONF_INTERVAL,
     CONF_MANUAL_CONTROL,
@@ -52,6 +55,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_MAX_COLOR_TEMP,
     CONF_MIN_BRIGHTNESS,
     CONF_MIN_COLOR_TEMP,
+    CONF_MIN_SUNRISE_TIME,
     CONF_MULTI_LIGHT_INTERCEPT,
     CONF_ONLY_ONCE,
     CONF_PREFER_RGB_COLOR,
@@ -180,11 +184,17 @@ from homeassistant.util.color import (
 try:
     from pytest_homeassistant.common import (
         MockConfigEntry,
+        async_fire_time_changed,
         async_mock_service,
         mock_restore_cache,
     )
 except ImportError:
-    from tests.common import MockConfigEntry, async_mock_service, mock_restore_cache
+    from tests.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+        async_mock_service,
+        mock_restore_cache,
+    )
 
 # HA 2026.6 removed the legacy `light: platform: template` YAML format
 # (home-assistant/core#169615); use the modern `template:` format there.
@@ -4595,6 +4605,479 @@ async def test_change_switch_settings_checks_entity_permissions(
         )
 
     assert switch._sun_light_settings.max_brightness == DEFAULT_MAX_BRIGHTNESS
+
+
+@pytest.mark.parametrize(
+    "duration_input",
+    ["00:30:00", 1800, {"minutes": 30}],
+)
+async def test_change_switch_settings_duration_reverts_and_adapts(
+    hass,
+    freezer,
+    duration_input,
+):
+    """Timed overrides revert only modified fields after duration and re-adapt lights."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    switch, (light, _, _) = await setup_lights_and_switch(
+        hass,
+        extra_conf={CONF_INCLUDE_CONFIG_IN_ATTRIBUTES: True},
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: light.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch._sun_light_settings.sunrise_time == datetime.time(6, 0)
+    assert switch._sun_light_settings.min_sunrise_time is None
+
+    expected_until = (dt_util.utcnow() + datetime.timedelta(minutes=30)).isoformat()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_MAX_COLOR_TEMP: 2700,
+            CONF_SUNRISE_TIME: "07:30:00",
+            CONF_MIN_SUNRISE_TIME: "05:30:00",
+            CONF_DURATION: duration_input,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert switch._sun_light_settings.max_brightness == 40
+    assert switch._sun_light_settings.max_color_temp == 2700
+    assert switch._sun_light_settings.sunrise_time == datetime.time(7, 30)
+    assert switch._sun_light_settings.min_sunrise_time == datetime.time(5, 30)
+    assert CONF_DURATION not in switch._current_settings
+    assert CONF_DURATION not in switch.extra_state_attributes["configuration"]
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == expected_until
+    state = hass.states.get(switch.entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == expected_until
+
+    # Just before expiry, the override is still active.
+    freezer.tick(datetime.timedelta(minutes=29, seconds=59))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 40
+    assert switch._sun_light_settings.max_color_temp == 2700
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == expected_until
+
+    turn_on_calls = []
+
+    @callback
+    def _record_call(event: Event) -> None:
+        if (
+            event.data.get("domain") == LIGHT_DOMAIN
+            and event.data.get("service") == SERVICE_TURN_ON
+        ):
+            turn_on_calls.append(event)
+
+    unsub = hass.bus.async_listen(EVENT_CALL_SERVICE, _record_call)
+    try:
+        freezer.tick(datetime.timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    finally:
+        unsub()
+
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch._sun_light_settings.sunrise_time == datetime.time(6, 0)
+    assert switch._sun_light_settings.min_sunrise_time is None
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    state = hass.states.get(switch.entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    assert any(is_our_context(event.context, "revert") for event in turn_on_calls)
+
+
+async def test_change_switch_settings_duration_preserves_other_automation_changes(
+    hass,
+    freezer,
+):
+    """Reverting a timed override keeps unrelated runtime changes made meanwhile."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    switch, _ = await setup_lights_and_switch(hass)
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch._sun_light_settings.min_color_temp == 2500
+    assert switch._sun_light_settings.sleep_brightness == 1
+
+    expected_until = (dt_util.utcnow() + datetime.timedelta(hours=1)).isoformat()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 35,
+            CONF_MAX_COLOR_TEMP: 2800,
+            CONF_DURATION: {"hours": 1},
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # Another automation modifies different fields without a duration.
+    freezer.tick(datetime.timedelta(minutes=20))
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MIN_COLOR_TEMP: 2200,
+            CONF_SLEEP_BRIGHTNESS: 15,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == expected_until
+
+    freezer.tick(datetime.timedelta(minutes=40))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch._sun_light_settings.min_color_temp == 2200
+    assert switch._sun_light_settings.sleep_brightness == 15
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+
+async def test_change_switch_settings_duration_restarts_timer_and_preserves_baseline(
+    hass,
+    freezer,
+):
+    """Repeated calls with duration restart the timer and keep original baselines."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    switch, _ = await setup_lights_and_switch(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # 15 minutes later, tighten max_brightness and add max_color_temp for another 30 min.
+    freezer.tick(datetime.timedelta(minutes=15))
+    restarted_until = (dt_util.utcnow() + datetime.timedelta(minutes=30)).isoformat()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 20,
+            CONF_MAX_COLOR_TEMP: 2700,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert (
+        switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == restarted_until
+    )
+
+    # Passing the original 30-minute deadline must not revert anything.
+    freezer.tick(datetime.timedelta(minutes=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 20
+    assert switch._sun_light_settings.max_color_temp == 2700
+    assert (
+        switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == restarted_until
+    )
+
+    # Calling with only duration extends the active override timer.
+    freezer.tick(datetime.timedelta(minutes=10))
+    extended_until = (dt_util.utcnow() + datetime.timedelta(minutes=20)).isoformat()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_DURATION: "00:20:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == extended_until
+
+    # Previous restarted deadline does not revert either.
+    freezer.tick(datetime.timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 20
+    assert switch._sun_light_settings.max_color_temp == 2700
+
+    # At the extended deadline, both fields revert to their pre-override baselines.
+    freezer.tick(datetime.timedelta(minutes=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+
+async def test_change_switch_settings_duration_permanent_updates_and_use_defaults(
+    hass,
+    freezer,
+):
+    """Permanent updates drop overwritten fields; use_defaults resets or snapshots cleanly."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    switch, _ = await setup_lights_and_switch(hass)
+
+    # 1. Partial permanent override removes only that field from the pending revert.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_MAX_COLOR_TEMP: 2700,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 75,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is not None
+
+    freezer.tick(datetime.timedelta(minutes=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 75
+    assert switch._sun_light_settings.max_color_temp == 5500
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+    # 2. Permanently updating all overridden fields cancels the timer immediately.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 30,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 80,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    freezer.tick(datetime.timedelta(minutes=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 80
+
+    # 3. Permanent use_defaults="configuration" cancels an active timed override.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 45,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_USE_DEFAULTS: "configuration",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+    # 4. Timed use_defaults="configuration" snapshots settings reset by use_defaults too.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MIN_COLOR_TEMP: 2200,
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_USE_DEFAULTS: "configuration",
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_DURATION: "00:10:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.min_color_temp == 2500
+    assert switch._sun_light_settings.max_brightness == 40
+
+    freezer.tick(datetime.timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.min_color_temp == 2200
+    assert switch._sun_light_settings.max_brightness == 100
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+
+@pytest.mark.parametrize(
+    "bad_duration",
+    [0, "00:00:00", {"seconds": 0}, -10, {"minutes": -5}],
+)
+async def test_change_switch_settings_duration_rejects_non_positive(
+    hass,
+    bad_duration,
+):
+    """Non-positive duration values fail schema validation."""
+    _, switch = await setup_switch(hass, {})
+    with pytest.raises(voluptuous.error.MultipleInvalid):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CHANGE_SWITCH_SETTINGS,
+            {
+                ATTR_ENTITY_ID: switch.entity_id,
+                CONF_MAX_BRIGHTNESS: 50,
+                CONF_DURATION: bad_duration,
+            },
+            blocking=True,
+        )
+    assert switch._sun_light_settings.max_brightness == DEFAULT_MAX_BRIGHTNESS
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+
+
+async def test_change_switch_settings_duration_noop_without_fields(hass):
+    """Calling with duration alone when no override is active does not start a timer."""
+    _, switch = await setup_switch(hass, {})
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_DURATION: "00:10:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    assert switch._cancel_settings_override is None
+
+
+async def test_change_switch_settings_duration_while_switch_off(hass, freezer):
+    """Timed overrides update state and revert even while the main switch is off."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    switch, (light, _, _) = await setup_lights_and_switch(hass)
+    await switch.async_turn_off()
+    await hass.async_block_till_done()
+
+    turn_on_calls = []
+
+    @callback
+    def _record_call(event: Event) -> None:
+        if (
+            event.data.get("domain") == LIGHT_DOMAIN
+            and event.data.get("service") == SERVICE_TURN_ON
+            and light.entity_id in str(event.data.get(ATTR_SERVICE_DATA, {}))
+        ):
+            turn_on_calls.append(event)
+
+    unsub = hass.bus.async_listen(EVENT_CALL_SERVICE, _record_call)
+    try:
+        expected_until = (dt_util.utcnow() + datetime.timedelta(minutes=10)).isoformat()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CHANGE_SWITCH_SETTINGS,
+            {
+                ATTR_ENTITY_ID: switch.entity_id,
+                CONF_MAX_BRIGHTNESS: 40,
+                CONF_DURATION: "00:10:00",
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert switch._sun_light_settings.max_brightness == 40
+        state = hass.states.get(switch.entity_id)
+        assert state is not None
+        assert state.attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] == expected_until
+
+        freezer.tick(datetime.timedelta(minutes=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    finally:
+        unsub()
+
+    assert switch._sun_light_settings.max_brightness == 100
+    state = hass.states.get(switch.entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is None
+    assert turn_on_calls == []
+
+
+async def test_change_switch_settings_duration_cancelled_on_unload(hass, freezer):
+    """Unloading the integration cancels any pending timed override cleanly."""
+    freezer.move_to(datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC))
+    config_entry, switch = await setup_switch(hass, {})
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_DURATION: "00:30:00",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._cancel_settings_override is not None
+    assert switch.extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] is not None
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert switch._cancel_settings_override is None
+    assert switch._settings_override_until is None
+    assert switch._settings_override_previous == {}
+
+    with patch.object(switch, "_set_changeable_settings") as set_settings:
+        freezer.tick(datetime.timedelta(minutes=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    set_settings.assert_not_called()
 
 
 async def test_cancellable_service_calls_task(hass):

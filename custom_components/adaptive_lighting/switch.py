@@ -84,6 +84,7 @@ from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.event import (
     EventStateChangedData,
     async_call_later,
+    async_track_point_in_utc_time,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -123,6 +124,7 @@ from .const import (
     ATTR_ADAPT_BRIGHTNESS,
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    ATTR_SETTINGS_OVERRIDE_UNTIL,
     CONF_ADAPT_DELAY,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
@@ -135,6 +137,7 @@ from .const import (
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
+    CONF_DURATION,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
     CONF_INITIAL_TRANSITION,
@@ -448,6 +451,7 @@ async def handle_change_switch_settings(
         return
     data = service_call.data
     which = data.get(CONF_USE_DEFAULTS, "current")
+    duration: timedelta | None = data.get(CONF_DURATION)
     if which == "current":  # use whatever we're already using.
         defaults = switch._current_settings  # pylint: disable=protected-access
     elif which == "factory":  # use actual defaults listed in the documentation
@@ -458,11 +462,21 @@ async def handle_change_switch_settings(
     else:
         defaults = None
 
+    previous_settings = deepcopy(switch._current_settings)
+    explicit_keys = {key for key in data if key in previous_settings}
+
     # Copy the defaults before updating settings.
     switch._set_changeable_settings(data=data, defaults=deepcopy(defaults))
     switch._expand_light_groups()
     if switch.is_on:
         switch._update_time_interval_listener()
+
+    switch._update_settings_override_tracking(
+        previous_settings=previous_settings,
+        explicit_keys=explicit_keys,
+        which=which,
+        duration=duration,
+    )
 
     _LOGGER.debug(
         "Called 'adaptive_lighting.change_switch_settings' service with '%s'",
@@ -477,6 +491,8 @@ async def handle_change_switch_settings(
             transition=switch.initial_transition,
             force=True,
         )
+    elif switch.entity_id is not None:
+        switch.async_write_ha_state()
 
 
 async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -> None:
@@ -652,7 +668,7 @@ def validate(
         changed_settings = {
             key: value
             for key, value in service_data.items()
-            if key not in (CONF_USE_DEFAULTS, ATTR_ENTITY_ID)
+            if key not in (CONF_USE_DEFAULTS, CONF_DURATION, ATTR_ENTITY_ID)
         }
         data.update(changed_settings)
     data = {key: replace_none_str(value) for key, value in data.items()}
@@ -1072,6 +1088,10 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         # Set and unset tracker in async_turn_on and async_turn_off
         self.remove_listeners: list[CALLBACK_TYPE] = []
         self.remove_interval: CALLBACK_TYPE = lambda: None
+        # Timed settings override state (from change_switch_settings with duration)
+        self._settings_override_previous: dict[str, Any] = {}
+        self._settings_override_until: datetime.datetime | None = None
+        self._cancel_settings_override: CALLBACK_TYPE | None = None
         _LOGGER.debug(
             "%s: Setting up with '%s',"
             " config_entry.data: '%s',"
@@ -1281,6 +1301,97 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         """Remove the listeners upon removing the component."""
         self._removed = True
         self._remove_listeners()
+        self._clear_settings_override()
+
+    def _cancel_settings_override_timer(self) -> None:
+        """Cancel any scheduled settings override revert callback."""
+        if self._cancel_settings_override is not None:
+            self._cancel_settings_override()
+            self._cancel_settings_override = None
+
+    def _clear_settings_override(self) -> None:
+        """Clear any active timed settings override and cancel its timer."""
+        self._cancel_settings_override_timer()
+        self._settings_override_previous.clear()
+        self._settings_override_until = None
+
+    def _schedule_settings_override_revert(self, duration: timedelta) -> None:
+        """Schedule or restart automatic reversion of overridden settings."""
+        self._cancel_settings_override_timer()
+        revert_at = dt_util.utcnow() + duration
+        self._settings_override_until = revert_at
+        self._cancel_settings_override = async_track_point_in_utc_time(
+            self.hass,
+            self._async_revert_settings_override,
+            revert_at,
+        )
+
+    def _update_settings_override_tracking(
+        self,
+        *,
+        previous_settings: dict[str, Any],
+        explicit_keys: set[str],
+        which: str,
+        duration: timedelta | None,
+    ) -> None:
+        """Update the snapshot and revert timer for timed settings overrides."""
+        if duration is not None:
+            if which == "current":
+                affected_keys = explicit_keys
+            else:
+                affected_keys = explicit_keys | {
+                    key
+                    for key, prev_val in previous_settings.items()
+                    if self._current_settings.get(key) != prev_val
+                }
+            for key in affected_keys:
+                self._settings_override_previous.setdefault(
+                    key,
+                    deepcopy(previous_settings[key]),
+                )
+            if self._settings_override_previous:
+                self._schedule_settings_override_revert(duration)
+        elif which != "current":
+            self._clear_settings_override()
+        elif explicit_keys and self._settings_override_previous:
+            for key in explicit_keys:
+                self._settings_override_previous.pop(key, None)
+            if not self._settings_override_previous:
+                self._clear_settings_override()
+
+    async def _async_revert_settings_override(
+        self,
+        _now: datetime.datetime | None = None,
+    ) -> None:
+        """Restore only the settings modified by an expired timed override."""
+        if self._removed:
+            return
+        previous = deepcopy(self._settings_override_previous)
+        self._clear_settings_override()
+        if not previous:
+            return
+        _LOGGER.debug(
+            "%s: Reverting temporary switch settings override for keys %s",
+            self._name,
+            sorted(previous),
+        )
+        self._set_changeable_settings(
+            data=previous,
+            defaults=deepcopy(self._current_settings),
+        )
+        self._expand_light_groups()
+        if self.is_on:
+            self._update_time_interval_listener()
+        self.manager.reset(*self.lights, reset_manual_control=False)
+        if self.is_on:
+            await self._update_attrs_and_maybe_adapt_lights(
+                context=self.create_context("revert"),
+                lights=self.lights,
+                transition=self.initial_transition,
+                force=True,
+            )
+        elif self.entity_id is not None:
+            self.async_write_ha_state()
 
     def _resolve_lights(self, lights: list[str] | None = None) -> list[str]:
         """Apply this profile's group policy, preserving explicit member targets."""
@@ -1385,6 +1496,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         # is not called in `add_to_platform_abort`.
         # See https://github.com/basnijholt/adaptive-lighting/issues/658
         self._remove_listeners()
+        self._clear_settings_override()
         try:
             # HACK: this is a private method in `Entity` which can change
             super()._call_on_remove_callbacks()
@@ -1419,6 +1531,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         # force to "sleep" regardless of the configured `intensity_floor`.
         extra_state_attributes["intensity_floor"] = (
             "sleep" if self._sun_light_settings.intensity_floor_is_sleep else "minimum"
+        )
+        extra_state_attributes[ATTR_SETTINGS_OVERRIDE_UNTIL] = (
+            self._settings_override_until.isoformat()
+            if self._settings_override_until is not None
+            else None
         )
         if not self.is_on:
             for key in self._settings:
