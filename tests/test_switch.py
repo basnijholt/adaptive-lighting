@@ -18,6 +18,7 @@ import voluptuous.error
 from flaky import flaky
 from homeassistant import core
 from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.components.adaptive_lighting import switch as switch_platform
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
@@ -4463,6 +4464,115 @@ async def test_restart_accounts_for_pending_yaml_import(hass, known_group):
         finally:
             release_import.set()
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    "was_enabled",
+    [False, True],
+    ids=["new-opt-in", "existing-opt-in"],
+)
+async def test_restart_uses_yaml_before_delayed_own_import(hass, was_enabled):
+    """An existing YAML profile uses the new config for its first command."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    yaml = {
+        CONF_NAME: DEFAULT_NAME,
+        **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEFAULT_NAME,
+        source=SOURCE_IMPORT,
+        data={
+            **yaml,
+            CONF_RESTORE_MANUAL_CONTROL: was_enabled,
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_restore_cache(hass, [_saved_hold(ENTITY_LIGHT_1)])
+    calls = _track_adaptive_light_calls(hass)
+    release_import = asyncio.Event()
+    init_flow = hass.config_entries.flow.async_init
+
+    async def delayed_import(*args, **kwargs):
+        await release_import.wait()
+        return await init_flow(*args, **kwargs)
+
+    with patch.object(hass.config_entries.flow, "async_init", delayed_import):
+        try:
+            assert await async_setup_component(hass, DOMAIN, {DOMAIN: [yaml]})
+            payloads = [(call[ATTR_ENTITY_ID], call[ATTR_BRIGHTNESS]) for call in calls]
+            assert payloads == [(ENTITY_LIGHT_2, 128)]
+            switch = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+            assert switch.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_1]
+            assert entry.data[CONF_RESTORE_MANUAL_CONTROL] is True
+        finally:
+            release_import.set()
+            await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN] is switch
+    assert len(calls) == 1
+
+
+async def test_restart_accounts_for_a_constructed_sibling_before_entity_add(hass):
+    """New entry data does not conceal a sibling built from an earlier target list."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    assert await async_setup_component(hass, DOMAIN, {})
+    sibling = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_INITIAL_TRANSITION: 0,
+        },
+    )
+    owner = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: DEFAULT_NAME,
+            **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+        },
+    )
+    sibling.add_to_hass(hass)
+    owner.add_to_hass(hass)
+    mock_restore_cache(hass, [_saved_hold(ENTITY_LIGHT_1, ENTITY_LIGHT_2)])
+    calls = _track_adaptive_light_calls(hass)
+    constructed = asyncio.Event()
+    release_sibling = asyncio.Event()
+    setup_platform = switch_platform.async_setup_entry
+
+    async def setup_with_delayed_add(hass, entry, add_entities):
+        if entry is not sibling:
+            await setup_platform(hass, entry, add_entities)
+            return
+        queued_add = Mock()
+        await setup_platform(hass, entry, queued_add)
+        constructed.set()
+        await release_sibling.wait()
+        add_entities(*queued_add.call_args.args, **queued_add.call_args.kwargs)
+
+    with patch.object(switch_platform, "async_setup_entry", setup_with_delayed_add):
+        task = hass.async_create_task(hass.config_entries.async_setup(sibling.entry_id))
+        try:
+            await constructed.wait()
+            stale = hass.data[DOMAIN][sibling.entry_id][SWITCH_DOMAIN]
+            assert stale.entity_id is None
+            hass.config_entries.async_update_entry(
+                sibling,
+                options={CONF_LIGHTS: [ENTITY_LIGHT_3]},
+            )
+            assert await hass.config_entries.async_setup(owner.entry_id)
+            assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+            switch = hass.data[DOMAIN][owner.entry_id][SWITCH_DOMAIN]
+            assert switch.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_2]
+        finally:
+            release_sibling.set()
+            await task
+            await hass.async_block_till_done()
 
 
 async def test_restart_reload_does_not_reseed_cleared_hold(hass):

@@ -1315,26 +1315,24 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     def _startup_sibling_targets(self) -> list[str] | None:
         """Resolve possible overlapping targets, including pending entries and YAML."""
         entry = self._config_entry
-        yaml = self.hass.data[DOMAIN].get("__yaml__", {})
+        data = self.hass.data[DOMAIN]
+        yaml = data.get("__yaml__", {})
         if yaml.get(entry.unique_id, entry.data) != entry.data:
             return None  # An import could still change this profile's setup.
 
-        # Loaded siblings may still be using the old settings during an import.
-        loaded = _loaded_switches(self.hass)
-        registered = self.hass.config_entries.async_entries(DOMAIN)
-        others = chain(
-            (switch._configured_lights for switch in loaded if switch is not self),
-            (
-                _entry_settings(other).get(CONF_LIGHTS, [])
-                for other in registered
-                if other is not entry
-            ),
-            (
-                profile.get(CONF_LIGHTS, [])
-                for name, profile in yaml.items()
-                if name != entry.unique_id
-            ),
-        )
+        others = [
+            profile.get(CONF_LIGHTS, [])
+            for name, profile in yaml.items()
+            if name != entry.unique_id
+        ]
+        for sibling in self.hass.config_entries.async_entries(DOMAIN):
+            if sibling is entry:
+                continue
+            others.append(_entry_settings(sibling).get(CONF_LIGHTS, []))
+            # Even a switch that has not been added yet could use earlier settings.
+            sibling_data = data.get(sibling.entry_id, {})
+            if (switch := sibling_data.get(SWITCH_DOMAIN)) is not None:
+                others.append(switch._configured_lights)
         targets: set[str] = set()
         for lights in others:
             if not _is_light_id_list(lights):

@@ -6,7 +6,7 @@ from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     _DOMAIN_SCHEMA,  # pyright: ignore[reportPrivateUsage]
@@ -58,6 +58,19 @@ def _yaml_schema(saved_intervals: Mapping[str | None, Any]) -> vol.Schema:
 
 
 CONFIG_SCHEMA = _yaml_schema({})
+
+
+@callback
+def async_update_yaml_entry(hass: HomeAssistant, profile: dict[str, Any]) -> bool:
+    """Apply YAML to an existing entry without changing its source or options."""
+    entry = hass.config_entries.async_entry_for_domain_unique_id(
+        DOMAIN,
+        profile[CONF_NAME],
+    )
+    if entry is None:
+        return False
+    hass.config_entries.async_update_entry(entry, data=profile)
+    return True
 
 
 async def async_validate_config(
