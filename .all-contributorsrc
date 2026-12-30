@@ -1885,6 +1885,16 @@
       "contributions": [
         "ideas"
       ]
+    },
+    {
+      "login": "megabitus98",
+      "name": "Nitu Bogdan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/8408927?v=4",
+      "profile": "https://github.com/megabitus98",
+      "contributions": [
+        "code",
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
