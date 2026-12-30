@@ -38,8 +38,6 @@ from homeassistant.util.color import (
     color_xy_to_RGB,
 )
 
-from .const import DEFAULT_BRIGHTNESS_TOLERANCE
-
 _LOGGER = logging.getLogger(__name__)
 
 COLOR_ATTRS = {  # Should ATTR_PROFILE be in here?
@@ -60,6 +58,15 @@ BRIGHTNESS_ATTRS = {
     ATTR_BRIGHTNESS_STEP_PCT,
 }
 
+# Worst-case rounding error when Home Assistant's 0-255 brightness scale
+# round-trips through a device with coarser resolution (e.g., the 0-99 Z-Wave
+# Multilevel Switch scale). A light cannot report back a value more precise than
+# its own scale, so exact equality would never hold for such targets and
+# 'skip_redundant_commands' would keep sending them forever. The tolerance sits
+# far below the manual-control-detection threshold (BRIGHTNESS_CHANGE = 25), so
+# it cannot mask a genuine user change.
+BRIGHTNESS_TOLERANCE = 2
+
 # Home Assistant converts RGB targets to native XY with color_RGB_to_xy, rounded
 # to 3 decimals. The RGB derived from XY can drift by a few units per channel (e.g.,
 # (255, 38, 0) -> xy (0.691, 0.307) -> (255, 42, 3)). This tolerance per xy
@@ -77,6 +84,25 @@ _RGB_TARGET_MODE_PRECEDENCE = (
 )
 
 ServiceData = dict[str, Any]
+
+
+def build_adaptation_service_data(
+    entity_id: str,
+    *,
+    transition: float,
+    supports_transition: bool,
+    brightness_pct: float | None,
+    color_target: ServiceData,
+) -> ServiceData:
+    """Build an unsplit light command; None means no brightness target."""
+    service_data: ServiceData = {ATTR_ENTITY_ID: entity_id}
+    # Do not send a zero transition (#378).
+    if supports_transition and transition > 0:
+        service_data[ATTR_TRANSITION] = transition
+    if brightness_pct is not None:
+        service_data[ATTR_BRIGHTNESS] = round(255 * brightness_pct / 100)
+    service_data.update(color_target)
+    return service_data
 
 
 class LightControlAttributes(IntFlag):
@@ -278,12 +304,7 @@ def _is_xy_color_satisfied(value: Any, attributes: Mapping[str, Any]) -> bool:
     )
 
 
-def _is_attribute_satisfied(
-    key: str,
-    value: Any,
-    attributes: dict[str, Any],
-    brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE,
-) -> bool:
+def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) -> bool:
     """Whether the light's current state already satisfies this target value."""
     if key == ATTR_RGB_COLOR:
         return _is_rgb_color_satisfied(value, attributes)
@@ -293,7 +314,7 @@ def _is_attribute_satisfied(
     if not isinstance(current, (int, float)) or not isinstance(value, (int, float)):
         return key in attributes and value == current
     if key == ATTR_BRIGHTNESS:
-        return abs(value - current) <= brightness_tolerance
+        return abs(value - current) <= BRIGHTNESS_TOLERANCE
     if key == ATTR_COLOR_TEMP_KELVIN and value > 0 and current > 0:
         # Compare in mired space: most integrations quantize color temperature
         # to whole mireds, and the kelvin error of that quantization grows
@@ -311,7 +332,6 @@ def _is_attribute_satisfied(
 def _remove_redundant_attributes(
     service_data: ServiceData,
     state: State,
-    brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE,
 ) -> ServiceData:
     """Filter service data by removing attributes already satisfied by the state.
 
@@ -327,7 +347,7 @@ def _remove_redundant_attributes(
     return {
         k: v
         for k, v in service_data.items()
-        if not _is_attribute_satisfied(k, v, attributes, brightness_tolerance)
+        if not _is_attribute_satisfied(k, v, attributes)
     }
 
 
@@ -346,7 +366,6 @@ async def _create_service_call_data_iterator(
     hass: HomeAssistant,
     service_datas: list[ServiceData],
     filter_by_state: bool,
-    brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -366,7 +385,6 @@ async def _create_service_call_data_iterator(
                 service_data = _remove_redundant_attributes(  # noqa: PLW2901
                     service_data,
                     state=current_entity_state,
-                    brightness_tolerance=brightness_tolerance,
                 )
 
             # Emit service data if it still contains relevant attributes (else try next)
@@ -388,7 +406,6 @@ class AdaptationData:
     max_length: int
     attributes: LightControlAttributes
     initial_sleep: bool = False
-    brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE
 
     async def next_service_call_data(self) -> ServiceData | None:
         """Return data for the next service call, or none if no more data exists."""
@@ -445,7 +462,6 @@ def prepare_adaptation_data(
     filter_by_state: bool,
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
-    brightness_tolerance: int = DEFAULT_BRIGHTNESS_TOLERANCE,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
@@ -486,7 +502,6 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
-        brightness_tolerance,
     )
 
     attributes = _identify_light_control_attributes(service_data)
@@ -499,11 +514,6 @@ def prepare_adaptation_data(
         force=force,
         max_length=len(service_datas),
         attributes=attributes & ~already_applied,
-        # Keep the filter and timer consistent across delayed split commands.
-        # With filtering off, retain the original timer comparison.
-        brightness_tolerance=(
-            brightness_tolerance if filter_by_state else DEFAULT_BRIGHTNESS_TOLERANCE
-        ),
     )
 
 
