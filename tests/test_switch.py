@@ -9321,8 +9321,18 @@ async def test_multi_light_split_cancels_only_member_turned_off(
     assert other_state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
-@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
-async def test_apply_preserves_requested_transition(hass, caplog, cleanup, split):
+@pytest.mark.parametrize(
+    ("split", "transition"),
+    [(False, 2), (True, 2), (True, 0)],
+    ids=["combined", "split", "split-zero"],
+)
+async def test_apply_preserves_requested_transition(
+    hass,
+    caplog,
+    cleanup,
+    split,
+    transition,
+):
     """An apply's own OFF → ON report must not replace its transition."""
     light = ENTITY_LIGHT_3
     switch, _ = await setup_lights_and_switch(
@@ -9355,19 +9365,98 @@ async def test_apply_preserves_requested_transition(hass, caplog, cleanup, split
             ATTR_ENTITY_ID: switch.entity_id,
             CONF_LIGHTS: [light],
             CONF_TURN_ON_LIGHTS: True,
-            CONF_TRANSITION: 2,
+            CONF_TRANSITION: transition,
         },
         blocking=True,
     )
     await hass.async_block_till_done()
 
-    target = {ATTR_ENTITY_ID: light, ATTR_TRANSITION: 1 if split else 2}
+    target = {ATTR_ENTITY_ID: light}
+    if transition:
+        target[ATTR_TRANSITION] = transition / 2 if split else transition
     brightness = {**target, ATTR_BRIGHTNESS: 171}
     color = {**target, ATTR_COLOR_TEMP_KELVIN: 3448}
     assert calls == ([brightness, color] if split else [brightness | color])
     assert switch.manager.last_service_data[light] == brightness | color
     assert hass.states.get(light).state == STATE_ON
     assert "triggered by the adaptive_lighting integration itself" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "turn_on_data",
+    [{ATTR_COLOR_TEMP_KELVIN: 4500}, {ATTR_BRIGHTNESS: 220}, {}],
+    ids=["color", "brightness", "bare"],
+)
+async def test_split_apply_yields_to_newer_turn_on(hass, cleanup, turn_on_data):
+    """Any newer HA turn-on supersedes the pending part of a one-shot apply."""
+    light = ENTITY_LIGHT_3
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 0,
+        },
+    )
+    assert hass.states.is_state(light, STATE_OFF)
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 67,
+            ATTR_COLOR_TEMP_KELVIN: 3448,
+            "force_rgb_color": False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass, ours_only=False)
+    waiting_for_color, resume = asyncio.Event(), asyncio.Event()
+    original_next = AdaptationData.next_service_call_data
+
+    async def next_with_color_barrier(data):
+        payload = await original_next(data)
+        if (
+            payload
+            and ATTR_COLOR_TEMP_KELVIN in payload
+            and is_our_context(data.context, SERVICE_APPLY)
+        ):
+            waiting_for_color.set()
+            await resume.wait()
+        return payload
+
+    with patch.object(
+        AdaptationData,
+        "next_service_call_data",
+        new=next_with_color_barrier,
+    ):
+        applying = asyncio.create_task(
+            hass.services.async_call(
+                DOMAIN,
+                SERVICE_APPLY,
+                {
+                    ATTR_ENTITY_ID: switch.entity_id,
+                    CONF_LIGHTS: [light],
+                    CONF_TURN_ON_LIGHTS: True,
+                    CONF_TRANSITION: 0,
+                },
+                blocking=True,
+            ),
+        )
+        try:
+            await asyncio.wait_for(waiting_for_color.wait(), timeout=1)
+            await hass.async_block_till_done()
+            assert hass.states.is_state(light, STATE_ON)
+            await _call_light(hass, SERVICE_TURN_ON, light, **turn_on_data)
+            await hass.async_block_till_done()
+        finally:
+            resume.set()
+            await applying
+    await hass.async_block_till_done()
+
+    brightness = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 171}
+    assert calls == [brightness, {ATTR_ENTITY_ID: light, **turn_on_data}]
+    assert switch.manager.last_service_data[light] == brightness
+    if (kelvin := turn_on_data.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+        assert hass.states.get(light).attributes[ATTR_COLOR_TEMP_KELVIN] == kelvin
 
 
 @pytest.mark.parametrize(

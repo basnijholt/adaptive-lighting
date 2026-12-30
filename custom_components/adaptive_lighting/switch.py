@@ -1838,6 +1838,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 )
                 return
 
+            # A newer turn-on supersedes the remaining steps of a one-shot apply.
+            if not is_first_call and is_our_context(data.context, SERVICE_APPLY):
+                turn_on = self.manager.turn_on_event.get(data.entity_id)
+                if turn_on is None or turn_on.context.id != data.context.id:
+                    return
+
             _LOGGER.debug(
                 "%s: Scheduling 'light.turn_on' with the following 'service_data': %s"
                 " with context.id='%s'",
