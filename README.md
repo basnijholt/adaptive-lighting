@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-208-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-209-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -1396,6 +1396,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/tshow"><img src="https://avatars.githubusercontent.com/u/6439829?v=4&size=100" width="100px" height="100px" alt="tshow"/><br /><sub><b>tshow</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=tshow" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://monlex13.github.io/repofilm/"><img src="https://avatars.githubusercontent.com/u/136154954?v=4&size=100" width="100px" height="100px" alt="Monlex"/><br /><sub><b>Monlex</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=monlex13" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://arcnode.com.au"><img src="https://avatars.githubusercontent.com/u/72330925?v=4&size=100" width="100px" height="100px" alt="Oliver Maller"/><br /><sub><b>Oliver Maller</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=olliemaller" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/rolbr"><img src="https://avatars.githubusercontent.com/u/5709376?v=4&size=100" width="100px" height="100px" alt="Rolf Brocke"/><br /><sub><b>Rolf Brocke</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=rolbr" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>
