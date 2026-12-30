@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import homeassistant.util.dt as dt_util
 import ulid_transform
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
@@ -42,7 +43,7 @@ from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -77,7 +78,7 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import entity_platform, entity_registry, service
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_component import async_update_entity
@@ -123,6 +124,7 @@ from .const import (
     ATTR_ADAPT_BRIGHTNESS,
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    CHANGEABLE_SETTINGS_VALIDATORS,
     CONF_ADAPT_DELAY,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
@@ -300,6 +302,17 @@ def is_our_context(context: Context | None, which: str | None = None) -> bool:
     return is_our_context_id(context.id, which)
 
 
+def _ready_switch_id(switch: AdaptiveSwitch) -> str | None:
+    if (
+        switch.entity_id is not None
+        and switch.hass is not None
+        and switch.enabled
+        and not switch._removed
+    ):
+        return switch.entity_id
+    return None
+
+
 def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
     data = hass.data.get(DOMAIN, {})
     for config in hass.config_entries.async_entries(DOMAIN):
@@ -307,10 +320,7 @@ def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
         if (
             isinstance(entry, dict)
             and (switch := entry.get(SWITCH_DOMAIN)) is not None
-            and switch.entity_id is not None
-            and switch.hass is not None
-            and switch.enabled
-            and not switch._removed
+            and _ready_switch_id(switch) is not None
         ):
             yield switch
 
@@ -477,6 +487,42 @@ async def handle_change_switch_settings(
             transition=switch.initial_transition,
             force=True,
         )
+
+
+async def handle_get_configuration_service(
+    hass: HomeAssistant,
+    service_call: ServiceCall,
+) -> dict[str, Any]:
+    """Return the saved runtime-adjustable settings for one loaded profile."""
+    (entity_id,) = service_call.data[ATTR_ENTITY_ID]
+    if not entity_id.startswith(f"{SWITCH_DOMAIN}."):
+        msg = "adaptive-lighting: get_configuration requires an Adaptive Lighting switch entity_id."
+        raise ServiceValidationError(msg)
+
+    context = service_call.context
+    user = None
+    if context.user_id is not None:
+        user = await hass.auth.async_get_user(context.user_id)
+        if user is None:
+            raise UnknownUser(context=context)
+
+    # Resolve after the awaited user lookup so we cannot read a departing profile.
+    (switch,) = _switches_from_service_call(hass, service_call)
+    if (
+        switch._config_entry.state is not ConfigEntryState.LOADED
+        or (main_entity_id := _ready_switch_id(switch)) is None
+    ):
+        msg = f"adaptive-lighting: Adaptive Lighting switch for entity '{entity_id}' is not loaded."
+        raise ServiceValidationError(msg)
+    if user is not None:
+        for target in {entity_id, main_entity_id}:
+            if not user.permissions.check_entity(target, POLICY_READ):
+                raise Unauthorized(
+                    context=context,
+                    entity_id=target,
+                    permission=POLICY_READ,
+                )
+    return {"entity_id": main_entity_id, "settings": switch.saved_settings()}
 
 
 async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -> None:
@@ -1082,6 +1128,21 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             config_entry.options,
             data,
         )
+
+    def saved_settings(self) -> dict[str, Any]:
+        """Export the saved settings that change_switch_settings can override."""
+        settings = deepcopy(
+            {key: self._config_backup[key] for key in CHANGEABLE_SETTINGS_VALIDATORS},
+        )
+        for key, value in settings.items():
+            if isinstance(value, timedelta) and not value.microseconds:
+                # The setter accepts whole seconds as ints, not floats.
+                settings[key] = value // timedelta(seconds=1)
+            elif value is not None and key in EXTRA_VALIDATION:
+                settings[key] = EXTRA_VALIDATION[key][1](value)
+            elif isinstance(value, tuple):
+                settings[key] = list(value)
+        return settings
 
     def _set_changeable_settings(
         self,

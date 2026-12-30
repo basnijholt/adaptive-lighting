@@ -377,6 +377,7 @@ DOCS[ATTR_ADAPT_COLOR] = "Whether to adapt the color on supporting lights. 🌈"
 ATTR_ADAPT_BRIGHTNESS = "adapt_brightness"
 DOCS[ATTR_ADAPT_BRIGHTNESS] = "Whether to adapt the brightness of the light. 🌞"
 
+SERVICE_GET_CONFIGURATION = "get_configuration"
 SERVICE_SET_MANUAL_CONTROL = "set_manual_control"
 CONF_MANUAL_CONTROL = "manual_control"
 DOCS[CONF_MANUAL_CONTROL] = "Whether to manually control the lights. 🔒"
@@ -633,6 +634,14 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
 ]
 
 
+# The documented profile options that can be modified after setup.
+CHANGEABLE_SETTINGS_VALIDATORS = {
+    key: validator
+    for key, _, validator in VALIDATION_TUPLES
+    if key not in (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS)
+}
+
+
 def timedelta_as_int(value: timedelta) -> float:
     """Convert a `datetime.timedelta` object to an integer.
 
@@ -721,12 +730,17 @@ def change_switch_settings_schema() -> dict[vol.Marker, Any]:
     args: dict[vol.Marker, Any] = {
         vol.Optional(CONF_USE_DEFAULTS, default="current"): cv.string,
     }
-    # Modifying these after init isn't possible
-    skip = (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS)
-    for k, _, valid in VALIDATION_TUPLES:
-        if k not in skip:
-            args[vol.Optional(k)] = valid
+    args.update(
+        (vol.Optional(key), validator)
+        for key, validator in CHANGEABLE_SETTINGS_VALIDATORS.items()
+    )
     return args
+
+
+# Require a scalar ID before adapting it to the shared service resolver's list input.
+GET_CONFIGURATION_SCHEMA = vol.Schema(
+    {vol.Required(CONF_ENTITY_ID): vol.All(cv.entity_id, cv.ensure_list)},
+)
 
 
 SET_MANUAL_CONTROL_SCHEMA = vol.Schema(
