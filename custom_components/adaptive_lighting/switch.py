@@ -249,6 +249,9 @@ BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
+# Only skipped-color baselines carry this metadata, not commands or manual state.
+_SKIPPED_COLOR_MODE = "_skipped_color_mode"
+
 # Extra seconds the transition timer lasts when an adaptation is sent, because
 # lights can report the new state later than the transition itself takes, see
 # #1655 (a Hue light took up to ~1.4 s to report a 1 s transition).
@@ -910,6 +913,11 @@ def _has_color_mode_changed(
     This must be called BEFORE _add_missing_attributes() to detect mode changes
     using the original attributes. See issue #1275.
     """
+    reported_mode = old_attributes.get(_SKIPPED_COLOR_MODE)
+    current_mode = new_attributes.get(ATTR_COLOR_MODE)
+    if reported_mode is not None and current_mode not in (None, ColorMode.UNKNOWN):
+        return reported_mode != current_mode
+
     old_has_color_temp = old_attributes.get(ATTR_COLOR_TEMP_KELVIN) is not None
     old_has_rgb = old_attributes.get(ATTR_RGB_COLOR) is not None
     old_has_xy = old_attributes.get(ATTR_XY_COLOR) is not None
@@ -933,7 +941,7 @@ def _has_color_mode_changed(
         new_mode = "color_temp"
     elif old_mode == "xy" and new_has_xy:
         # HA synthesizes RGB for XY reports, and XY for other color modes.
-        new_mode = new_attributes.get(ATTR_COLOR_MODE) or "xy"
+        new_mode = current_mode or "xy"
     elif new_has_rgb:
         new_mode = "rgb"
     elif new_has_xy:
@@ -1589,8 +1597,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         force: bool = False,
         context: Context | None = None,
         already_applied: LightControlAttributes = LightControlAttributes.NONE,
+        *,
+        caller_axes: LightControlAttributes | None = None,
     ) -> AdaptationData | None:
         """Prepare `AdaptationData` for adapting a light."""
+        # Explicit apply overrides are not ordinary adaptation plans.
+        observe_skips = caller_axes is not None or (
+            adapt_brightness is None and adapt_color is None
+        )
         adaptation_attributes = self.manager.get_adaption_control_attributes(
             self,
             light,
@@ -1676,6 +1690,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            on_satisfied=(
+                partial(self.manager.seed_skipped_baseline, self, context, caller_axes)
+                if self._skip_redundant_commands and observe_skips
+                else None
+            ),
         )
 
     @property
@@ -1770,6 +1789,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         adapt_color: bool | None = None,
         prefer_rgb_color: bool | None = None,
         force: bool = False,
+        *,
+        caller_axes: LightControlAttributes | None = None,
     ) -> None:
         if (lock := self.manager.turn_off_locks.get(light)) and lock.locked():
             _LOGGER.debug("%s: '%s' is locked", self._name, light)
@@ -1783,6 +1804,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             prefer_rgb_color,
             force,
             context,
+            caller_axes=caller_axes,
         )
         if data is None:
             return  # nothing to adapt
@@ -2776,6 +2798,7 @@ class AdaptiveLightingManager:
                     light=eid,
                     context=context,
                     transition=transition,
+                    caller_axes=requested,
                 )
 
         if skipped:
@@ -3019,6 +3042,7 @@ class AdaptiveLightingManager:
                 transition,
                 adapt_color=False if preserve_color else None,
                 context=switch.create_context("adapt_lights", parent=call.context),
+                caller_axes=caller_axes,
             )
             if adaptation_data is not None and (
                 first_service_data := await adaptation_data.next_service_call_data()
@@ -3075,6 +3099,7 @@ class AdaptiveLightingManager:
                     transition,
                     context=switch.create_context("adapt_lights", parent=call.context),
                     already_applied=already_applied,
+                    caller_axes=caller_axes,
                 )
                 if adaptation_data is None or not adaptation_data.max_length:
                     continue
@@ -3113,6 +3138,7 @@ class AdaptiveLightingManager:
             if state is not None and state.state == STATE_ON:
                 self.state_before_color_command[light] = state
             # Replace the color target but retain brightness for split commands.
+            baseline.pop(_SKIPPED_COLOR_MODE, None)
             for key in COLOR_ATTRS:
                 baseline.pop(key, None)
         baseline.update(service_data)
@@ -3393,6 +3419,52 @@ class AdaptiveLightingManager:
             return LightControlAttributes.NONE
         return enabled & ~relevant_manual
 
+    def seed_skipped_baseline(
+        self,
+        switch: AdaptiveSwitch,
+        context: Context,
+        caller_axes: LightControlAttributes | None,
+        state: State,
+        satisfied: LightControlAttributes,
+    ) -> None:
+        """Seed missing comparison axes from a report, not an unsent target."""
+        light = state.entity_id
+        if (
+            switch._removed
+            or self.hass.is_stopping
+            # Keep the proactive safeguard when caller axes are unknown.
+            or (caller_axes is None and self.is_proactively_adapting(context.id, light))
+            or self.turn_off_in_progress(light)
+        ):
+            return
+
+        baseline = self.last_service_data.get(light, {ATTR_ENTITY_ID: light})
+        missing = (
+            satisfied
+            & ~(caller_axes or LightControlAttributes.NONE)
+            & self.get_adaption_control_attributes(switch, light)
+            & ~get_light_control_attributes(baseline)
+        )
+        keys: set[str] = set()
+        if LightControlAttributes.BRIGHTNESS in missing:
+            keys.add(ATTR_BRIGHTNESS)
+        if LightControlAttributes.COLOR in missing:
+            # Keep native XY without synthetic RGB masking mode and XY comparisons.
+            if state.attributes.get(ATTR_COLOR_MODE) == ColorMode.XY:
+                keys.add(ATTR_XY_COLOR)
+            else:
+                keys.update(COLOR_ATTRS)
+        reported = {
+            key: value
+            for key in keys
+            if (value := state.attributes.get(key)) is not None
+        }
+        if reported:
+            mode = state.attributes.get(ATTR_COLOR_MODE)
+            if reported.keys() & COLOR_ATTRS and mode not in (None, ColorMode.UNKNOWN):
+                reported[_SKIPPED_COLOR_MODE] = mode
+            self.last_service_data[light] = baseline | reported
+
     def rebase_adaptation_baseline(
         self,
         switch: AdaptiveSwitch,
@@ -3420,6 +3492,8 @@ class AdaptiveLightingManager:
                     self.update_manual_control_state(light, state, axis)
 
             if (baseline := self.last_service_data.get(light)) is not None:
+                if axis == LightControlAttributes.COLOR:
+                    baseline.pop(_SKIPPED_COLOR_MODE, None)
                 for key in keys:
                     baseline.pop(key, None)
                     if (
