@@ -525,14 +525,15 @@ The action works when the switch is off or `include_config_in_attributes` is dis
 Durations are returned in seconds, and unset clock times are returned as `null`.
 
 Pass only the settings you want to restore to [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings) with `use_defaults: current` to keep other runtime overrides.
+Fractional offsets and ramp durations from YAML are preserved in the response, but `change_switch_settings` accepts only whole seconds for those fields.
 To clear a clock time with that action, pass the string `"None"` rather than `null`.
 
 <details markdown="1">
-<summary>Restore only the saved minimum brightness.</summary>
+<summary>Restore selected settings without resetting other overrides.</summary>
 
 ```yaml
 script:
-  restore_living_room_min_brightness:
+  restore_living_room_settings:
     sequence:
       - action: adaptive_lighting.get_configuration
         data:
@@ -544,6 +545,7 @@ script:
         data:
           use_defaults: current
           min_brightness: "{{ saved.settings.min_brightness }}"
+          sunrise_offset: "{{ saved.settings.sunrise_offset }}"
 ```
 
 </details>

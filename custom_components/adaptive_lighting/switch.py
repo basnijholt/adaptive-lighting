@@ -192,7 +192,6 @@ from .const import (
     TakeOverControlMode,
     change_switch_settings_schema,
     replace_none_str,
-    timedelta_as_int,
     validate_interval,
 )
 from .hass_utils import (
@@ -303,23 +302,25 @@ def is_our_context(context: Context | None, which: str | None = None) -> bool:
     return is_our_context_id(context.id, which)
 
 
-def _loaded_switches(
-    hass: HomeAssistant,
-    *,
-    require_loaded_entry: bool = False,
-) -> Iterable[AdaptiveSwitch]:
+def _ready_switch_id(switch: AdaptiveSwitch) -> str | None:
+    if (
+        switch.entity_id is not None
+        and switch.hass is not None
+        and switch.enabled
+        and not switch._removed
+    ):
+        return switch.entity_id
+    return None
+
+
+def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
     data = hass.data.get(DOMAIN, {})
     for config in hass.config_entries.async_entries(DOMAIN):
-        if require_loaded_entry and config.state is not ConfigEntryState.LOADED:
-            continue
         entry = data.get(config.entry_id)
         if (
             isinstance(entry, dict)
             and (switch := entry.get(SWITCH_DOMAIN)) is not None
-            and switch.entity_id is not None
-            and switch.hass is not None
-            and switch.enabled
-            and not switch._removed
+            and _ready_switch_id(switch) is not None
         ):
             yield switch
 
@@ -507,11 +508,12 @@ async def handle_get_configuration_service(
 
     # Resolve after the awaited user lookup so we cannot read a departing profile.
     (switch,) = _switches_from_service_call(hass, service_call)
-    if switch not in _loaded_switches(hass, require_loaded_entry=True):
+    if (
+        switch._config_entry.state is not ConfigEntryState.LOADED
+        or (main_entity_id := _ready_switch_id(switch)) is None
+    ):
         msg = f"adaptive-lighting: Adaptive Lighting switch for entity '{entity_id}' is not loaded."
         raise ServiceValidationError(msg)
-    main_entity_id = switch.entity_id
-    assert main_entity_id is not None  # Only registered entities are yielded above.
     if user is not None:
         for target in {entity_id, main_entity_id}:
             if not user.permissions.check_entity(target, POLICY_READ):
@@ -709,25 +711,6 @@ def validate(
         else:
             data[key] = validate_value(value)  # Fix the types of the inputs
     return data
-
-
-def _serialize_settings(
-    settings: dict[str, Any],
-    *,
-    json_safe: bool = False,
-) -> dict[str, Any]:
-    """Copy settings for export, retaining legacy attribute types unless requested."""
-    result = deepcopy(settings)
-    for key, value in result.items():
-        if json_safe and value is not None and key in EXTRA_VALIDATION:
-            result[key] = EXTRA_VALIDATION[key][1](value)
-        elif isinstance(value, timedelta):
-            result[key] = timedelta_as_int(value)
-        elif isinstance(value, datetime.date | datetime.datetime):
-            result[key] = value.isoformat()
-        elif json_safe and isinstance(value, tuple):
-            result[key] = list(value)
-    return result
 
 
 def _is_state_event(
@@ -1148,10 +1131,18 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     def saved_settings(self) -> dict[str, Any]:
         """Export the saved settings that change_switch_settings can override."""
-        return _serialize_settings(
+        settings = deepcopy(
             {key: self._config_backup[key] for key in CHANGEABLE_SETTINGS_VALIDATORS},
-            json_safe=True,
         )
+        for key, value in settings.items():
+            if isinstance(value, timedelta) and not value.microseconds:
+                # The setter accepts whole seconds as ints, not floats.
+                settings[key] = value // timedelta(seconds=1)
+            elif value is not None and key in EXTRA_VALIDATION:
+                settings[key] = EXTRA_VALIDATION[key][1](value)
+            elif isinstance(value, tuple):
+                settings[key] = list(value)
+        return settings
 
     def _set_changeable_settings(
         self,
@@ -1170,9 +1161,15 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
         self._include_config_in_attributes = data[CONF_INCLUDE_CONFIG_IN_ATTRIBUTES]
-        self._config = (
-            _serialize_settings(data) if self._include_config_in_attributes else {}
-        )
+        self._config: dict[str, Any] = {}
+        if self._include_config_in_attributes:
+            attrdata = deepcopy(data)
+            for k, v in attrdata.items():
+                if isinstance(v, datetime.date | datetime.datetime):
+                    attrdata[k] = v.isoformat()
+                elif isinstance(v, datetime.timedelta):
+                    attrdata[k] = v.total_seconds()
+            self._config.update(attrdata)
 
         self.initial_transition = data[CONF_INITIAL_TRANSITION]
         self._sleep_transition = data[CONF_SLEEP_TRANSITION]

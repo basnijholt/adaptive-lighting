@@ -31,6 +31,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SLEEP_BRIGHTNESS,
     CONF_SLEEP_COLOR_TEMP,
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
+    CONF_SUNRISE_OFFSET,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     CONF_TAKE_OVER_CONTROL_MODE,
@@ -913,11 +914,13 @@ async def test_daylight_blueprint_custom_inputs(
 
 
 async def test_get_configuration_selective_restore_script(hass: HomeAssistant) -> None:
-    """The published script restores one saved setting and preserves other overrides."""
-    (script_config,) = _yaml_documents("Restore only the saved minimum brightness.")
+    """Restore a brightness and a signed offset while preserving another override."""
+    (script_config,) = _yaml_documents(
+        "Restore selected settings without resetting other overrides.",
+    )
     _, switch = await setup_switch(
         hass,
-        {CONF_NAME: "Living Room", CONF_MIN_BRIGHTNESS: 12, CONF_MAX_BRIGHTNESS: 85},
+        {CONF_NAME: "Living Room", CONF_MIN_BRIGHTNESS: 12, CONF_SUNRISE_OFFSET: -30},
     )
     await hass.services.async_call(
         DOMAIN,
@@ -926,18 +929,20 @@ async def test_get_configuration_selective_restore_script(hass: HomeAssistant) -
             ATTR_ENTITY_ID: switch.entity_id,
             CONF_MIN_BRIGHTNESS: 30,
             CONF_MAX_BRIGHTNESS: 65,
+            CONF_SUNRISE_OFFSET: 60,
         },
         blocking=True,
     )
     await _setup_script(hass, script_config)
     await hass.services.async_call(
         script.DOMAIN,
-        "restore_living_room_min_brightness",
+        "restore_living_room_settings",
         blocking=True,
     )
     await hass.async_block_till_done()
     assert switch._sun_light_settings.min_brightness == 12
     assert switch._sun_light_settings.max_brightness == 65
+    assert switch._sun_light_settings.sunrise_offset == timedelta(seconds=-30)
 
 
 async def test_hue_script_applies_current_values_to_fresh_profile_targets(
