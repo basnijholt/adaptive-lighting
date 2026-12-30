@@ -86,6 +86,25 @@ _RGB_TARGET_MODE_PRECEDENCE = (
 ServiceData = dict[str, Any]
 
 
+def build_adaptation_service_data(
+    entity_id: str,
+    *,
+    transition: float,
+    supports_transition: bool,
+    brightness_pct: float | None,
+    color_target: ServiceData,
+) -> ServiceData:
+    """Build an unsplit light command; None means no brightness target."""
+    service_data: ServiceData = {ATTR_ENTITY_ID: entity_id}
+    # Do not send a zero transition (#378).
+    if supports_transition and transition > 0:
+        service_data[ATTR_TRANSITION] = transition
+    if brightness_pct is not None:
+        service_data[ATTR_BRIGHTNESS] = round(255 * brightness_pct / 100)
+    service_data.update(color_target)
+    return service_data
+
+
 class LightControlAttributes(IntFlag):
     """Attributes of lights that the adaptation engine can control."""
 

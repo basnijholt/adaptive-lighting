@@ -14,11 +14,7 @@ with open(services_filename) as f:  # noqa: PTH123
     services = yaml.safe_load(f)
 
 for service_name, dct in services.items():
-    _docs = {
-        "set_manual_control": const.DOCS_MANUAL_CONTROL,
-        "apply": const.DOCS_APPLY,
-        "get_configuration": const.DOCS_GET_CONFIGURATION,
-    }
+    _docs = {"set_manual_control": const.DOCS_MANUAL_CONTROL, "apply": const.DOCS_APPLY}
     alternative_docs = _docs.get(service_name, const.DOCS)
     for field_name, field in dct["fields"].items():
         description = alternative_docs.get(field_name, const.DOCS[field_name])
