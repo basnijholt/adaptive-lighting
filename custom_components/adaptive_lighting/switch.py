@@ -1838,10 +1838,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 )
                 return
 
-            # A newer turn-on supersedes the remaining steps of a one-shot apply.
+            # Shutdown and newer turn-ons supersede a pending one-shot apply.
             if not is_first_call and is_our_context(data.context, SERVICE_APPLY):
                 turn_on = self.manager.turn_on_event.get(data.entity_id)
-                if turn_on is None or turn_on.context.id != data.context.id:
+                if (
+                    self.manager._stopping
+                    or turn_on is None
+                    or turn_on.context.id != data.context.id
+                ):
                     return
 
             _LOGGER.debug(
@@ -2099,7 +2103,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         current = self.hass.states.get(entity_id)
         recovered = event.data["new_state"]
         return (
-            not self.manager._recovery_stopping
+            not self.manager._stopping
             and self.hass.state is CoreState.running
             and not self._removed
             and self.is_on
@@ -2397,7 +2401,7 @@ class AdaptiveLightingManager:
         self.adaptation_tasks: set[asyncio.Task[None]] = set()
 
         self._recovery_tasks: set[asyncio.Task[None]] = set()
-        self._recovery_stopping = False
+        self._stopping = False
 
         # Setup listeners and its callbacks to remove them later
         self.listener_removers = [
@@ -2456,9 +2460,9 @@ class AdaptiveLightingManager:
 
     @callback
     def _stop_recovery(self, _event: Event[NoEventData] | None = None) -> None:
-        if self._recovery_stopping:
+        if self._stopping:
             return
-        self._recovery_stopping = True
+        self._stopping = True
         for task in self._recovery_tasks:
             task.cancel()
 
@@ -3851,7 +3855,7 @@ class AdaptiveLightingManager:
         event: Event[EventStateChangedData],
     ) -> None:
         if (
-            self._recovery_stopping
+            self._stopping
             or self.hass.state is not CoreState.running
             or self.is_proactively_adapting(event.context.id, entity_id)
         ):

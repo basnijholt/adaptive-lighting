@@ -9382,14 +9382,36 @@ async def test_apply_preserves_requested_transition(
     assert "triggered by the adaptive_lighting integration itself" not in caplog.text
 
 
+@contextlib.asynccontextmanager
+async def _pause_shutdown_jobs(hass):
+    """Hold HA in its shutdown jobs, before it reports that it is stopping."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def shutdown_job():
+        entered.set()
+        await release.wait()
+
+    remove_job = hass.async_add_shutdown_job(core.HassJob(shutdown_job))
+    stopping = asyncio.create_task(hass.async_stop())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        assert not hass.is_stopping
+        yield stopping
+    finally:
+        release.set()
+        await stopping
+        remove_job()
+
+
 @pytest.mark.parametrize(
     "turn_on_data",
-    [{ATTR_COLOR_TEMP_KELVIN: 4500}, {ATTR_BRIGHTNESS: 220}, {}],
-    ids=["color", "brightness", "bare"],
+    [{ATTR_COLOR_TEMP_KELVIN: 4500}, {ATTR_BRIGHTNESS: 220}, {}, None],
+    ids=["color", "brightness", "bare", "shutdown"],
 )
-async def test_split_apply_yields_to_newer_turn_on(hass, cleanup, turn_on_data):
-    """Any newer HA turn-on supersedes the pending part of a one-shot apply."""
+async def test_split_apply_yields_to_turn_on_or_shutdown(hass, cleanup, turn_on_data):
+    """Do not send a pending apply step after a newer turn-on or shutdown."""
     light = ENTITY_LIGHT_3
+    brightness = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 171}
     switch, _ = await setup_lights_and_switch(
         hass,
         {
@@ -9445,6 +9467,22 @@ async def test_split_apply_yields_to_newer_turn_on(hass, cleanup, turn_on_data):
             await asyncio.wait_for(waiting_for_color.wait(), timeout=1)
             await hass.async_block_till_done()
             assert hass.states.is_state(light, STATE_ON)
+            if turn_on_data is None:
+                manager = switch.manager
+                assert calls == [brightness]
+                assert manager.last_service_data[light] == brightness
+                assert not manager._stopping
+                async with _pause_shutdown_jobs(hass) as stopping:
+                    resume.set()
+                    assert manager._stopping
+                    await applying
+                    assert not stopping.done()
+                    assert not hass.is_stopping
+                    assert (calls, manager.last_service_data[light]) == (
+                        [brightness],
+                        brightness,
+                    )
+                return
             await _call_light(hass, SERVICE_TURN_ON, light, **turn_on_data)
             await hass.async_block_till_done()
         finally:
@@ -9452,7 +9490,6 @@ async def test_split_apply_yields_to_newer_turn_on(hass, cleanup, turn_on_data):
             await applying
     await hass.async_block_till_done()
 
-    brightness = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 171}
     assert calls == [brightness, {ATTR_ENTITY_ID: light, **turn_on_data}]
     assert switch.manager.last_service_data[light] == brightness
     if (kelvin := turn_on_data.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
@@ -10565,25 +10602,11 @@ async def test_shutdown_cancels_pending_recovery(hass, recovery_delays):
     """Cancel recovery before HA finishes running its shutdown jobs."""
     await _setup_recovery(hass, adapt_delay=RECOVERY_DELAY)
     calls = _track_adaptive_light_calls(hass, ours_only=False)
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def shutdown_job():
-        entered.set()
-        await release.wait()
-
-    remove_job = hass.async_add_shutdown_job(core.HassJob(shutdown_job))
     with patch(UPDATE_ENTITY) as refresh:
         _report_light_available(hass)
         gate = await asyncio.wait_for(recovery_delays.get(), 1)
-        stopping = asyncio.create_task(hass.async_stop())
-        try:
-            await asyncio.wait_for(entered.wait(), 1)
-            assert not hass.is_stopping
+        async with _pause_shutdown_jobs(hass):
             assert gate.cancelled()
-        finally:
-            release.set()
-            await stopping
-            remove_job()
         refresh.assert_not_awaited()
     assert not calls
 
