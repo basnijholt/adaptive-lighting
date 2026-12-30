@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 import voluptuous as vol
+import yaml
 
 try:
     from probatio import to_field_list
 except ImportError:
     from voluptuous_serialize import convert as to_field_list
+from homeassistant.components.adaptive_lighting import const
 from homeassistant.components.adaptive_lighting.const import (
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
@@ -253,6 +255,16 @@ async def test_options_schema_has_each_setting_once(hass):
             assert translated.get(key, {}).keys() <= options["data"].keys(), catalog
             for name, strings in translated.get("sections", {}).items():
                 assert strings.get(key, {}).keys() <= by_section[name].keys(), catalog
+
+
+def test_change_switch_settings_boolean_selectors():
+    """Only the on/off settings get a toggle in the service UI."""
+    path = Path(const.__file__).with_name("services.yaml")
+    services = yaml.safe_load(path.read_text(encoding="utf-8"))
+    fields = services["change_switch_settings"]["fields"]
+    for key, _, validation in VALIDATION_TUPLES:
+        if key in fields:
+            assert ("boolean" in fields[key]["selector"]) == (validation is bool), key
 
 
 async def test_options_interval_minimum(hass):
