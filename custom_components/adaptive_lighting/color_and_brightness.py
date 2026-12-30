@@ -18,6 +18,7 @@ from homeassistant.util.color import (
     color_RGB_to_xy,
     color_temperature_to_rgb,
     color_xy_to_hs,
+    color_xy_to_RGB,
 )
 
 
@@ -168,7 +169,7 @@ class SunEvents:
 
     def noon_and_midnight(
         self,
-        dt: datetime.datetime,
+        dt: datetime.date,
         sunset: datetime.datetime | None = None,
         sunrise: datetime.datetime | None = None,
     ) -> tuple[datetime.datetime, datetime.datetime]:
@@ -193,10 +194,12 @@ class SunEvents:
         middle = abs(sunset - sunrise) / 2
         if sunset > sunrise:
             noon = sunrise + middle
-            midnight = noon + timedelta(hours=12) * (1 if noon.hour < 12 else -1)
+            next_sunrise = self.sunrise(dt + timedelta(days=1))
+            midnight = sunset + (next_sunrise - sunset) / 2
         else:
             midnight = sunset + middle
-            noon = midnight + timedelta(hours=12) * (1 if midnight.hour < 12 else -1)
+            next_sunset = self.sunset(dt + timedelta(days=1))
+            noon = sunrise + (next_sunset - sunrise) / 2
         return noon, midnight
 
     def sun_events(self, dt: datetime.datetime) -> list[tuple[SunEvent, float]]:
@@ -227,11 +230,10 @@ class SunEvents:
             _LOGGER.error(msg)
             raise ValueError(msg)
 
-    def prev_and_next_events(
+    def _events_and_index(
         self,
         dt: datetime.datetime,
-    ) -> list[tuple[SunEvent, float]]:
-        """Get the previous and next sun event."""
+    ) -> tuple[list[tuple[SunEvent, float]], int]:
         events = [
             event
             for days in [-1, 0, 1]
@@ -239,7 +241,69 @@ class SunEvents:
         ]
         events = sorted(events, key=lambda x: x[1])
         i_now = bisect.bisect([ts for _, ts in events], dt.timestamp())
+        return events, i_now
+
+    def prev_and_next_events(
+        self,
+        dt: datetime.datetime,
+    ) -> list[tuple[SunEvent, float]]:
+        """Get the previous and next sun event."""
+        events, i_now = self._events_and_index(dt)
         return events[i_now - 1 : i_now + 1]
+
+    def horizon_events(
+        self,
+        dt: datetime.datetime,
+    ) -> tuple[tuple[SunEvent, float], tuple[SunEvent, float], float | None] | None:
+        """Return the ramp endpoints and any midnight within the surrounding night."""
+        # Fixed times use local dates, while Astral's event dates can be a day off
+        # from the local date. Include an extra day on both ends.
+        local_date = dt.astimezone(self.timezone).date()
+        dates = [local_date + timedelta(days=offset) for offset in range(-2, 3)]
+        now = dt.timestamp()
+        last_sunset = None
+        for sunrise, sunset in self._daylight_intervals(dates):
+            if now < sunrise:
+                if last_sunset is None:
+                    break
+                midnights = (
+                    self.noon_and_midnight(day)[1].timestamp() for day in dates
+                )
+                midnight = next(
+                    (ts for ts in midnights if last_sunset < ts < sunrise),
+                    None,
+                )
+                return (
+                    (SunEvent.SUNSET, last_sunset),
+                    (SunEvent.SUNRISE, sunrise),
+                    midnight,
+                )
+            if now < sunset:
+                return (SunEvent.SUNRISE, sunrise), (SunEvent.SUNSET, sunset), None
+            last_sunset = sunset
+        return None
+
+    def _daylight_intervals(
+        self,
+        dates: list[datetime.date],
+    ) -> list[tuple[float, float]]:
+        """Merge overlapping adjusted days so internal crossings do not start a ramp."""
+        intervals = []
+        for day in dates:
+            sunrise, sunset = self.sunrise(day), self.sunset(day)
+            if sunset < sunrise:
+                sunset = self.sunset(day + timedelta(days=1))
+            if sunrise < sunset:
+                intervals.append((sunrise.timestamp(), sunset.timestamp()))
+
+        merged: list[tuple[float, float]] = []
+        for start, end in sorted(intervals):
+            if merged and start <= merged[-1][1]:
+                first, last = merged[-1]
+                merged[-1] = first, max(last, end)
+            else:
+                merged.append((start, end))
+        return merged
 
     def sun_position(self, dt: datetime.datetime) -> float:
         """Calculate the position of the sun, between [-1, 1]."""
@@ -295,9 +359,17 @@ class SunLightSettings:
     brightness_mode_time_dark: datetime.timedelta
     brightness_mode_time_light: datetime.timedelta
     brightness_mode: Literal["default", "linear", "tanh"] = "default"
+    color_temp_mode: Literal["default", "linear", "tanh"] = "default"
+    color_temp_mode_time_dark: datetime.timedelta = datetime.timedelta(seconds=900)
+    color_temp_mode_time_light: datetime.timedelta = datetime.timedelta(seconds=3600)
     sunrise_offset: datetime.timedelta = datetime.timedelta()
     sunset_offset: datetime.timedelta = datetime.timedelta()
     timezone: datetime.tzinfo = UTC
+    # 0-100. 100 is the normal adaptive behaviour; 0 is the intensity floor.
+    intensity: float = 100.0
+    # What the dial's 0% end is. See `intensity_floor_is_sleep`.
+    intensity_floor: Literal["sleep", "minimum"] = "sleep"
+    use_xy_for_color_temp: bool = False
 
     @cached_property
     def sun(self) -> SunEvents:
@@ -324,61 +396,83 @@ class SunLightSettings:
         delta_brightness = self.max_brightness - self.min_brightness
         return (delta_brightness * (1 + sun_position)) + self.min_brightness
 
-    def _brightness_pct_tanh(self, dt: datetime.datetime) -> float:
-        event, ts_event = self.sun.closest_event(dt)
-        dark = self.brightness_mode_time_dark.total_seconds()
-        light = self.brightness_mode_time_light.total_seconds()
+    @staticmethod
+    def _sun_event_ramp(
+        event: SunEvent,
+        x: float,
+        mode: Literal["linear", "tanh"],
+        dark: float,
+        light: float,
+        y_min: float,
+        y_max: float,
+    ) -> float:
+        """Evaluate a sunrise or mirrored sunset ramp at `x` seconds from the event."""
         if event == SunEvent.SUNRISE:
-            brightness = scaled_tanh(
-                dt.timestamp() - ts_event,
-                x1=-dark,
-                x2=+light,
-                y1=0.05,  # be at 5% of range at x1
-                y2=0.95,  # be at 95% of range at x2
-                y_min=self.min_brightness,
-                y_max=self.max_brightness,
-            )
+            x1, x2, at_x1, at_x2 = -dark, +light, y_min, y_max
         elif event == SunEvent.SUNSET:
-            brightness = scaled_tanh(
-                dt.timestamp() - ts_event,
-                x1=-light,  # shifted timestamp for the start of sunset
-                x2=+dark,  # shifted timestamp for the end of sunset
-                y1=0.95,  # be at 95% of range at the start of sunset
-                y2=0.05,  # be at 5% of range at the end of sunset
-                y_min=self.min_brightness,
-                y_max=self.max_brightness,
-            )
+            x1, x2, at_x1, at_x2 = -light, +dark, y_max, y_min
         else:
             msg = "Unsupported sun event"
             raise ValueError(msg)
-        return clamp(brightness, self.min_brightness, self.max_brightness)
+        if x2 <= x1:
+            # A nonpositive ramp length means an instant switch at the event.
+            return at_x2 if x >= 0 else at_x1
+        if mode == "linear":
+            value = lerp(x, x1=x1, x2=x2, y1=at_x1, y2=at_x2)
+        else:
+            rising = event == SunEvent.SUNRISE
+            value = scaled_tanh(
+                x,
+                x1=x1,
+                x2=x2,
+                y1=0.05 if rising else 0.95,  # fraction of the range at x1
+                y2=0.95 if rising else 0.05,  # fraction of the range at x2
+                y_min=y_min,
+                y_max=y_max,
+            )
+        return clamp(value, y_min, y_max)
 
-    def _brightness_pct_linear(self, dt: datetime.datetime) -> float:
-        event, ts_event = self.sun.closest_event(dt)
-        # at ts_event - dt_start, brightness == start_brightness
-        # at ts_event + dt_end, brightness == end_brightness
-        dark = self.brightness_mode_time_dark.total_seconds()
-        light = self.brightness_mode_time_light.total_seconds()
-        if event == SunEvent.SUNRISE:
-            brightness = lerp(
-                dt.timestamp() - ts_event,
-                x1=-dark,
-                x2=+light,
-                y1=self.min_brightness,
-                y2=self.max_brightness,
-            )
-        elif event == SunEvent.SUNSET:
-            brightness = lerp(
-                dt.timestamp() - ts_event,
-                x1=-light,
-                x2=+dark,
-                y1=self.max_brightness,
-                y2=self.min_brightness,
-            )
-        else:
-            msg = "Unsupported sun event"
-            raise ValueError(msg)
-        return clamp(brightness, self.min_brightness, self.max_brightness)
+    def _color_ramp_and_night_fraction(
+        self,
+        dt: datetime.datetime,
+    ) -> tuple[float, float | None] | None:
+        """Return the ramp color and its weight in the sleep blend, if found."""
+        assert self.color_temp_mode in ("linear", "tanh")
+        endpoints = self.sun.horizon_events(dt)
+        if endpoints is None:
+            return None
+        dark = self.color_temp_mode_time_dark.total_seconds()
+        light = self.color_temp_mode_time_light.total_seconds()
+        (prev, start), (next_, end), midnight = endpoints
+        now = dt.timestamp()
+        since_prev, until_next = now - start, end - now
+
+        # At the midpoint the two ramps meet, even if solar noon or midnight
+        # is off-center and the day or night is too short for a plateau.
+        event, x = (
+            (prev, since_prev) if since_prev <= until_next else (next_, -until_next)
+        )
+        fraction = None
+        if (
+            self.adapt_until_sleep
+            and midnight is not None
+            and min(midnight - start, end - midnight, since_prev, until_next) > dark
+        ):
+            span = (midnight - start if now < midnight else end - midnight) - dark
+            fraction = (abs(now - midnight) / span) ** 2
+            # Blend from a fixed ramp endpoint; do not keep following the tanh tail.
+            event, x = SunEvent.SUNSET, dark
+
+        base_ct = self._sun_event_ramp(
+            event,
+            x,
+            self.color_temp_mode,
+            dark,
+            light,
+            self.min_color_temp,
+            self.max_color_temp,
+        )
+        return base_ct, fraction
 
     def brightness_pct(self, dt: datetime.datetime, is_sleep: bool) -> float | None:
         """Calculate the brightness in %."""
@@ -387,14 +481,21 @@ class SunLightSettings:
         assert self.brightness_mode in ("default", "linear", "tanh")
         if self.brightness_mode == "default":
             return self._brightness_pct_default(dt)
-        if self.brightness_mode == "linear":
-            return self._brightness_pct_linear(dt)
-        if self.brightness_mode == "tanh":
-            return self._brightness_pct_tanh(dt)
+        if self.brightness_mode in ("linear", "tanh"):
+            event, ts_event = self.sun.closest_event(dt)
+            return self._sun_event_ramp(
+                event,
+                dt.timestamp() - ts_event,
+                self.brightness_mode,
+                self.brightness_mode_time_dark.total_seconds(),
+                self.brightness_mode_time_light.total_seconds(),
+                self.min_brightness,
+                self.max_brightness,
+            )
         return None
 
     def color_temp_kelvin(self, sun_position: float) -> int:
-        """Calculate the color temperature in Kelvin."""
+        """Calculate the default color temperature from the sun's position."""
         if sun_position > 0:
             delta = self.max_color_temp - self.min_color_temp
             ct = (delta * sun_position) + self.min_color_temp
@@ -402,11 +503,82 @@ class SunLightSettings:
         if sun_position == 0 or not self.adapt_until_sleep:
             return self.min_color_temp
         if self.adapt_until_sleep and sun_position < 0:
-            delta = abs(self.min_color_temp - self.sleep_color_temp)
-            ct = (delta * abs(1 + sun_position)) + self.sleep_color_temp
+            delta = self.min_color_temp - self.sleep_color_temp
+            ct = (delta * (1 + sun_position)) + self.sleep_color_temp
             return 5 * round(ct / 5)  # round to nearest 5
         msg = "Should not happen"
         raise ValueError(msg)
+
+    @property
+    def intensity_floor_is_sleep(self) -> bool:
+        """Whether the dial's 0% end is the sleep settings.
+
+        `adapt_until_sleep` forces it, whatever `intensity_floor` says. When
+        sleep is warmer than the minimum, the adaptive colour after sunset
+        goes below `min_color_temp`. Using the minimum endpoint could then
+        make dial-down cool the light during that period.
+        """
+        return self.intensity_floor == "sleep" or self.adapt_until_sleep
+
+    def _apply_intensity(
+        self,
+        brightness_pct: float | None,
+        color_temp_kelvin: int,
+        rgb_color: tuple[int, int, int],
+        *,
+        is_sleep: bool,
+    ) -> tuple[float | None, int, tuple[int, int, int]]:
+        """Scale the adaptive result towards this switch's floor settings.
+
+        ``intensity`` is an interpolation factor, not a multiplier:
+
+            out = floor_value + (adaptive_value - floor_value) * intensity / 100
+
+        so 100 returns the adaptive value untouched and 0 returns the floor value.
+        Unlike multiplication towards zero, this retains the configured endpoint.
+
+        The floor is the sleep settings by default. ``intensity_floor:
+        minimum`` anchors it to ``min_brightness``/``min_color_temp`` instead --
+        a shallower dial that never goes below what the adaptive curve itself
+        reaches after dark, at the cost of doing nothing at those hours.
+
+        Skipped while sleep mode is on -- the value already IS the sleep value
+        there, so this would be a no-op, and short-circuiting keeps sleep mode
+        unchanged for anyone not using the dial.
+        """
+        if is_sleep or self.intensity >= 100 or brightness_pct is None:
+            return brightness_pct, color_temp_kelvin, rgb_color
+
+        factor = clamp(self.intensity, 0.0, 100.0) / 100.0
+
+        if self.intensity_floor_is_sleep:
+            floor_brightness = self.sleep_brightness
+            floor_color_temp = self.sleep_color_temp
+        else:
+            floor_brightness = self.min_brightness
+            floor_color_temp = self.min_color_temp
+
+        brightness_pct = floor_brightness + (brightness_pct - floor_brightness) * factor
+
+        color_temp_kelvin = round(
+            floor_color_temp + (color_temp_kelvin - floor_color_temp) * factor,
+        )
+
+        if (
+            self.intensity_floor_is_sleep
+            and self.sleep_rgb_or_color_temp == "rgb_color"
+        ):
+            # This switch expresses its sleep colour as RGB, so walk the RGB value
+            # towards `sleep_rgb_color` rather than re-deriving it from the
+            # interpolated colour temperature. Deriving it would land 0% on
+            # `color_temperature_to_rgb(sleep_color_temp)`, which is not the
+            # colour sleep mode actually uses.
+            rgb_color = lerp_color_hsv(self.sleep_rgb_color, rgb_color, factor)
+        else:
+            r, g, b = color_temperature_to_rgb(color_temp_kelvin)
+            rgb_color = (round(r), round(g), round(b))
+
+        return brightness_pct, color_temp_kelvin, rgb_color
 
     def brightness_and_color(
         self,
@@ -416,33 +588,76 @@ class SunLightSettings:
         """Calculate the brightness and color."""
         sun_position = self.sun.sun_position(dt)
         rgb_color: tuple[int, int, int]
-        # Variable `force_rgb_color` is needed for RGB color after sunset (if enabled)
-        force_rgb_color = False
+        # Select RGB for blends toward the sleep color even on lights supporting CT.
+        force_rgb_color = (
+            not is_sleep
+            and self.intensity < 100
+            and self.intensity_floor_is_sleep
+            and self.sleep_rgb_or_color_temp == "rgb_color"
+        )
         brightness_pct = self.brightness_pct(dt, is_sleep)
         if is_sleep:
             color_temp_kelvin = self.sleep_color_temp
-            rgb_color = self.sleep_rgb_color
-        elif (
-            self.sleep_rgb_or_color_temp == "rgb_color"
-            and self.adapt_until_sleep
-            and sun_position < 0
-        ):
-            # Feature requested in
-            # https://github.com/basnijholt/adaptive-lighting/issues/624
-            # This will result in a perceptible jump in color at sunset and sunrise
-            # because the `color_temperature_to_rgb` function is not 100% accurate.
-            min_color_rgb = color_temperature_to_rgb(self.min_color_temp)
-            rgb_color = lerp_color_hsv(
-                min_color_rgb,
-                self.sleep_rgb_color,
-                sun_position,
-            )
-            color_temp_kelvin = self.color_temp_kelvin(sun_position)
-            force_rgb_color = True
+            if self.sleep_rgb_or_color_temp == "rgb_color":
+                rgb_color = self.sleep_rgb_color
+            else:
+                r, g, b = color_temperature_to_rgb(color_temp_kelvin)
+                rgb_color = (round(r), round(g), round(b))
         else:
-            color_temp_kelvin = self.color_temp_kelvin(sun_position)
-            r, g, b = color_temperature_to_rgb(color_temp_kelvin)
-            rgb_color = (round(r), round(g), round(b))
+            night_rgb = None
+            ramp = None
+            if self.color_temp_mode != "default":
+                ramp = self._color_ramp_and_night_fraction(dt)
+            if ramp is None:
+                # Use the default curve if no surrounding ramp endpoints were found.
+                color_temp_kelvin = self.color_temp_kelvin(sun_position)
+                if (
+                    self.adapt_until_sleep
+                    and self.sleep_rgb_or_color_temp == "rgb_color"
+                    and sun_position < 0
+                ):
+                    night_rgb = self.min_color_temp, -sun_position
+            else:
+                base_ct, fraction = ramp
+                ramp_kelvin = _round_kelvin(
+                    base_ct,
+                    self.min_color_temp,
+                    self.max_color_temp,
+                )
+                color_temp_kelvin = ramp_kelvin
+                if fraction is not None:
+                    ct = (
+                        self.sleep_color_temp
+                        + (ramp_kelvin - self.sleep_color_temp) * fraction
+                    )
+                    color_temp_kelvin = _round_kelvin(
+                        ct,
+                        ramp_kelvin,
+                        self.sleep_color_temp,
+                    )
+                    if self.sleep_rgb_or_color_temp == "rgb_color":
+                        night_rgb = ramp_kelvin, 1 - fraction
+            if night_rgb is not None:
+                base_ct, progress = night_rgb
+                rgb_color = lerp_color_hsv(
+                    self._sleep_blend_white_rgb(base_ct),
+                    self.sleep_rgb_color,
+                    progress,
+                )
+                force_rgb_color = True
+            else:
+                r, g, b = (
+                    self._sleep_blend_white_rgb(color_temp_kelvin)
+                    if force_rgb_color
+                    else color_temperature_to_rgb(color_temp_kelvin)
+                )
+                rgb_color = (round(r), round(g), round(b))
+        brightness_pct, color_temp_kelvin, rgb_color = self._apply_intensity(
+            brightness_pct,
+            color_temp_kelvin,
+            rgb_color,
+            is_sleep=is_sleep,
+        )
         # backwards compatibility for versions < 1.3.1 - see #403
         color_temp_mired: float = math.floor(1000000 / color_temp_kelvin)
         xy_color: tuple[float, float] = color_RGB_to_xy(*rgb_color)
@@ -458,6 +673,12 @@ class SunLightSettings:
             "force_rgb_color": force_rgb_color,
         }
 
+    def _sleep_blend_white_rgb(self, kelvin: int) -> tuple[float, float, float]:
+        """Start an HSV blend at the same white point as the XY target."""
+        if self.use_xy_for_color_temp:
+            return color_xy_to_RGB(*color_temperature_to_planckian_xy(kelvin))
+        return color_temperature_to_rgb(kelvin)
+
     def get_settings(
         self,
         is_sleep: bool,
@@ -469,6 +690,20 @@ class SunLightSettings:
         """
         dt = utcnow() + timedelta(seconds=transition or 0)
         return self.brightness_and_color(dt, is_sleep)
+
+
+def color_temperature_to_planckian_xy(color_temp_kelvin: float) -> tuple[float, float]:
+    """Approximate the Planckian locus in CIE 1931 xy using Krystek (1985)."""
+    t = clamp(color_temp_kelvin, 1000.0, 15000.0)
+    u = (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (
+        1.0 + 8.42420235e-4 * t + 7.08145163e-7 * t * t
+    )
+    v = (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (
+        1.0 - 2.89741816e-5 * t + 1.61456053e-7 * t * t
+    )
+    # Convert from CIE 1960 UCS to CIE 1931 xy.
+    d = 2.0 * u - 8.0 * v + 4.0
+    return round(3.0 * u / d, 4), round(2.0 * v / d, 4)
 
 
 def find_a_b(x1: float, x2: float, y1: float, y2: float) -> tuple[float, float]:
@@ -579,9 +814,15 @@ def lerp_color_hsv(
     hsv1 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb1])
     hsv2 = colorsys.rgb_to_hsv(*[x / 255.0 for x in rgb2])
 
-    # Linear interpolation in HSV space
+    # Achromatic colors borrow the other endpoint's hue.
+    hue1 = hsv2[0] if hsv1[1] == 0 else hsv1[0]
+    hue2 = hsv1[0] if hsv2[1] == 0 else hsv2[0]
+    # Keep exact half-turns reversible by retaining the sign of the difference.
+    hue_delta = hue2 - hue1
+    if abs(hue_delta) > 0.5:
+        hue_delta -= math.copysign(1.0, hue_delta)
     hsv = (
-        hsv1[0] + t * (hsv2[0] - hsv1[0]),
+        (hue1 + t * hue_delta) % 1.0,
         hsv1[1] + t * (hsv2[1] - hsv1[1]),
         hsv1[2] + t * (hsv2[2] - hsv1[2]),
     )
@@ -608,3 +849,10 @@ def clamp(value: float, minimum: float, maximum: float) -> float:
     """
     low, high = (minimum, maximum) if minimum <= maximum else (maximum, minimum)
     return max(low, min(value, high))
+
+
+def _round_kelvin(ct: float, start: int, end: int) -> int:
+    """Round to the nearest 5 K without changing or overshooting either endpoint."""
+    if ct in (start, end):
+        return int(ct)
+    return int(clamp(5 * round(ct / 5), start, end))

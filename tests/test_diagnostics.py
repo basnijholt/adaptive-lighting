@@ -43,8 +43,15 @@ from homeassistant.const import (
 )
 from homeassistant.core import State
 
-from tests.common import MockConfigEntry
-from tests.components.diagnostics import get_diagnostics_for_config_entry
+# HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+    from pytest_homeassistant.components.diagnostics import (
+        get_diagnostics_for_config_entry,
+    )
+except ImportError:
+    from tests.common import MockConfigEntry
+    from tests.components.diagnostics import get_diagnostics_for_config_entry
 
 from .test_switch import (
     ENTITY_LIGHT_1,
@@ -142,7 +149,6 @@ async def test_config_entry_diagnostics_reports_allowlisted_current_facts(
     manager.last_service_data[ENTITY_LIGHT_1] = {
         ATTR_ENTITY_ID: ENTITY_LIGHT_1,
         ATTR_BRIGHTNESS: 123,
-        ATTR_COLOR_TEMP_KELVIN: 3456,
         ATTR_RGB_COLOR: (12, 34, 56),
         ATTR_TRANSITION: 4.5,
         "context_id": "private-context-id",
@@ -171,7 +177,6 @@ async def test_config_entry_diagnostics_reports_allowlisted_current_facts(
     ] == pytest.approx(60, abs=2)
     assert result["lights"]["light_1"]["global_manager_last_adaptation_values"] == {
         ATTR_BRIGHTNESS: 123,
-        ATTR_COLOR_TEMP_KELVIN: 3456,
         ATTR_RGB_COLOR: [12, 34, 56],
         ATTR_TRANSITION: 4.5,
     }
@@ -201,11 +206,11 @@ async def test_config_entry_diagnostics_reports_allowlisted_current_facts(
         assert sensitive_value not in serialized
 
 
-async def test_diagnostics_labels_accumulated_partial_adaptation_values(
+async def test_diagnostics_reports_latest_partial_adaptation_values(
     hass,
     cleanup_diagnostics,
 ):
-    """Diagnostics do not describe merged per-attribute history as one command."""
+    """Keep the latest brightness and color values without stale color keys."""
     await setup_lights(hass)
     entry, switch = await _setup_entry(
         hass,
@@ -254,10 +259,10 @@ async def test_diagnostics_labels_accumulated_partial_adaptation_values(
     result = await async_get_config_entry_diagnostics(hass, entry)
     light = result["lights"]["light_1"]
     assert "global_manager_last_sent_target" not in light
+    # Keep the separate brightness command, but discard the superseded RGB target.
     assert light["global_manager_last_adaptation_values"] == {
         ATTR_BRIGHTNESS: 180,
         ATTR_COLOR_TEMP_KELVIN: 3500,
-        ATTR_RGB_COLOR: [12, 34, 56],
         ATTR_TRANSITION: 2,
     }
 
