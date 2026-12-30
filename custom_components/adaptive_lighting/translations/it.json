@@ -18,7 +18,7 @@
     "step": {
       "init": {
         "title": "Opzioni Illuminazione Adattiva",
-        "description": "Tutte le opzioni per il componente Illuminazione Adattiva. I nomi delle opzioni corrispondono con le impostazioni YAML. Non sono mostrate opzioni se hai la voce adaptive-lighting definita nella tua configurazione YAML.",
+        "description": "Tutte le opzioni per il componente Illuminazione Adattiva. I nomi delle opzioni corrispondono con le impostazioni YAML. Non sono mostrate opzioni se hai la voce adaptive-lighting definita nella tua configurazione YAML. Per grafici interattivi che mostrano l'effetto dei parametri, visita [questa web app]({webapp_url}). Per ulteriori dettagli, consulta la [documentazione ufficiale]({docs_url}).",
         "data": {
           "lights": "luci",
           "interval": "interval: Tempo tra i cambiamenti dello switch. (secondi)",
@@ -116,9 +116,6 @@
         },
         "sleep_rgb_or_color_temp": {
           "description": "Usa uno tra `\"rgb_color\"` or`\"color_temp\"` in modalità notturna. 🌙"
-        },
-        "turn_on_lights": {
-          "description": "Seleziona per accedere le luci, qualora fossero spente. 🔆"
         },
         "initial_transition": {
           "description": "Durata della prima transizione quando le luci passano dallo stato `off` a `on`, espressa in secondi. ⏲️"

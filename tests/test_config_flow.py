@@ -11,11 +11,18 @@ except ImportError:
     from voluptuous_serialize import convert as to_field_list
 from homeassistant.components.adaptive_lighting.const import (
     BASIC_OPTIONS,
+    CONF_COLOR_TEMP_MODE,
+    CONF_COLOR_TEMP_MODE_TIME_DARK,
+    CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+    CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
+    CONF_INTERVAL,
+    CONF_LIGHTS,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
+    DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
     DOMAIN,
@@ -24,12 +31,17 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_NAME
-from homeassistant.data_entry_flow import FlowResultType, section
+from homeassistant.data_entry_flow import FlowResultType, InvalidData, section
 from homeassistant.helpers import config_validation as cv
 
-from tests.common import MockConfigEntry
+# HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:
+    from tests.common import MockConfigEntry
 
 DEFAULT_DATA = {key: default for key, default, _ in VALIDATION_TUPLES}
+OPTIONAL_TIMES = {key for key, default in DEFAULT_DATA.items() if default == NONE_STR}
 
 # Split DEFAULT_DATA into basic and advanced for section-based input
 BASIC_DATA = {key: value for key, value in DEFAULT_DATA.items() if key in BASIC_OPTIONS}
@@ -107,7 +119,11 @@ async def test_options(hass):
     # Build input with advanced options nested in "advanced" section
     advanced_data = ADVANCED_DATA.copy()
     advanced_data[CONF_INITIAL_TRANSITION] = 23
+    advanced_data[CONF_COLOR_TEMP_MODE] = "tanh"
+    advanced_data[CONF_COLOR_TEMP_MODE_TIME_DARK] = 0
+    advanced_data[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = 7200
     advanced_data[CONF_EXPAND_LIGHT_GROUPS] = False
+    advanced_data[CONF_DETECT_COLOR_MODE_CHANGES] = False
     advanced_data[CONF_SUNRISE_TIME] = NONE_STR
     advanced_data[CONF_SUNSET_TIME] = NONE_STR
     basic_data = {**BASIC_DATA, "min_brightness": 12}
@@ -132,10 +148,12 @@ async def test_options(hass):
     # of the sectioned form.
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-    assert (
-        _schema_defaults(_advanced_section(result).schema)[CONF_INITIAL_TRANSITION]
-        == 23
-    )
+    advanced_defaults = _schema_defaults(_advanced_section(result).schema)
+    assert advanced_defaults[CONF_INITIAL_TRANSITION] == 23
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE] == "tanh"
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
+    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_LIGHT] == 7200
+    assert advanced_defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
 
 
 async def test_options_schema_has_each_setting_once(hass):
@@ -177,6 +195,51 @@ async def test_options_schema_has_each_setting_once(hass):
     assert {field["name"] for field in serialized_advanced["schema"]} == set(
         DEFAULT_DATA,
     ) - BASIC_OPTIONS
+    fields = {
+        field["name"]: field
+        for field in [*serialized_schema, *serialized_advanced["schema"]]
+    }
+    for name in DEFAULT_DATA:
+        is_optional = name in OPTIONAL_TIMES | {CONF_LIGHTS}
+        assert fields[name]["required"] is not is_optional
+        assert ("default" in fields[name]) is not is_optional
+    assert len(OPTIONAL_TIMES) == 6
+    assert fields["min_brightness"]["default"] == 12
+    assert fields["min_brightness"]["valueMin"] == 1
+    assert fields["min_brightness"]["valueMax"] == 100
+    assert fields[CONF_DETECT_COLOR_MODE_CHANGES]["type"] == "boolean"
+    assert fields[CONF_LIGHTS]["selector"]["entity"]["multiple"] is True
+    assert fields[CONF_LIGHTS]["selector"]["entity"]["domain"] == ["light"]
+
+
+async def test_options_interval_minimum(hass):
+    """Show a safe default for legacy zero and require at least one second to save."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: DEFAULT_NAME},
+        options={CONF_INTERVAL: 0},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]
+    assert _schema_defaults(schema)[CONF_INTERVAL] == DEFAULT_INTERVAL
+    fields = to_field_list(schema, custom_serializer=cv.custom_serializer)
+    interval_field = next(field for field in fields if field["name"] == CONF_INTERVAL)
+    assert interval_field["valueMin"] == 1
+
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
+        )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_INTERVAL: 1, "advanced": ADVANCED_DATA},
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_INTERVAL] == 1
 
 
 @pytest.mark.parametrize("lights", [[], ["light.missing"]])
@@ -213,11 +276,73 @@ async def test_incorrect_options(hass, lights):
     if lights:
         expected_errors["lights"] = "entity_missing"
     assert result["errors"] == expected_errors
-    assert _schema_defaults(result["data_schema"])["lights"] == lights
-    assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-    assert (
-        _schema_defaults(_advanced_section(result).schema)[CONF_SUNRISE_TIME] == "yolo"
+    lights_marker = next(
+        key for key in result["data_schema"].schema if key == CONF_LIGHTS
     )
+    assert (lights_marker.description or {}).get("suggested_value", []) == lights
+    assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
+    sunrise = next(
+        key
+        for key in _advanced_section(result).schema.schema
+        if key == CONF_SUNRISE_TIME
+    )
+    assert sunrise.description == {"suggested_value": "yolo"}
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_options_clear_lights_and_times_on_retry(hass, legacy):
+    """Omitted and empty optional values override saved values, even in entry.data."""
+    saved = {
+        CONF_LIGHTS: ["light.saved"],
+        CONF_SUNRISE_TIME: "06:30",
+        CONF_SUNSET_TIME: "17:30",
+    }
+    hass.states.async_set("light.saved", "off")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: DEFAULT_NAME, **(saved if legacy else {})},
+        options={} if legacy else saved,
+    )
+    entry.add_to_hass(hass)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    flow_id = form["flow_id"]
+
+    def suggestions(result):
+        keys = (*result["data_schema"].schema, *_advanced_section(result).schema.schema)
+        return {
+            key.schema: key.description["suggested_value"]
+            for key in keys
+            if key.description
+        }
+
+    assert suggestions(form) == saved
+    form = await hass.config_entries.options.async_configure(
+        flow_id,
+        user_input={
+            "advanced": {
+                CONF_SUNRISE_TIME: "",
+                CONF_SUNSET_TIME: "invalid",
+                CONF_DETECT_COLOR_MODE_CHANGES: False,
+                CONF_COLOR_TEMP_MODE_TIME_DARK: 0,
+            },
+        },
+    )
+    assert form["errors"] == {"base": "option_error"}
+    assert suggestions(form) == {CONF_SUNSET_TIME: "invalid"}
+    defaults = _schema_defaults(_advanced_section(form).schema)
+    assert defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
+    assert defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
+
+    result = await hass.config_entries.options.async_configure(
+        flow_id,
+        user_input={CONF_LIGHTS: [], "advanced": {}},
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_LIGHTS] == []
+    assert all(entry.options[key] == NONE_STR for key in OPTIONAL_TIMES)
+    assert entry.options[CONF_DETECT_COLOR_MODE_CHANGES] is False
+    assert entry.options[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
+    assert not suggestions(await hass.config_entries.options.async_init(entry.entry_id))
 
 
 async def test_import_twice(hass):
@@ -265,7 +390,7 @@ async def test_options_flow_for_yaml_import(hass):
     assert result.get("data_schema") is None
     assert result["description_placeholders"] == {
         "docs_url": "https://github.com/basnijholt/adaptive-lighting#readme",
-        "webapp_url": "https://basnijholt.github.io/adaptive-lighting",
+        "webapp_url": "https://adaptive-lighting.nijho.lt/simulator/",
     }
 
 
@@ -330,10 +455,15 @@ async def test_menu_create_new_instance(hass):
     assert result["options"] == {}
 
 
-async def test_menu_duplicate_instance(hass):
+@pytest.mark.parametrize("interval", [0, 30])
+async def test_menu_duplicate_instance(hass, interval):
     """Test duplicating an existing instance through the menu."""
     # Create an existing entry with custom options
-    source_options = {"min_brightness": 20, "max_brightness": 80}
+    source_options = {
+        "min_brightness": 20,
+        "max_brightness": 80,
+        CONF_INTERVAL: interval,
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="source",
@@ -367,5 +497,9 @@ async def test_menu_duplicate_instance(hass):
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["title"] == "duplicated"
-    # Duplicated instance should have copied options
-    assert result["options"] == source_options
+    # Preserve valid options but don't save a new zero interval.
+    assert result["options"] == {
+        **source_options,
+        CONF_INTERVAL: interval or DEFAULT_INTERVAL,
+    }
+    assert entry.options[CONF_INTERVAL] == interval

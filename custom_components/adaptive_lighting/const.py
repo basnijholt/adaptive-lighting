@@ -14,6 +14,7 @@ ICON_MAIN = "mdi:theme-light-dark"
 ICON_BRIGHTNESS = "mdi:brightness-4"
 ICON_COLOR_TEMP = "mdi:sun-thermometer"
 ICON_SLEEP = "mdi:sleep"
+ICON_INTENSITY = "mdi:brightness-percent"
 
 DOMAIN = "adaptive_lighting"
 
@@ -39,12 +40,29 @@ CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES = (
     False,
 )
 DOCS[CONF_DETECT_NON_HA_CHANGES] = (
-    "Detects and halts adaptations for non-`light.turn_on` state changes. "
+    "Adapts lights that go from `off` to `on` without a matching Home Assistant "
+    "turn-on (`light.turn_on` or `light.toggle` from `off`), unless "
+    "`manual_control_on_external_turn_on` is enabled. This can happen with a "
+    "physical switch, vendor app, Siri, or Google Assistant. "
+    "Reconnecting from `unavailable` is handled separately. "
+    "Pauses adaptation and marks manual control when it detects external changes "
+    "to an already-on light. "
     "Needs `take_over_control` enabled. 🕵️ "
     "Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result "
     "in lights turning on unexpectedly. "
     "Note that this calls `homeassistant.update_entity` every `interval`! "
     "Disable this feature if you encounter such issues."
+)
+
+CONF_DETECT_COLOR_MODE_CHANGES, DEFAULT_DETECT_COLOR_MODE_CHANGES = (
+    "detect_color_mode_changes",
+    True,
+)
+DOCS[CONF_DETECT_COLOR_MODE_CHANGES] = (
+    "Treat a reported color-mode change alone as manual control when "
+    "`detect_non_ha_changes` is enabled. Disable for lights that report requested "
+    "color temperatures as RGB/HS; brightness and meaningful color changes are "
+    "still detected. Equivalent-color mode-only changes will then be ignored."
 )
 
 CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES = (
@@ -68,6 +86,8 @@ DOCS[CONF_SLEEP_TRANSITION] = (
 )
 
 CONF_INTERVAL, DEFAULT_INTERVAL = "interval", 90
+MIN_INTERVAL = 1
+INTERVAL_MIN_ERROR = f"interval must be at least {MIN_INTERVAL} second"
 DOCS[CONF_INTERVAL] = "Frequency to adapt the lights, in seconds. 🔄"
 
 CONF_MAX_BRIGHTNESS, DEFAULT_MAX_BRIGHTNESS = "max_brightness", 100
@@ -93,11 +113,11 @@ CONF_ADAPT_ONLY_ON_BARE_TURN_ON, DEFAULT_ADAPT_ONLY_ON_BARE_TURN_ON = (
     False,
 )
 DOCS[CONF_ADAPT_ONLY_ON_BARE_TURN_ON] = (
-    "When turning lights on initially. If set to `true`, AL adapts only if `light.turn_on` is "
-    "invoked without specifying color or brightness. ❌🌈 "
-    "This e.g., prevents adaptation when activating a scene and marks the light as manually controlled. "
-    "If `false`, AL adapts regardless of the presence of color or brightness in the initial `service_data`. "
-    "Needs `take_over_control` enabled. 🕵️"
+    "When `true`, brightness or color specified in `light.turn_on` is marked as manually "
+    "controlled only if that adaptation is enabled on the profile. This preserves values set "
+    "by scenes; with `pause_changed`, other enabled attributes can still adapt. "
+    "When `false`, explicit values do not pause adaptation on turn-on. "
+    "Requires `take_over_control`. 🕵️"
 )
 
 CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON, DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON = (
@@ -114,6 +134,16 @@ CONF_PREFER_RGB_COLOR, DEFAULT_PREFER_RGB_COLOR = "prefer_rgb_color", False
 DOCS[CONF_PREFER_RGB_COLOR] = (
     "Whether to prefer RGB color adjustment over "
     "light color temperature when possible. 🌈"
+)
+
+CONF_USE_XY_FOR_COLOR_TEMP, DEFAULT_USE_XY_FOR_COLOR_TEMP = (
+    "use_xy_for_color_temp",
+    False,
+)
+DOCS[CONF_USE_XY_FOR_COLOR_TEMP] = (
+    "Send CIE `xy_color` on the Planckian locus instead of `rgb_color` for color "
+    "temperature adaptation on lights that support `xy` but not `color_temp`. "
+    "Ignored when `prefer_rgb_color` is enabled or when using the RGB sleep color."
 )
 
 CONF_SEPARATE_TURN_ON_COMMANDS, DEFAULT_SEPARATE_TURN_ON_COMMANDS = (
@@ -206,6 +236,30 @@ DOCS[CONF_BRIGHTNESS_MODE_TIME_LIGHT] = (
     "the brightness after/before sunrise/sunset. 📈📉."
 )
 
+CONF_COLOR_TEMP_MODE, DEFAULT_COLOR_TEMP_MODE = "color_temp_mode", "default"
+DOCS[CONF_COLOR_TEMP_MODE] = (
+    "Color temperature mode to use. `default` follows the sun's position (coldest only "
+    "at solar noon); `linear` and `tanh` ramp between `min_color_temp` and "
+    "`max_color_temp` around sunrise/sunset, approaching `max_color_temp` between "
+    "the ramps (uses `color_temp_mode_time_dark` and `color_temp_mode_time_light`). 🌡️"
+)
+CONF_COLOR_TEMP_MODE_TIME_DARK, DEFAULT_COLOR_TEMP_MODE_TIME_DARK = (
+    "color_temp_mode_time_dark",
+    900,
+)
+DOCS[CONF_COLOR_TEMP_MODE_TIME_DARK] = (
+    "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the "
+    "color temperature before sunrise/after sunset. 🌡️"
+)
+CONF_COLOR_TEMP_MODE_TIME_LIGHT, DEFAULT_COLOR_TEMP_MODE_TIME_LIGHT = (
+    "color_temp_mode_time_light",
+    3600,
+)
+DOCS[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = (
+    "(Ignored if `color_temp_mode='default'`) The duration in seconds to ramp the "
+    "color temperature after sunrise/before sunset. 🌡️"
+)
+
 CONF_TAKE_OVER_CONTROL, DEFAULT_TAKE_OVER_CONTROL = "take_over_control", True
 DOCS[CONF_TAKE_OVER_CONTROL] = (
     "Pause adaptation of individual lights and hand over (manual) control to other sources that "
@@ -231,8 +285,19 @@ CONF_ADAPT_UNTIL_SLEEP, DEFAULT_ADAPT_UNTIL_SLEEP = (
     False,
 )
 DOCS[CONF_ADAPT_UNTIL_SLEEP] = (
-    "When enabled, Adaptive Lighting will treat sleep settings as the minimum, "
-    "transitioning to these values after sunset. 🌙"
+    "Blend nighttime color toward the configured sleep color at solar midnight. "
+    "Custom color ramps only blend if the dark ramp leaves room on both sides of "
+    "solar midnight. Does not change the unscaled brightness curve. "
+    "Forces the `sleep` intensity floor. 🌙"
+)
+
+CONF_INTENSITY_FLOOR, DEFAULT_INTENSITY_FLOOR = "intensity_floor", "sleep"
+DOCS[CONF_INTENSITY_FLOOR] = (
+    "What 0% on the intensity dial means. `sleep` blends towards "
+    "`sleep_brightness` and the configured sleep color; `minimum` towards "
+    "`min_brightness`/`min_color_temp`. `transition_until_sleep` forces the "
+    "sleep endpoint. Lower intensity dims only when the endpoint is below "
+    "the current adaptive value. 🎚️"
 )
 
 CONF_ADAPT_DELAY, DEFAULT_ADAPT_DELAY = "adapt_delay", 0
@@ -302,6 +367,8 @@ DOCS[CONF_EXPAND_LIGHT_GROUPS] = (
 SLEEP_MODE_SWITCH = "sleep_mode_switch"
 ADAPT_COLOR_SWITCH = "adapt_color_switch"
 ADAPT_BRIGHTNESS_SWITCH = "adapt_brightness_switch"
+INTENSITY_NUMBER = "intensity_number"
+DEFAULT_INTENSITY = 100.0
 ATTR_ADAPTIVE_LIGHTING_MANAGER = "manager"
 UNDO_UPDATE_LISTENER = "undo_update_listener"
 NONE_STR = "None"
@@ -339,61 +406,24 @@ DOCS_MANUAL_CONTROL = {
 DOCS_APPLY = {
     CONF_ENTITY_ID: "The `entity_id` of the switch with the settings to apply. 📝",
     CONF_LIGHTS: "A light (or list of lights) to apply the settings to. 💡",
+    CONF_PREFER_RGB_COLOR: (
+        "Whether to prefer RGB color over color temperature for this call only "
+        "(defaults to `false`). Use `adaptive_lighting.change_switch_settings` to "
+        "change it for subsequent automatic adaptations. 🌈"
+    ),
 }
 
-# Items not put in a section will be put at top level and be immediately visible.
-# Item order is determined by VALIDATION_TUPLES.
-
-SECTION_SLEEP: set[str] = {
+# Basic options shown at top level in options flow (not in collapsed section)
+BASIC_OPTIONS: set[str] = {
+    CONF_LIGHTS,
+    CONF_MIN_BRIGHTNESS,
+    CONF_MAX_BRIGHTNESS,
+    CONF_MIN_COLOR_TEMP,
+    CONF_MAX_COLOR_TEMP,
     CONF_SLEEP_BRIGHTNESS,
     CONF_SLEEP_COLOR_TEMP,
-    CONF_ADAPT_UNTIL_SLEEP,
-    CONF_SLEEP_TRANSITION,
-    CONF_SLEEP_RGB_OR_COLOR_TEMP,
-    CONF_SLEEP_RGB_COLOR,
-}
-
-SECTION_SUNRISE: set[str] = {
-    CONF_SUNRISE_TIME,
-    CONF_MIN_SUNRISE_TIME,
-    CONF_MAX_SUNRISE_TIME,
-    CONF_SUNRISE_OFFSET,
-}
-
-SECTION_SUNSET: set[str] = {
-    CONF_SUNSET_TIME,
-    CONF_MIN_SUNSET_TIME,
-    CONF_MAX_SUNSET_TIME,
-    CONF_SUNSET_OFFSET,
-}
-
-SECTION_TRANSITION: set[str] = {
-    CONF_INITIAL_TRANSITION,
     CONF_TRANSITION,
-    CONF_BRIGHTNESS_MODE,
-    CONF_BRIGHTNESS_MODE_TIME_DARK,
-    CONF_BRIGHTNESS_MODE_TIME_LIGHT,
-}
-
-SECTION_MISC: set[str] = {
-    CONF_PREFER_RGB_COLOR,
     CONF_INTERVAL,
-    CONF_TAKE_OVER_CONTROL,
-    CONF_TAKE_OVER_CONTROL_MODE,
-    CONF_DETECT_NON_HA_CHANGES,
-    CONF_AUTORESET_CONTROL,
-    CONF_ONLY_ONCE,
-    CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
-    CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
-    CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
-    CONF_SEPARATE_TURN_ON_COMMANDS,
-    CONF_SEND_SPLIT_DELAY,
-    CONF_ADAPT_DELAY,
-    CONF_SKIP_REDUNDANT_COMMANDS,
-    CONF_INTERCEPT,
-    CONF_MULTI_LIGHT_INTERCEPT,
-    CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
-    CONF_EXPAND_LIGHT_GROUPS,
 }
 
 
@@ -403,17 +433,21 @@ def int_between(min_int: int, max_int: int) -> vol.All:
 
 
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
-    # Basic
     (CONF_LIGHTS, DEFAULT_LIGHTS, cv.entity_ids),  # type: ignore[arg-type]
-    (CONF_MAX_BRIGHTNESS, DEFAULT_MAX_BRIGHTNESS, int_between(1, 100)),
-    (CONF_MAX_COLOR_TEMP, DEFAULT_MAX_COLOR_TEMP, int_between(1000, 10000)),
+    (
+        CONF_INTERVAL,
+        DEFAULT_INTERVAL,
+        vol.All(vol.Coerce(int), vol.Range(min=MIN_INTERVAL)),
+    ),
+    (CONF_TRANSITION, DEFAULT_TRANSITION, VALID_TRANSITION),
+    (CONF_INITIAL_TRANSITION, DEFAULT_INITIAL_TRANSITION, VALID_TRANSITION),
     (CONF_MIN_BRIGHTNESS, DEFAULT_MIN_BRIGHTNESS, int_between(1, 100)),
+    (CONF_MAX_BRIGHTNESS, DEFAULT_MAX_BRIGHTNESS, int_between(1, 100)),
     (CONF_MIN_COLOR_TEMP, DEFAULT_MIN_COLOR_TEMP, int_between(1000, 10000)),
-    # Sleep
+    (CONF_MAX_COLOR_TEMP, DEFAULT_MAX_COLOR_TEMP, int_between(1000, 10000)),
+    (CONF_PREFER_RGB_COLOR, DEFAULT_PREFER_RGB_COLOR, bool),
+    (CONF_USE_XY_FOR_COLOR_TEMP, DEFAULT_USE_XY_FOR_COLOR_TEMP, bool),
     (CONF_SLEEP_BRIGHTNESS, DEFAULT_SLEEP_BRIGHTNESS, int_between(1, 100)),
-    (CONF_SLEEP_COLOR_TEMP, DEFAULT_SLEEP_COLOR_TEMP, int_between(1000, 10000)),
-    (CONF_ADAPT_UNTIL_SLEEP, DEFAULT_ADAPT_UNTIL_SLEEP, bool),
-    (CONF_SLEEP_TRANSITION, DEFAULT_SLEEP_TRANSITION, VALID_TRANSITION),
     (
         CONF_SLEEP_RGB_OR_COLOR_TEMP,
         DEFAULT_SLEEP_RGB_OR_COLOR_TEMP,
@@ -425,24 +459,33 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
             ),
         ),
     ),
+    (CONF_SLEEP_COLOR_TEMP, DEFAULT_SLEEP_COLOR_TEMP, int_between(1000, 10000)),
     (
         CONF_SLEEP_RGB_COLOR,
         DEFAULT_SLEEP_RGB_COLOR,
         selector.ColorRGBSelector(selector.ColorRGBSelectorConfig()),  # type: ignore[arg-type]
     ),
-    # Sunrise
+    (CONF_SLEEP_TRANSITION, DEFAULT_SLEEP_TRANSITION, VALID_TRANSITION),
+    (CONF_ADAPT_UNTIL_SLEEP, DEFAULT_ADAPT_UNTIL_SLEEP, bool),
+    (
+        CONF_INTENSITY_FLOOR,
+        DEFAULT_INTENSITY_FLOOR,
+        selector.SelectSelector(  # type: ignore[arg-type]
+            selector.SelectSelectorConfig(
+                options=["sleep", "minimum"],
+                multiple=False,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ),
+        ),
+    ),
     (CONF_SUNRISE_TIME, NONE_STR, str),
     (CONF_MIN_SUNRISE_TIME, NONE_STR, str),
     (CONF_MAX_SUNRISE_TIME, NONE_STR, str),
     (CONF_SUNRISE_OFFSET, DEFAULT_SUNRISE_OFFSET, int),
-    # Sunset
     (CONF_SUNSET_TIME, NONE_STR, str),
     (CONF_MIN_SUNSET_TIME, NONE_STR, str),
     (CONF_MAX_SUNSET_TIME, NONE_STR, str),
     (CONF_SUNSET_OFFSET, DEFAULT_SUNSET_OFFSET, int),
-    # Transition
-    (CONF_INITIAL_TRANSITION, DEFAULT_INITIAL_TRANSITION, VALID_TRANSITION),
-    (CONF_TRANSITION, DEFAULT_TRANSITION, VALID_TRANSITION),
     (
         CONF_BRIGHTNESS_MODE,
         DEFAULT_BRIGHTNESS_MODE,
@@ -456,9 +499,19 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     ),
     (CONF_BRIGHTNESS_MODE_TIME_DARK, DEFAULT_BRIGHTNESS_MODE_TIME_DARK, int),
     (CONF_BRIGHTNESS_MODE_TIME_LIGHT, DEFAULT_BRIGHTNESS_MODE_TIME_LIGHT, int),
-    # Misc
-    (CONF_PREFER_RGB_COLOR, DEFAULT_PREFER_RGB_COLOR, bool),
-    (CONF_INTERVAL, DEFAULT_INTERVAL, cv.positive_int),
+    (
+        CONF_COLOR_TEMP_MODE,
+        DEFAULT_COLOR_TEMP_MODE,
+        selector.SelectSelector(  # type: ignore[arg-type]
+            selector.SelectSelectorConfig(
+                options=["default", "linear", "tanh"],
+                multiple=False,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ),
+        ),
+    ),
+    (CONF_COLOR_TEMP_MODE_TIME_DARK, DEFAULT_COLOR_TEMP_MODE_TIME_DARK, int),
+    (CONF_COLOR_TEMP_MODE_TIME_LIGHT, DEFAULT_COLOR_TEMP_MODE_TIME_LIGHT, int),
     (CONF_TAKE_OVER_CONTROL, DEFAULT_TAKE_OVER_CONTROL, bool),
     (
         CONF_TAKE_OVER_CONTROL_MODE,
@@ -475,6 +528,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         ),
     ),
     (CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES, bool),
+    (CONF_DETECT_COLOR_MODE_CHANGES, DEFAULT_DETECT_COLOR_MODE_CHANGES, bool),
     (
         CONF_AUTORESET_CONTROL,
         DEFAULT_AUTORESET_CONTROL,
@@ -515,10 +569,20 @@ def timedelta_as_int(value: timedelta) -> float:
     return value.total_seconds()
 
 
+def validate_interval(value: Any, *, fallback_to_default: bool = False) -> timedelta:
+    """Require at least one second, with a safe fallback for saved entries."""
+    interval = cv.time_period(value)
+    if interval >= timedelta(seconds=MIN_INTERVAL):
+        return interval
+    if fallback_to_default:
+        return timedelta(seconds=DEFAULT_INTERVAL)
+    raise vol.Invalid(INTERVAL_MIN_ERROR)
+
+
 # conf_option: (validator, coerce) tuples
 # these validators cannot be serialized but can be serialized when coerced by coerce.
 EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
-    CONF_INTERVAL: (cv.time_period, timedelta_as_int),
+    CONF_INTERVAL: (validate_interval, timedelta_as_int),
     CONF_SUNRISE_OFFSET: (cv.time_period, timedelta_as_int),
     CONF_SUNRISE_TIME: (cv.time, str),
     CONF_MIN_SUNRISE_TIME: (cv.time, str),
@@ -529,6 +593,8 @@ EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
     CONF_MAX_SUNSET_TIME: (cv.time, str),
     CONF_BRIGHTNESS_MODE_TIME_LIGHT: (cv.time_period, timedelta_as_int),
     CONF_BRIGHTNESS_MODE_TIME_DARK: (cv.time_period, timedelta_as_int),
+    CONF_COLOR_TEMP_MODE_TIME_LIGHT: (cv.positive_time_period, timedelta_as_int),
+    CONF_COLOR_TEMP_MODE_TIME_DARK: (cv.positive_time_period, timedelta_as_int),
 }
 
 
@@ -548,7 +614,12 @@ def replace_none_str(value: Any, replace_with: Any | None = None) -> Any:
 _yaml_validation_tuples = [
     (key, default, maybe_coerce(key, validation))
     for key, default, validation in VALIDATION_TUPLES
-] + [(CONF_NAME, DEFAULT_NAME, cv.string)]
+    if key != CONF_INTERVAL
+] + [
+    (CONF_NAME, DEFAULT_NAME, cv.string),
+    # The YAML validator checks the minimum separately, once the name is known.
+    (CONF_INTERVAL, DEFAULT_INTERVAL, vol.All(cv.time_period, timedelta_as_int)),
+]
 
 _DOMAIN_SCHEMA = vol.Schema(
     {

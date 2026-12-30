@@ -29,7 +29,7 @@ Please include the following information in your issue.
 
 *Issues missing this information may not be addressed.*
 
-1.  **Debug logs** captured while the issue occurred. [See here for instructions on enabling debug logging](https://github.com/basnijholt/adaptive-lighting#troubleshooting):
+1.  **Debug logs** captured while the issue occurred. [See here for instructions on enabling debug logging](https://github.com/basnijholt/adaptive-lighting#sos-troubleshooting):
 
 ```
 

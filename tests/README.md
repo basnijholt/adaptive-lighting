@@ -58,3 +58,19 @@ For example, to run the tests with a custom log format, use the following comman
 ```bash
 docker run -v $(pwd):/app basnijholt/adaptive-lighting:latest --show-capture=log --log-format="%(asctime)s %(levelname)-8s %(name)s:%(filename)s:%(lineno)s %(message)s" --log-date-format="%H:%M:%S" tests/components/adaptive_lighting/
 ```
+
+## Comparing command plans across revisions
+
+Copy the **same** `tests/test_command_plans.py` and `tests/observe_command_plans.py`
+into each disposable checkout with the HA test symlinks above. Use the same HA
+and Python versions. From `core` in each checkout, run a fresh process:
+
+```bash
+python -m pytest -q -s -p no:sugar tests/components/adaptive_lighting/observe_command_plans.py > /tmp/al-before.log 2>&1 &&
+    sed -n 's/^AL_PLAN //p' /tmp/al-before.log | LC_ALL=C sort > /tmp/al-before.jsonl
+```
+
+Use `al-after` in the second checkout, check both dumps are nonempty, then run
+`cmp /tmp/al-before.jsonl /tmp/al-after.jsonl` (or `diff -u` for differences).
+The opt-in matrix drains the real lazy plans against synthetic HA states; it
+never dispatches light commands. Normal pytest runs the compact assertions only.

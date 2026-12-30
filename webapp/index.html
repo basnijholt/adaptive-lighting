@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Preview a full day of Adaptive Lighting, tune your light curves, and take the settings back to Home Assistant.">
+  <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f8f9fb" media="(prefers-color-scheme: light)">
+  <title>Adaptive Lighting · Simulator</title>
+  <link rel="icon" href="./sun.svg" type="image/svg+xml">
+  <script>let theme; try { theme = localStorage.getItem('al-studio-theme'); } catch {} document.documentElement.dataset.theme = theme === 'light' || theme === 'dark' ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="modulepreload" href="./lighting.js">
+  <link rel="modulepreload" href="./charts.js">
+  <link rel="modulepreload" href="./codec.js">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.8 14.4A9 9 0 0 1 9.6 3.2 9 9 0 1 0 20.8 14.4Z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M5 12v8h14v-8"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2.3 6.7M4 5v6h6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 14.8V5a2 2 0 1 1 4 0v9.8a4 4 0 1 1-4 0ZM12 11v6m5-9h3m-3 4h2"/></symbol>
+    <symbol id="i-dial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m12 12 3.5-3.5M7 12h.01M12 7h.01M17 12h.01"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-rise" viewBox="0 0 24 24"><path d="M3 18h18M7 15a5 5 0 0 1 10 0M12 2v3M4 7l2 2m14-2-2 2"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><path d="M3 16h18M7 19h10M7 13a5 5 0 0 1 10 0M12 2v2M4 7l2 2m14-2-2 2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14" stroke-width="3"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="https://adaptive-lighting.nijho.lt/" aria-label="Adaptive Lighting documentation">
+        <img src="./sun.svg" alt="" width="29" height="29"><span>Adaptive Lighting</span><span class="badge simulator-badge">Simulator</span>
+      </a>
+      <div class="header-actions">
+        <label class="preset-picker">
+          <svg class="icon"><use href="#i-dial"/></svg><span class="sr-only">Preset</span>
+          <select id="presets">
+            <option value="factory">Factory Defaults</option>
+            <option value="cozy">Cozy Evening</option>
+            <option value="smooth">Smooth Tanh</option>
+            <option value="night">Night Owl (Transition to Sleep)</option>
+            <option value="ember">Red Ember Nightlight</option>
+            <option value="nordic">Long Nordic Summer</option>
+            <option value="custom" disabled>Custom mix</option>
+          </select>
+          <svg class="icon chevron"><use href="#i-chevron"/></svg>
+        </label>
+        <button class="button" id="export" type="button" title="Copy YAML" aria-label="Copy YAML"><svg class="icon"><use href="#i-code"/></svg><span>Copy YAML</span></button>
+        <button class="button" id="share" type="button" title="Share settings" aria-label="Share settings"><svg class="icon"><use href="#i-share"/></svg><span>Share</span></button>
+        <button class="button reset" id="reset" type="button" aria-label="Reset to factory defaults" title="Reset to factory defaults"><svg class="icon"><use href="#i-reset"/></svg><span>Reset</span></button>
+        <span class="header-divider"></span>
+        <button class="button icon-button" id="theme" type="button" aria-label="Change color theme" title="Change color theme"><svg class="icon"><use href="#i-moon"/></svg></button>
+        <nav class="header-links" aria-label="Project links">
+          <a href="https://adaptive-lighting.nijho.lt/">Docs</a><a href="https://github.com/basnijholt/adaptive-lighting">GitHub <svg class="icon"><use href="#i-arrow"/></svg></a>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <header class="masthead">
+      <div>
+        <p class="eyebrow"><span class="signal"></span> INTERACTIVE LIGHTING STUDIO</p>
+        <h1>Light through the day<span>.</span></h1>
+        <p>Shape how your lights follow the sun, from first light to the quiet of midnight.</p>
+      </div>
+      <a class="button mobile-tune" href="#controls">Tune settings <svg class="icon"><use href="#i-arrow"/></svg></a>
+      <div class="mast-index" aria-hidden="true"><svg class="icon"><use href="#i-rise"/></svg><div><strong>SOLAR STUDY</strong><span>01 <b>/</b> 24-HOUR CYCLE</span></div></div>
+    </header>
+    <noscript><p class="warning">Enable JavaScript to use the lighting simulator.</p></noscript>
+    <div class="studio">
+      <div class="stage">
+        <header class="section-heading" id="live-studio" tabindex="-1"><h2>Live studio</h2><span class="micro"><span class="signal"></span>24H SIMULATION</span></header>
+        <p class="warning" id="schedule-error" role="alert" hidden></p>
+        <section class="card hero" aria-label="Live ambient light preview">
+          <div class="hero-main">
+            <div class="room" id="room">
+              <svg class="room-art" viewBox="0 0 640 290" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <linearGradient id="wall" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#292a30"/><stop offset="1" stop-color="#171a23"/></linearGradient>
+                  <linearGradient id="floor" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#373234"/><stop offset="1" stop-color="#15151d"/></linearGradient>
+                  <linearGradient id="shade" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#353a41"/><stop offset=".62" stop-color="#14161b"/><stop offset="1" stop-color="#28262a"/></linearGradient>
+                  <linearGradient id="arch" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#15171f"/><stop offset="1" stop-color="#292527"/></linearGradient>
+                  <radialGradient id="wall-wash"><stop stop-color="var(--lamp)" stop-opacity=".90"/><stop offset=".38" stop-color="var(--lamp)" stop-opacity=".45"/><stop offset=".73" stop-color="var(--lamp)" stop-opacity=".13"/><stop offset="1" stop-color="var(--lamp)" stop-opacity="0"/></radialGradient>
+                  <linearGradient id="beam" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="var(--lamp)" stop-opacity=".50"/><stop offset=".7" stop-color="var(--lamp)" stop-opacity=".07"/><stop offset="1" stop-color="var(--lamp)" stop-opacity="0"/></linearGradient>
+                  <pattern id="panels" width="12" height="290" patternUnits="userSpaceOnUse"><path d="M1 0v290" stroke="#08090f" stroke-opacity=".48" stroke-width="2"/><path d="M3 0v290" stroke="#e0c7aa" stroke-opacity=".11"/></pattern>
+                  <pattern id="grain" width="5" height="7" patternUnits="userSpaceOnUse"><path d="M1 1h1m2 4h1M0 6h1" stroke="#f8e2ca" opacity=".11" stroke-width=".6"/></pattern>
+                </defs>
+                <path d="M0 0h640v253H0z" fill="url(#wall)"/>
+                <path d="M0 0h121v260H0z" fill="url(#panels)"/>
+                <path d="M121 0h2v257h-2z" fill="#181a1e"/>
+                <path d="M0 257h640v33H0z" fill="url(#floor)"/>
+                <path d="M0 0h640v290H0z" fill="url(#grain)"/>
+                <path d="M0 257h640" stroke="#c8aa92" opacity=".16"/>
+                <path d="M480 257V129a72 72 0 0 1 144 0v128z" fill="#77716f" opacity=".43"/>
+                <path d="M486 257V131a66 66 0 0 1 132 0v126z" fill="url(#arch)"/>
+                <path d="M501 257V133a54 54 0 0 1 108 0v124m-54-178v178m-54-57h108" fill="none" stroke="#aea195" stroke-opacity=".22"/>
+                <path d="M502 185h106v71H502z" fill="#292831" opacity=".42"/>
+                <ellipse class="wall-wash" cx="306" cy="193" rx="240" ry="150" fill="url(#wall-wash)"/>
+                <path class="room-beam" d="M253 111h106l84 179H165z" fill="url(#beam)"/>
+                <path d="M0 258h640m-361 1-39 31m128-31 35 31m-241-31-87 31m393-31 88 31" stroke="#bbb1ac" stroke-opacity=".12" fill="none"/>
+                <ellipse cx="358" cy="270" rx="112" ry="6" fill="#08090e" opacity=".45"/>
+                <path d="M284 240h6v27h-6zm154 0h6v27h-6z" fill="#16161b"/>
+                <path d="M277 231h175v10H277z" fill="#292224"/>
+                <path d="M280 229h169l3 3H277z" fill="#8d7061"/>
+                <path d="M414 218c5-7 1-15 9-19m-7 18c-4-9-9-10-13-12m14 10c4-5 10-5 12-5" stroke="#747d6d" fill="none" stroke-linecap="round"/>
+                <path d="M409 216h15l-2 13h-11z" fill="#514343"/>
+                <path d="M306 0v69" stroke="#14151b" stroke-width="3"/>
+                <path d="M307 0v69" stroke="#6b645d" stroke-opacity=".42"/>
+                <path d="M298 66h16v9h-16z" fill="#1a1b21"/>
+                <path d="M306 71c-23 0-33 10-47 32l-7 9h108l-7-9c-14-22-24-32-47-32Z" fill="url(#shade)" stroke="#6d6866" stroke-opacity=".54"/>
+                <ellipse cx="306" cy="112" rx="54" ry="5.3" fill="#100e13"/>
+                <ellipse class="lamp-bulb" cx="306" cy="112" rx="50" ry="3.8" fill="var(--lamp)"/>
+              </svg>
+              <span class="room-tag"><span class="signal"></span> LIVE PREVIEW</span><span class="room-caption">01 <b>/</b> PENDANT STUDY</span>
+            </div>
+            <div class="telemetry" aria-label="Live readings">
+              <div class="telemetry-title micro"><span>FIXTURE OUTPUT</span><span class="telemetry-bars" aria-hidden="true">▂▅▃▆</span></div>
+              <div class="reading"><span>Brightness</span><strong id="live-brightness">100<small>%</small></strong></div>
+              <div class="reading"><span>Color temp</span><strong id="live-temperature">5,500 <small>K</small></strong><small id="live-mired">181 mired</small></div>
+              <div class="reading"><span>RGB <span class="badge rgb-badge" id="rgb-badge" hidden>HSV/RGB</span></span><strong class="rgb-reading"><i id="live-swatch" aria-hidden="true"></i><span id="live-rgb">255, 237, 222</span></strong></div>
+              <div class="reading"><span>Sun position</span><strong id="live-sun">+1.00</strong><small id="live-phase">Solar noon</small></div>
+            </div>
+          </div>
+          <div class="timeline">
+            <button class="play" type="button" id="play" title="Play 24-hour cycle" aria-label="Play 24-hour cycle"><svg class="icon"><use href="#i-play"/></svg></button>
+            <div class="timeline-body">
+              <div class="timeline-info"><div><span class="micro">SIMULATED TIME</span><output id="time-label" for="time-scrubber" aria-live="off">14:30</output></div><span class="micro clock-note">LOCAL CLOCK <b>·</b> 24H LOOP</span></div>
+              <label class="sr-only" for="time-scrubber">Time of day</label>
+              <input id="time-scrubber" class="time-scrubber" type="range" min="0" max="1440" step="any" value="870" aria-valuetext="14:30">
+              <div class="time-markers" id="time-markers"></div>
+            </div>
+          </div>
+        </section>
+        <section class="card chart-card" aria-labelledby="temperature-title">
+          <header class="chart-heading"><div class="chart-title"><h2 id="temperature-title">Color temperature</h2><span class="badge mode" id="temperature-mode">Default</span></div><button class="compare" id="compare-temperature" type="button" aria-pressed="false"><span class="compare-glyph" aria-hidden="true"></span>Compare modes</button></header>
+          <div class="chart-description"><span><i class="spectrum-key"></i> True-color spectrum</span><span>Light temperature through the day, in Kelvin</span></div>
+          <canvas role="img" class="plot temperature-plot" id="temperature-chart" aria-label="Color temperature and true RGB spectrum over 24 hours. Use the time slider to inspect values."></canvas>
+          <div class="chart-legend" id="temperature-legend" hidden></div>
+        </section>
+        <section class="card chart-card" aria-labelledby="brightness-title">
+          <header class="chart-heading"><div class="chart-title"><h2 id="brightness-title">Brightness</h2><span class="badge mode" id="brightness-mode">Default</span></div><button class="compare" id="compare-brightness" type="button" aria-pressed="false"><span class="compare-glyph" aria-hidden="true"></span>Compare modes</button></header>
+          <div class="chart-description"><span><i class="brightness-key"></i> Adaptive brightness</span><span>Light output as a percentage</span></div>
+          <canvas role="img" class="plot brightness-plot" id="brightness-chart" aria-label="Brightness over 24 hours. Use the time slider to inspect values."></canvas>
+          <div class="chart-legend" id="brightness-legend" hidden></div>
+        </section>
+        <section class="card chart-card" aria-labelledby="sun-title">
+          <header class="chart-heading"><div class="chart-title"><h2 id="sun-title">Sun position</h2><span class="badge mode">Solar cycle</span></div><span class="micro sun-chart-note">HORIZON REFERENCE</span></header>
+          <canvas role="img" class="plot sun-plot" id="sun-chart" aria-label="Sun position over 24 hours, above and below the horizon. Use the time slider to inspect values."></canvas>
+        </section>
+      </div>
+      <aside class="sidebar" aria-label="Lighting controls">
+        <header class="section-heading"><h2>Lighting controls</h2><span class="micro parameter-label">PARAMETERS</span><a href="#live-studio" class="button mobile-tune">Back to preview <svg class="icon"><use href="#i-arrow"/></svg></a></header>
+        <form id="controls" autocomplete="off">
+          <details class="control-card" id="brightness-controls" open>
+            <summary><span class="section-icon"><svg class="icon"><use href="#i-sun"/></svg></span><span>Brightness</span><svg class="icon chevron"><use href="#i-chevron"/></svg></summary>
+            <div class="fields" id="brightness-fields"></div>
+          </details>
+          <details class="control-card" id="temperature-controls" open>
+            <summary><span class="section-icon"><svg class="icon"><use href="#i-temp"/></svg></span><span>Color temperature</span><svg class="icon chevron"><use href="#i-chevron"/></svg></summary>
+            <div class="fields" id="temperature-fields"></div>
+          </details>
+          <details class="control-card" id="sleep-controls">
+            <summary><span class="section-icon"><svg class="icon"><use href="#i-moon"/></svg></span><span>Sleep mode &amp; night blend</span><svg class="icon chevron"><use href="#i-chevron"/></svg></summary>
+            <div class="fields" id="sleep-fields"></div>
+          </details>
+          <details class="control-card" id="intensity-controls">
+            <summary><span class="section-icon"><svg class="icon"><use href="#i-dial"/></svg></span><span>Intensity dial</span><svg class="icon chevron"><use href="#i-chevron"/></svg></summary>
+            <div class="fields" id="intensity-fields"><p class="field-hint" id="intensity-hint" hidden></p></div>
+          </details>
+          <details class="control-card" id="sun-controls" open>
+            <summary><span class="section-icon"><svg class="icon"><use href="#i-clock"/></svg></span><span>Sun schedule</span><svg class="icon chevron"><use href="#i-chevron"/></svg></summary>
+            <div class="fields" id="sun-fields">
+              <div class="seasons" aria-label="Season presets">
+                <button type="button" data-season="equinox">Equinox</button><button type="button" data-season="summer">Summer</button><button type="button" data-season="winter">Winter</button><button type="button" data-season="arctic">Arctic Summer</button>
+              </div>
+              <details class="advanced"><summary>Offsets &amp; clamps <svg class="icon chevron"><use href="#i-chevron"/></svg></summary><div class="fields" id="schedule-fields"></div></details>
+              <p class="field-hint">Fixed clock times model a repeating day without a location.</p>
+            </div>
+          </details>
+        </form>
+      </aside>
+    </div>
+    <footer class="footer"><span>Adaptive Lighting Simulator · Built for Home Assistant</span><span><a href="https://adaptive-lighting.nijho.lt/">Documentation</a> <b>·</b> <a href="https://github.com/basnijholt/adaptive-lighting">Source on GitHub</a></span></footer>
+  </main>
+  <dialog class="export-dialog" id="yaml-dialog" aria-labelledby="yaml-title">
+    <div class="dialog-heading"><div><p class="eyebrow"><span class="signal"></span> HOME ASSISTANT</p><h2 id="yaml-title">Export YAML</h2></div><form method="dialog"><button type="submit" class="button icon-button" aria-label="Close export"><svg class="icon"><use href="#i-close"/></svg></button></form></div>
+    <p>Copy a configuration entry for Adaptive Lighting. Add your own light entities before using it.</p>
+    <fieldset class="segmented export-options"><legend class="sr-only">Export scope</legend><label><input type="radio" name="export-scope" value="changed" checked>Only changed values</label><label><input type="radio" name="export-scope" value="full">Full config</label></fieldset>
+    <textarea id="yaml-output" aria-label="Generated YAML" spellcheck="false" readonly></textarea>
+    <p class="field-hint" id="yaml-note"></p>
+    <button class="button primary" id="copy-yaml" type="button"><svg class="icon"><use href="#i-code"/></svg>Copy YAML</button>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

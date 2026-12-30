@@ -8,7 +8,7 @@ This guide will help you install and configure Adaptive Lighting for the first t
 
 ## Prerequisites
 
-- [Home Assistant](https://www.home-assistant.io/) 2025.9.0 or newer
+- [Home Assistant](https://www.home-assistant.io/) 2026.1.0 or newer
 - [HACS](https://hacs.xyz/) (Home Assistant Community Store) installed
 
 ## Installation
@@ -65,6 +65,8 @@ Choose one of two configuration methods:
 
     Restart Home Assistant after changing the YAML configuration.
 
+For either setup, open your profile's device in **Settings** → **Devices & Services**. Turn off **Adapt Brightness** for color-only adaptation, or turn off **Adapt Color** for brightness-only adaptation. The profile stops adjusting and ignores manual changes to the disabled attribute. The limits in the configuration only set the range when adaptation is on.
+
 ## Basic YAML Configuration Example
 
 Here's a simple configuration to get you started:
@@ -85,14 +87,14 @@ adaptive_lighting:
 
 ## Verifying Installation
 
-After configuration, you should see new switches in Home Assistant:
+A new profile named `Main Lights` typically creates these switches in Home Assistant:
 
 - `switch.adaptive_lighting_main_lights`
-- `switch.adaptive_lighting_sleep_mode_main_lights`
-- `switch.adaptive_lighting_adapt_brightness_main_lights`
-- `switch.adaptive_lighting_adapt_color_main_lights`
+- `switch.adaptive_lighting_main_lights_sleep_mode`
+- `switch.adaptive_lighting_main_lights_adapt_brightness`
+- `switch.adaptive_lighting_main_lights_adapt_color`
 
-Turn on `switch.adaptive_lighting_main_lights` to start adapting your lights!
+Older profiles may use different entity IDs. Turn on your profile’s main Adaptive Lighting switch, then turn on one of its lights to see it adapt.
 
 ## Next Steps
 

@@ -10,25 +10,24 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .const import (  # pylint: disable=unused-import
+    BASIC_OPTIONS,
+    CONF_INTERVAL,
     CONF_LIGHTS,
     DOMAIN,
     EXTRA_VALIDATION,
     NONE_STR,
-    SECTION_MISC,
-    SECTION_SLEEP,
-    SECTION_SUNRISE,
-    SECTION_SUNSET,
-    SECTION_TRANSITION,
     VALIDATION_TUPLES,
+    validate_interval,
 )
 from .switch import validate
 
 _LOGGER = logging.getLogger(__name__)
 
 OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS = {
-    "webapp_url": "https://basnijholt.github.io/adaptive-lighting",
+    "webapp_url": "https://adaptive-lighting.nijho.lt/simulator/",
     "docs_url": "https://github.com/basnijholt/adaptive-lighting#readme",
 }
+ADVANCED_OPTIONS_SECTION = "advanced"
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -52,6 +51,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 entry = self.hass.config_entries.async_get_entry(entry_id)
                 if entry:
                     self.source_options = dict(entry.options)
+                    if (interval := self.source_options.get(CONF_INTERVAL)) is not None:
+                        self.source_options[CONF_INTERVAL] = validate_interval(
+                            interval,
+                            fallback_to_default=True,
+                        ).total_seconds()
             return await self.async_step_wait_for_name()
 
         entries = self._async_current_entries()
@@ -132,24 +136,11 @@ def validate_options(user_input: dict[str, Any], errors: dict[str, str]) -> None
 class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle a option flow for Adaptive Lighting."""
 
-    SECTION_MAP: dict[str, set[str]] = {
-        "sleep": SECTION_SLEEP,
-        "sunrise": SECTION_SUNRISE,
-        "sunset": SECTION_SUNSET,
-        "transition": SECTION_TRANSITION,
-        "misc": SECTION_MISC,
-    }
-
-    # Reverse lookup, avoids looping through sections for each(!) option
-    OPTION_TO_SECTION: dict[str, str] = {
-        name: section for section, names in SECTION_MAP.items() for name in names
-    }
-
     def _flatten_section_input(self, user_input: dict[str, Any]) -> dict[str, Any]:
-        """Flatten section input by merging nested section dicts into top level."""
+        """Flatten section input by merging nested 'advanced' dict into top level."""
         flat_input: dict[str, Any] = {}
         for key, value in user_input.items():
-            if key in self.SECTION_MAP and isinstance(value, dict):
+            if key == ADVANCED_OPTIONS_SECTION and isinstance(value, dict):
                 flat_input.update(value)
             else:
                 flat_input[key] = value
@@ -159,16 +150,28 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         """Handle options flow with collapsible sections."""
         conf = self.config_entry
         data = validate(conf)
-        form_data = {**conf.data, **conf.options}
         if conf.source == config_entries.SOURCE_IMPORT:
             return self.async_show_form(
                 step_id="init",
                 data_schema=None,
                 description_placeholders=OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS,
             )
+
+        form_data = {**conf.data, **conf.options}
+        # Prefill the effective interval rather than a rejected legacy value.
+        if (interval := data[CONF_INTERVAL]) is not None:
+            form_data[CONF_INTERVAL] = interval.total_seconds()
+
+        optional_times = {
+            name for name, default, _ in VALIDATION_TUPLES if default == NONE_STR
+        }
         errors: dict[str, str] = {}
         if user_input is not None:
             flat_input = self._flatten_section_input(user_input)
+            # Explicitly override legacy values in entry.data when fields are cleared.
+            flat_input.setdefault(CONF_LIGHTS, [])
+            for name in optional_times:
+                flat_input[name] = flat_input.get(name) or NONE_STR
             validate_options(flat_input, errors)
             if not errors:
                 return self.async_create_entry(title="", data=flat_input)
@@ -195,31 +198,30 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             ),
         }
 
-        full_schema: dict[vol.Marker, Any] = {}
-
-        section_schemas: dict[str, dict[vol.Marker, Any]] = {
-            name: {} for name in self.SECTION_MAP
-        }
-
+        basic_schema: dict[vol.Marker, Any] = {}
+        advanced_schema: dict[vol.Marker, Any] = {}
         for name, default, validation in VALIDATION_TUPLES:
-            key = vol.Optional(name, default=form_data.get(name, default))
-            field_schema = to_replace.get(name, validation)
-
-            section_name = self.OPTION_TO_SECTION.get(name)
-            if section_name:
-                # Option is part of section, put into section schema
-                section_schemas[section_name][key] = field_schema
-            else:
-                # Option is NOT part of section, place at top level
-                full_schema[key] = field_schema
-
-        # Create collapsible sections for each section set
-        for section_name in self.SECTION_MAP:
-            if section_schemas[section_name]:
-                full_schema[vol.Required(section_name)] = data_entry_flow.section(
-                    vol.Schema(section_schemas[section_name]),
-                    data_entry_flow.SectionConfig(collapsed=True),
+            current = form_data.get(name, default)
+            if name == CONF_LIGHTS or name in optional_times:
+                # A schema default would reinsert the old value when the field is cleared.
+                description = (
+                    {"suggested_value": current}
+                    if current and current != NONE_STR
+                    else None
                 )
+                key = vol.Optional(name, description=description)
+            else:
+                key = vol.Required(name, default=current)
+            schema = basic_schema if name in BASIC_OPTIONS else advanced_schema
+            schema[key] = to_replace.get(name, validation)
+
+        full_schema = {
+            **basic_schema,
+            vol.Required(ADVANCED_OPTIONS_SECTION): data_entry_flow.section(
+                vol.Schema(advanced_schema),
+                data_entry_flow.SectionConfig(collapsed=True),
+            ),
+        }
 
         return self.async_show_form(
             step_id="init",
