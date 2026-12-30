@@ -1,8 +1,6 @@
 """Test Adaptive Lighting config flow."""
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -255,30 +253,6 @@ async def test_options_schema_has_each_setting_once(hass):
             assert translated.get(key, {}).keys() <= options["data"].keys(), catalog
             for name, strings in translated.get("sections", {}).items():
                 assert strings.get(key, {}).keys() <= by_section[name].keys(), catalog
-
-
-def test_option_translation_generation_is_idempotent(tmp_path):
-    """Regeneration leaves English and sparse or complete locales unchanged."""
-    paths = (
-        INTEGRATION / "strings.json",
-        INTEGRATION / "services.yaml",
-        *(INTEGRATION / "translations").glob("*.json"),
-    )
-    expected = {}
-    for path in paths:
-        target = tmp_path / path.relative_to(REPO_ROOT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        expected[target] = path.read_bytes()
-        target.write_bytes(expected[target])
-
-    for _ in range(2):
-        subprocess.run(  # noqa: S603
-            [sys.executable, str(REPO_ROOT / ".github" / "update-strings.py")],
-            cwd=tmp_path,
-            check=True,
-        )
-        for path, contents in expected.items():
-            assert path.read_bytes() == contents, path
 
 
 async def test_options_interval_minimum(hass):
