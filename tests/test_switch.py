@@ -6604,6 +6604,72 @@ async def test_forced_adaptation_skips_light_still_turning_off(
     assert _calls_for(calls, ENTITY_LIGHT_1)
 
 
+@pytest.mark.parametrize("detect_non_ha_changes", [False, True])
+async def test_interval_adaptation_skips_light_still_turning_off(
+    hass,
+    freezer,
+    detect_non_ha_changes,
+):
+    """An interval update must not turn on a light that is turning off (#1759)."""
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {CONF_DETECT_NON_HA_CHANGES: detect_non_ha_changes},
+    )
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+    freezer.tick(1)  # the 'on' state must be older than the 'light.turn_off'
+    await _turn_off_but_still_report_on(hass, lights[0])
+
+    calls = _track_adaptive_light_calls(hass)
+    freezer.tick(1)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    # With 'detect_non_ha_changes', a light that stays on is adapted again after the
+    # turn-off window. Without it, the light waits for a new turn-on, see #726.
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert bool(_calls_for(calls, ENTITY_LIGHT_1)) is detect_non_ha_changes
+
+
+async def test_interval_adaptation_skips_turn_off_during_refresh(hass, freezer):
+    """An off command during polling must stop the interval from turning it back on."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(_hass, entity_id):
+        assert entity_id == light.entity_id
+        entered.set()
+        await release.wait()
+
+    freezer.tick(1)  # The stale 'on' report predates the off command.
+    with patch(UPDATE_ENTITY, new=refresh):
+        interval = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            await _turn_off_but_still_report_on(hass, light)
+        finally:
+            release.set()
+            await interval
+    await hass.async_block_till_done()
+    assert not calls
+
+    # A missed off command should not block adaptation after the fade window.
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert _calls_for(calls, light.entity_id)
+
+
 async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer):
     """Startup and the first interval after reload respect a pending fade."""
     lights = await setup_lights(hass)
