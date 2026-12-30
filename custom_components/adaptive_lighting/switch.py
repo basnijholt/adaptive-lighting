@@ -1577,7 +1577,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         context: Context | None = None,
         already_applied: LightControlAttributes = LightControlAttributes.NONE,
         *,
-        on_satisfied: Callable[[State, ServiceData], None] | None = None,
+        on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
     ) -> AdaptationData | None:
         """Prepare `AdaptationData` for adapting a light."""
         adaptation_attributes = self.manager.get_adaption_control_attributes(
@@ -3088,9 +3088,9 @@ class AdaptiveLightingManager:
         switch: AdaptiveSwitch,
         context: Context,
         state: State,
-        satisfied_targets: ServiceData,
+        satisfied: LightControlAttributes,
     ) -> None:
-        """Fill missing comparison axes without recording a command or transition."""
+        """Seed missing comparison axes from a report, not an unsent target."""
         light = state.entity_id
         if (
             switch._removed
@@ -3102,20 +3102,27 @@ class AdaptiveLightingManager:
             return
 
         baseline = self.last_service_data.get(light, {ATTR_ENTITY_ID: light})
-        missing = self.get_adaption_control_attributes(
-            switch,
-            light,
-        ) & ~get_light_control_attributes(baseline)
-        targets = {
+        missing = (
+            satisfied
+            & self.get_adaption_control_attributes(switch, light)
+            & ~get_light_control_attributes(baseline)
+        )
+        keys: set[str] = set()
+        if LightControlAttributes.BRIGHTNESS in missing:
+            keys.add(ATTR_BRIGHTNESS)
+        if LightControlAttributes.COLOR in missing:
+            # Keep native XY without synthetic RGB masking mode and XY comparisons.
+            if state.attributes.get(ATTR_COLOR_MODE) == ColorMode.XY:
+                keys.add(ATTR_XY_COLOR)
+            else:
+                keys.update(COLOR_ATTRS)
+        reported = {
             key: value
-            for key, value in satisfied_targets.items()
-            if (key == ATTR_BRIGHTNESS and LightControlAttributes.BRIGHTNESS in missing)
-            or (key in COLOR_ATTRS and LightControlAttributes.COLOR in missing)
+            for key in keys
+            if (value := state.attributes.get(key)) is not None
         }
-        if targets:
-            if (rgb := targets.get(ATTR_RGB_COLOR)) is not None:
-                targets[ATTR_RGB_COLOR] = rgb_comparison_target(rgb, state.attributes)
-            self.last_service_data[light] = baseline | targets
+        if reported:
+            self.last_service_data[light] = baseline | reported
 
     def record_adaptation_command(
         self,

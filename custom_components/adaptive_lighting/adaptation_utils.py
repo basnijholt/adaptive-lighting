@@ -370,7 +370,7 @@ async def _create_service_call_data_iterator(
     service_datas: list[ServiceData],
     filter_by_state: bool,
     *,
-    on_satisfied: Callable[[State, ServiceData], None] | None = None,
+    on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -380,7 +380,7 @@ async def _create_service_call_data_iterator(
     The main advantage of this generator over a list is that it applies the filter
     at the time when the service data is read instead of up front. This gives greater
     flexibility because entity states can change while the items are iterated.
-    Report satisfied ON targets separately, even if no service call remains.
+    Report satisfied ON axes separately, even if no service call remains.
     """
     for service_data in service_datas:
         if filter_by_state and (entity_id := service_data.get(ATTR_ENTITY_ID)):
@@ -393,11 +393,12 @@ async def _create_service_call_data_iterator(
                     current_entity_state,
                 )
                 if on_satisfied is not None and current_entity_state.state == STATE_ON:
-                    satisfied = {
-                        key: service_data[key]
-                        for key in service_data.keys() - filtered.keys()
-                        if key == ATTR_BRIGHTNESS or key in COLOR_ATTRS
-                    }
+                    skipped = service_data.keys() - filtered.keys()
+                    satisfied = LightControlAttributes.NONE
+                    if ATTR_BRIGHTNESS in skipped:
+                        satisfied |= LightControlAttributes.BRIGHTNESS
+                    if skipped & COLOR_ATTRS:
+                        satisfied |= LightControlAttributes.COLOR
                     if satisfied:
                         on_satisfied(current_entity_state, satisfied)
                 service_data = filtered  # noqa: PLW2901
@@ -478,7 +479,7 @@ def prepare_adaptation_data(
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
     *,
-    on_satisfied: Callable[[State, ServiceData], None] | None = None,
+    on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
