@@ -4335,13 +4335,14 @@ async def test_interval_pacing_yields_to_newer_control(hass, change):
     assert not _calls_for(calls, target)
 
 
+@pytest.mark.parametrize("split", [False, True])
 @pytest.mark.parametrize("mode", list(TakeOverControlMode))
-async def test_interval_pacing_preserves_physical_split_color(hass, mode):
-    """A physical color change during pacing also constrains later phases."""
+async def test_interval_pacing_preserves_physical_color(hass, mode, split):
+    """A physical color change pauses the right axes in combined and split calls."""
     switch, lights = await setup_lights_and_switch(
         hass,
         {
-            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
             CONF_SEND_SPLIT_DELAY: 0,
             CONF_SKIP_REDUNDANT_COMMANDS: False,
             CONF_TAKE_OVER_CONTROL_MODE: mode,
@@ -4374,7 +4375,7 @@ async def test_interval_pacing_preserves_physical_split_color(hass, mode):
             release.set()
             await tick
 
-    assert len(_calls_for(calls, ENTITY_LIGHT_1)) == 2
+    assert len(_calls_for(calls, ENTITY_LIGHT_1)) == (2 if split else 1)
     target_calls = _calls_for(calls, light.entity_id)
     assert not any(ATTR_COLOR_TEMP_KELVIN in call for call in target_calls)
     if mode == TakeOverControlMode.PAUSE_CHANGED:

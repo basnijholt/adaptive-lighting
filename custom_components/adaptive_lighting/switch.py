@@ -111,6 +111,7 @@ from .adaptation_utils import (
     _is_xy_color_satisfied,
     _remove_redundant_attributes,
     build_adaptation_service_data,
+    exclude_adaptation_axes,
     get_light_control_attributes,
     has_effect_attribute,
     manual_control_event_attribute_to_flags,
@@ -1786,11 +1787,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                         return
                     if pacing is not None:
                         reported_changes |= self._interval_report_changes(data, before)
-                    if not self._interval_phase_allowed(
-                        data,
+                    service_data = self._filter_interval_service_data(
+                        light,
                         service_data,
                         reported_changes,
-                    ):
+                    )
+                    if service_data is None:
                         continue
                 elif (
                     not data.force
@@ -1810,24 +1812,22 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     pacing.next_send = self.hass.loop.time() + pacing.gap
                 sent = True
 
-    def _interval_phase_allowed(
+    def _filter_interval_service_data(
         self,
-        data: AdaptationData,
+        light: str,
         service_data: ServiceData,
         reported_changes: LightControlAttributes,
-    ) -> bool:
-        light = data.entity_id
-        axes = get_light_control_attributes(service_data)
+    ) -> ServiceData | None:
         allowed = self.manager.get_adaption_control_attributes(
             self,
             light,
             extra_manual=reported_changes,
         )
         task = asyncio.current_task()
-        return not (axes & ~allowed) and not any(
-            axis in axes and owner is not task
-            for axis, owner in self.manager.adaptation_owners(light)
-        )
+        for axis, owner in self.manager.adaptation_owners(light):
+            if owner is not task:
+                allowed &= ~axis
+        return exclude_adaptation_axes(service_data, ~allowed)
 
     def _interval_report_changes(
         self,
