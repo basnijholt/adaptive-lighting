@@ -2217,6 +2217,53 @@ async def test_manual_control_state_updates_without_adaptation(
     assert attrs["manual_control_color"] == []
 
 
+async def test_zero_brightness_is_compared_while_light_is_on(hass, freezer, cleanup):
+    """A physical dimmer can pause brightness at zero without turning off."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_INTERVAL: 3600,
+            CONF_AUTORESET_CONTROL: 7200,
+        },
+    )
+    entity_id = light.entity_id
+    assert hass.states.get(entity_id).attributes[ATTR_BRIGHTNESS] == 128
+    assert not switch.extra_state_attributes["autoreset_time_remaining"]
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    calls = _track_adaptive_light_calls(hass)
+
+    for brightness, remaining, event_count in (
+        (0, 7200, 1),
+        (0, 7110, 1),
+        (25, 7020, 1),
+        (26, 7200, 2),
+    ):
+        freezer.tick(90)
+        set_light_brightness(light, brightness)
+        light.async_set_context(Context())
+        light.async_write_ha_state()
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes[ATTR_BRIGHTNESS] == brightness
+        assert len(events) == event_count
+        assert switch.extra_state_attributes["autoreset_time_remaining"] == {
+            entity_id: remaining,
+        }
+
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
+        LightControlAttributes.BRIGHTNESS,
+        LightControlAttributes.BRIGHTNESS,
+    ]
+    assert not calls
+
+
 async def test_manual_control_event_reports_accumulated_axes(hass):
     """The second manual adjustment reports both now-paused axes."""
     _, (light, *_) = await setup_lights_and_switch(hass)
@@ -3246,6 +3293,37 @@ def test_attributes_have_changed():
         new_attributes={ATTR_BRIGHTNESS: 1, ATTR_COLOR_TEMP_KELVIN: 2702},
         **kwargs,
     )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "brightness_changed"),
+    [
+        ({ATTR_BRIGHTNESS: 0}, {ATTR_BRIGHTNESS: 25}, False),
+        ({ATTR_BRIGHTNESS: 0}, {ATTR_BRIGHTNESS: 26}, True),
+        ({}, {ATTR_BRIGHTNESS: 128}, False),
+        ({ATTR_BRIGHTNESS: None}, {ATTR_BRIGHTNESS: 128}, False),
+    ],
+    ids=["boundary", "above-boundary", "missing", "none"],
+)
+def test_attributes_have_changed_zero_and_missing_brightness(
+    first,
+    second,
+    brightness_changed,
+):
+    """Zero is a real reading in either direction; missing data is not."""
+    brightness = (
+        LightControlAttributes.BRIGHTNESS
+        if brightness_changed
+        else LightControlAttributes.NONE
+    )
+    for old, new in ((first, second), (second, first)):
+        assert _attributes_have_changed("light.test", old, new, Context()) == brightness
+        assert _attributes_have_changed(
+            "light.test",
+            {**old, ATTR_COLOR_TEMP_KELVIN: 2700},
+            {**new, ATTR_COLOR_TEMP_KELVIN: 4000},
+            Context(),
+        ) == (brightness | LightControlAttributes.COLOR)
 
 
 async def test_state_change_handlers(hass):
@@ -7980,7 +8058,14 @@ async def test_detect_non_ha_changes_after_intercepted_turn_on(hass, split, clea
         },
     )
 
-    await _call_light(hass, SERVICE_TURN_ON, light.entity_id)
+    origin = await _admin_context(hass, "dimmer_readback_origin")
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: light.entity_id},
+        context=origin,
+        blocking=True,
+    )
     await asyncio.gather(*switch.manager.adaptation_tasks)
     await hass.async_block_till_done()
     assert light.brightness == 128
@@ -7988,7 +8073,16 @@ async def test_detect_non_ha_changes_after_intercepted_turn_on(hass, split, clea
     assert not switch.manager.get_manual_control_attributes(light.entity_id)
 
     # Only polling reveals the new brightness; no HA light service was called.
-    set_light_brightness(light, 200)
+    set_light_brightness(light, 0)
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 50,
+            ATTR_COLOR_TEMP_KELVIN: 4000,
+            "force_rgb_color": False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass)
 
     async def report_brightness(_hass, _entity_id):
         light.async_write_ha_state()
@@ -8002,7 +8096,10 @@ async def test_detect_non_ha_changes_after_intercepted_turn_on(hass, split, clea
         switch.manager.get_manual_control_attributes(light.entity_id)
         == LightControlAttributes.BRIGHTNESS
     )
-    assert light.brightness == 200
+    assert light.brightness == 0
+    assert light.color_temp_kelvin == 4000
+    assert len(calls) == 1
+    assert ATTR_BRIGHTNESS not in calls[0]
 
 
 @pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
@@ -10347,6 +10444,55 @@ async def test_shutdown_cancels_pending_recovery(hass, recovery_delays):
             await stopping
             remove_job()
         refresh.assert_not_awaited()
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "new_state",
+    [STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN, None],
+    ids=["off", "unavailable", "unknown", "removed"],
+)
+async def test_interval_refresh_skips_non_on_or_removed_light(hass, new_state):
+    """A light lost during polling neither becomes manual nor gets re-adapted."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_INTERVAL: 3600,
+            CONF_AUTORESET_CONTROL: 7200,
+        },
+    )
+    entity_id = light.entity_id
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    calls = _track_adaptive_light_calls(hass)
+
+    async def refresh(hass, entity_id):
+        if new_state is None:
+            assert hass.states.async_remove(entity_id)
+        else:
+            # Some devices retain stale light attributes even when no longer on.
+            hass.states.async_set(
+                entity_id,
+                new_state,
+                {**state.attributes, ATTR_BRIGHTNESS: 200},
+            )
+
+    with patch(UPDATE_ENTITY, side_effect=refresh) as update_entity:
+        await switch._async_update_at_interval_action()
+        await hass.async_block_till_done()
+
+    update_entity.assert_awaited_once_with(hass, entity_id)
+    current = hass.states.get(entity_id)
+    assert (current.state if current else None) == new_state
+    assert not switch.extra_state_attributes["manual_control"]
+    assert not switch.extra_state_attributes["autoreset_time_remaining"]
+    assert not events
     assert not calls
 
 

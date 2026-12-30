@@ -925,8 +925,8 @@ def _attributes_have_changed(
 
     if (
         LightControlAttributes.BRIGHTNESS in attributes
-        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS))
-        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS))
+        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS)) is not None
+        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS)) is not None
         and abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE
     ):
         _LOGGER.debug(
@@ -1549,7 +1549,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         )
 
         state = self.hass.states.get(light)
-        assert state is not None
+        if state is None:
+            return None
         features = _supported_features(state)
         service_data = build_adaptation_service_data(
             light,
@@ -3887,7 +3888,8 @@ class AdaptiveLightingManager:
         if enabled.has_none() or last_service_data is None:
             return LightControlAttributes.NONE
         refreshed_state = self.hass.states.get(light)
-        assert refreshed_state is not None
+        if refreshed_state is None or refreshed_state.state != STATE_ON:
+            return LightControlAttributes.NONE
         self.consume_pending_manual_control_state(light, refreshed_state)
 
         manual_control = self.get_manual_control_attributes(light)
