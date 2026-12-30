@@ -519,6 +519,20 @@ async def test_adaptive_lighting_switches(hass):
     assert len(data) == 5
 
 
+async def test_simple_switch_names_are_translatable(hass):
+    """The Sleep Mode / Adapt Color / Adapt Brightness names come from translations."""
+    await setup_switch(hass, {})
+    registry = entity_registry.async_get(hass)
+    for entity_id, key, name in (
+        (ENTITY_SLEEP_MODE_SWITCH, "sleep_mode", "Sleep Mode"),
+        (ENTITY_ADAPT_COLOR_SWITCH, "adapt_color", "Adapt Color"),
+        (ENTITY_ADAPT_BRIGHTNESS_SWITCH, "adapt_brightness", "Adapt Brightness"),
+    ):
+        assert registry.async_get(entity_id).translation_key == key
+        friendly_name = hass.states.get(entity_id).attributes["friendly_name"]
+        assert friendly_name.endswith(f" {name}")
+
+
 def async_process_ha_core_config(hass, config):
     """Set up the Home Assistant configuration."""
     try:
