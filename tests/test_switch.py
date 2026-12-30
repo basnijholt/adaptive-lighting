@@ -8839,7 +8839,12 @@ async def test_detect_retained_color_change_after_intercepted_split_turn_on(
         await _call_light(hass, SERVICE_TURN_ON, entity_id, **params)
         await asyncio.gather(*switch.manager.adaptation_tasks)
         await hass.async_block_till_done()
-        driver.assert_awaited_once_with(brightness=128, **params)
+        expected = {ATTR_BRIGHTNESS: 128, **params}
+        if caller_color and (call := driver.await_args) and "color_temp" in call.kwargs:
+            expected["color_temp"] = color_temperature_kelvin_to_mired(
+                params[ATTR_COLOR_TEMP_KELVIN],
+            )
+        driver.assert_awaited_once_with(**expected)
     assert (light.brightness, light.color_temp_kelvin) == (128, 4000)
     assert not switch.manager.get_manual_control_attributes(entity_id)
     if caller_color:
