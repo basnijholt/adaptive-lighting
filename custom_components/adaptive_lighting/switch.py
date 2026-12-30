@@ -1013,7 +1013,7 @@ def _attributes_have_changed(
 class _IntervalUpdate:
     context: Context
     task: asyncio.Task[Any]
-    on_periods: dict[str, datetime.datetime]
+    targets: dict[str, tuple[State, Event[EventCallServiceData] | None]]
 
 
 class AdaptiveSwitch(SwitchEntity, RestoreEntity):
@@ -1080,7 +1080,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         # Set and unset tracker in async_turn_on and async_turn_off
         self.remove_listeners: list[CALLBACK_TYPE] = []
         self.remove_interval: CALLBACK_TYPE = lambda: None
-        self._interval_listener: object | None = None
         self._interval_update: _IntervalUpdate | None = None
         _LOGGER.debug(
             "%s: Setting up with '%s',"
@@ -1354,30 +1353,25 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         """
         self._remove_interval_listener()
 
-        # An adaptation takes a little longer than its nominal duration due processing overhead,
-        # so we factor this in to avoid overlapping adaptations. Since this is a constant value,
-        # it might not cover all cases, but if large enough, it covers most.
-        # Ideally, the interval and adaptation are a coupled process where a finished adaptation
-        # triggers the next, but that requires a larger architectural change.
+        # Preserve the cadence, including split delays and processing overhead.
         adaptation_interval = (
             self._interval
             + timedelta(milliseconds=self._send_split_delay)
             + timedelta(seconds=INTERVAL_PROCESSING_OVERHEAD)
         )
-        listener = self._interval_listener = object()
-
-        async def _on_interval(now: datetime.datetime) -> None:
-            if self._interval_listener is listener:
-                await self._async_update_at_interval_action(now)
 
         @callback
         def _start_periodic_listener(_now: datetime.datetime | None = None) -> None:
-            if self._interval_listener is listener:
-                self.remove_interval = async_track_time_interval(
-                    self.hass,
-                    action=_on_interval,
-                    interval=adaptation_interval,
-                )
+
+            async def _on_interval(now: datetime.datetime) -> None:
+                if self.remove_interval is remove:
+                    await self._async_update_at_interval_action(now)
+
+            remove = self.remove_interval = async_track_time_interval(
+                self.hass,
+                action=_on_interval,
+                interval=adaptation_interval,
+            )
 
         # Register after the offset. The first periodic tick is at offset +
         # interval, then subsequent ticks keep the configured interval.
@@ -1410,11 +1404,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     def _cancel_interval_update(self) -> None:
         if (update := self._interval_update) is not None:
-            self._interval_update = None
             update.task.cancel()
 
     def _remove_interval_listener(self) -> None:
-        self._interval_listener = None
         self._cancel_interval_update()
         self.remove_interval()
         self.remove_interval = lambda: None
@@ -1520,27 +1512,24 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         now: Any = None,  # noqa: ARG002
     ) -> None:
         """Update the attributes and pace this tick's new adaptations."""
-        if not self.is_on or self._removed or self.manager._stopping:
+        if (
+            self._interval_update
+            or not self.is_on
+            or self._removed
+            or self.manager._stopping
+        ):
             return
-        self._cancel_interval_update()
         task = asyncio.current_task()
         assert task is not None
-        update = self._interval_update = _IntervalUpdate(
-            self.create_context("interval"),
-            task,
-            {},
-        )
+        context = self.create_context("interval")
+        self._interval_update = _IntervalUpdate(context, task, {})
         try:
             await self._update_attrs_and_maybe_adapt_lights(
-                context=update.context,
+                context=context,
                 transition=self._transition,
             )
-        except asyncio.CancelledError:
-            if self._interval_update is update:
-                raise
         finally:
-            if self._interval_update is update:
-                self._interval_update = None
+            self._interval_update = None
 
     async def prepare_adaptation_data(
         self,
@@ -1745,10 +1734,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         prefer_rgb_color: bool | None = None,
         force: bool = False,
     ) -> None:
-        if is_our_context(context, "interval") and not self._interval_is_current(
-            context,
-            light,
-        ):
+        if is_our_context(context, "interval") and not is_on(self.hass, light):
             return
         if (lock := self.manager.turn_off_locks.get(light)) and lock.locked():
             _LOGGER.debug("%s: '%s' is locked", self._name, light)
@@ -1771,7 +1757,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     async def _execute_adaptation_calls(self, data: AdaptationData) -> None:
         """Executes a sequence of adaptation service calls for the given service datas."""
         is_interval = is_our_context(data.context, "interval")
-        first_send = True
         for index in range(data.max_length):
             is_first_call = index == 0
 
@@ -1792,7 +1777,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 break
 
             if (
-                not data.force
+                not is_interval
+                and not data.force
                 and not is_on(self.hass, data.entity_id)
                 # Proactive adaptations come from `light.turn_on`.
                 and not self.manager.is_proactively_adapting(
@@ -1809,44 +1795,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 return
 
             if is_interval:
-                if (
-                    self.manager._stopping
-                    or not self.is_on
-                    or (
-                        first_send
-                        and not self._interval_is_current(data.context, data.entity_id)
-                    )
-                ):
+                if not self._interval_is_current(data.context, data.entity_id):
                     return
-                # Axes can be paused since planning, including between split calls.
-                planned = get_light_control_attributes(service_data)
-                allowed = planned & self.manager.get_adaption_control_attributes(
+                allowed = self.manager.get_adaption_control_attributes(
                     self,
                     data.entity_id,
                 )
-                if not allowed:
+                if get_light_control_attributes(service_data) & ~allowed:
                     continue
-                if allowed != planned:
-                    excluded = (
-                        COLOR_ATTRS
-                        if allowed == LightControlAttributes.BRIGHTNESS
-                        else BRIGHTNESS_ATTRS
-                    )
-                    service_data = {
-                        key: value
-                        for key, value in service_data.items()
-                        if key not in excluded
-                    }
-
-            # A turn-off can arrive during an interval refresh, before there is
-            # an adaptation task for the off listener to cancel.
-            if is_interval and self.manager.turn_off_in_progress(data.entity_id):
-                _LOGGER.debug(
-                    "%s: Skipping adaptation of %s because it is still turning off",
-                    self._name,
-                    data.entity_id,
-                )
-                return
 
             _LOGGER.debug(
                 "%s: Scheduling 'light.turn_on' with the following 'service_data': %s"
@@ -1859,9 +1815,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             started_timer_task = self.manager.record_adaptation_command(
                 service_data,
                 data.context.id,
-                transition_grace=SEND_TRANSITION_GRACE if first_send else 0,
+                transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
             )
-            first_send = False
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -2035,33 +1990,27 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if not filtered_lights:
             return
 
-        interval_update = self._interval_update
-        paced = interval_update is not None and interval_update.context is context
-        if interval_update is not None and paced:
-            interval_update.on_periods = {
-                light: state.last_changed
+        batch = self._interval_update if is_our_context(context, "interval") else None
+        if batch is not None:
+            batch.targets = {
+                light: (state, self.manager.turn_off_event.get(light))
                 for light in filtered_lights
                 if (state := self.hass.states.get(light)) is not None
             }
-            grace = SEND_TRANSITION_GRACE if self._transition else 0
-            headroom = self._interval.total_seconds() - self._transition - grace
+            headroom = self._interval.total_seconds() - self._transition
+            if self._transition:
+                headroom -= SEND_TRANSITION_GRACE
             window = min(INTERVAL_PROCESSING_OVERHEAD, max(0, headroom))
             gap = window / len(filtered_lights)
-            next_dispatch = self.hass.loop.time()
+            next_send = self.hass.loop.time()
 
         tasks: list[asyncio.Task[None]] = []
         for light in filtered_lights:
-            is_current = recovery_is_current
-            checked = None
-            if paced:
-                if not self._interval_is_current(context, light):
-                    continue
-
-                def is_current(light=light) -> bool:
-                    nonlocal checked
-                    checked = self._interval_light_is_current(context, light)
-                    return checked
-
+            is_current = (
+                partial(self._interval_is_current, context, light)
+                if batch is not None
+                else recovery_is_current
+            )
             # A dial change can supersede our own transition, but its in-flight
             # state is not evidence of a physical override.
             await self.manager.update_manually_controlled_from_untracked_change(
@@ -2083,10 +2032,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             ):
                 continue
 
-            # Reuse the guard result if the poll already checked it on return.
-            if checked is None and is_current is not None:
-                checked = is_current()
-            if checked is False:
+            if batch is not None and batch.task.cancelling():
+                break
+            if recovery_is_current is not None and not recovery_is_current():
                 continue
 
             # Performance optimization: Skip adaptation task if all attributes are
@@ -2100,12 +2048,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 )
                 continue
 
-            # Time spent polling already separates dispatches. Add only the
-            # remainder of the spacing budget, never a deadline for the refresh.
-            if paced and (delay := next_dispatch - self.hass.loop.time()) > 0:
+            # Polling already separates dispatches; sleep only the remainder.
+            if batch is not None and (delay := next_send - self.hass.loop.time()) > 0:
                 await asyncio.sleep(delay)
-                if not is_current():
-                    continue
 
             _LOGGER.debug(
                 "%s: Calling _adapt_light from _update_attrs_and_maybe_adapt_lights:"
@@ -2125,35 +2070,36 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 await coro
             else:
                 tasks.append(self.hass.async_create_task(coro))
-                if paced:
-                    next_dispatch = self.hass.loop.time() + gap
+                if batch is not None:
+                    next_send = self.hass.loop.time() + gap
         if tasks:
-            done = asyncio.gather(*tasks)
-            # Keep admitted splits independent of producer cancellation.
-            await (asyncio.shield(done) if paced else done)
+            await asyncio.gather(*tasks)
 
     def _interval_is_current(self, context: Context, light: str) -> bool:
         update = self._interval_update
         state = self.hass.states.get(light)
-        return (
-            update is not None
-            and update.context is context
-            and self.hass.is_running
-            and self.enabled
-            and state is not None
-            and state.state == STATE_ON
-            and state.last_changed == update.on_periods.get(light)
-            and light in self.lights
-        )
-
-    def _interval_light_is_current(self, context: Context, light: str) -> bool:
-        """Reject stale interval targets before using a refresh or admitting work."""
-        return (
-            self._interval_is_current(context, light)
-            and (light in self._configured_lights or light in self._resolve_lights())
-            and not self.manager.turn_off_in_progress(light)
-            and not self.manager.is_transition_timer_running(light)
-        )
+        if (
+            update is None
+            or update.context is not context
+            or update.task.cancelling()
+            or self.manager._stopping
+            or not self.hass.is_running
+            or not self.is_on
+            or (target := update.targets.get(light)) is None
+            or state is None
+            or state.state != STATE_ON
+            or state.last_changed != target[0].last_changed
+        ):
+            return False
+        # An off arriving during this pass stays relevant even after its fade.
+        if self.manager.turn_off_in_progress(
+            light,
+            include_expired=self.manager.turn_off_event.get(light) is not target[1],
+        ):
+            return False
+        if light in self._configured_lights and not _is_light_group(state):
+            return True
+        return light in self._resolve_lights()
 
     def _recovery_is_current(
         self,
@@ -4186,13 +4132,22 @@ class AdaptiveLightingManager:
             return turn_off_event
         return None
 
-    def turn_off_in_progress(self, entity_id: str) -> bool:
+    def turn_off_in_progress(
+        self,
+        entity_id: str,
+        *,
+        include_expired: bool = False,
+    ) -> bool:
         """Check if a 'light.turn_off' was sent but the light still reports 'on'.
 
         Some lights report 'off' only seconds after the command, so for that
         time the state still shows 'on' from before the 'light.turn_off'.
+        A pass can also check for off intent received during the pass,
+        regardless of the fade duration.
         """
-        turn_off_event = self._active_turn_off_event(entity_id)
+        turn_off_event = self.turn_off_event.get(entity_id)
+        if not include_expired:
+            turn_off_event = self._active_turn_off_event(entity_id)
         if turn_off_event is None:
             return False
 
