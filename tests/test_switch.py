@@ -43,6 +43,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+    CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_DETECT_NON_HA_CHANGES,
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
@@ -8711,9 +8712,22 @@ async def test_detect_non_ha_color_change_after_manual_reset(hass, change_bright
     assert manual(entity_id) == LightControlAttributes.COLOR
 
 
-@pytest.mark.parametrize("mode", [ColorMode.HS, ColorMode.XY])
-async def test_matching_xy_after_manual_reset_uses_reported_mode(hass, mode):
-    """The same report isn't manual, but a later color or native XY mode change is."""
+@pytest.mark.parametrize(
+    ("mode", "next_mode", "detect_mode"),
+    [
+        pytest.param(ColorMode.HS, ColorMode.HS, True, id="color-change"),
+        pytest.param(ColorMode.XY, ColorMode.HS, True, id="xy-to-hs"),
+        pytest.param(ColorMode.HS, ColorMode.XY, True, id="hs-to-xy"),
+        pytest.param(ColorMode.HS, ColorMode.XY, False, id="mode-detection-disabled"),
+    ],
+)
+async def test_matching_xy_after_manual_reset_uses_reported_mode(
+    hass,
+    mode,
+    next_mode,
+    detect_mode,
+):
+    """Distinguish an unchanged report from a color or mode-only scene change."""
     light = _InterceptColorLight("Bulb", mode)
     light._attr_supported_color_modes = {ColorMode.HS, ColorMode.XY}
     white_xy = color_temperature_to_planckian_xy(3500)
@@ -8737,6 +8751,7 @@ async def test_matching_xy_after_manual_reset_uses_reported_mode(hass, mode):
             CONF_USE_XY_FOR_COLOR_TEMP: True,
             CONF_TAKE_OVER_CONTROL: True,
             CONF_DETECT_NON_HA_CHANGES: True,
+            **({} if detect_mode else {CONF_DETECT_COLOR_MODE_CHANGES: False}),
             CONF_SKIP_REDUNDANT_COMMANDS: True,
             CONF_MIN_BRIGHTNESS: 50,
             CONF_MAX_BRIGHTNESS: 50,
@@ -8761,13 +8776,26 @@ async def test_matching_xy_after_manual_reset_uses_reported_mode(hass, mode):
     assert not manual(entity_id)
     assert not events
 
-    # Change HS color, or switch from native XY to the same white in HS.
-    light._attr_color_mode = ColorMode.HS
-    light._attr_hs_color = (120, 100) if mode == ColorMode.HS else white_hs
+    # Simulate a scene changing the HS color or switching modes at the same white.
+    light._attr_color_mode = next_mode
+    if next_mode == ColorMode.HS:
+        light._attr_hs_color = (120, 100) if mode == next_mode else white_hs
+    else:
+        light._attr_xy_color = white_xy
     light.async_write_ha_state()
+    report = hass.states.get(entity_id).attributes
+    assert report[ATTR_COLOR_MODE] == next_mode
+    if mode != next_mode:
+        assert report[ATTR_XY_COLOR] == pytest.approx(white_xy, abs=0.002)
     await switch._async_update_at_interval_action()
     await hass.async_block_till_done()
-    assert manual(entity_id) == LightControlAttributes.COLOR
+    changed = (
+        LightControlAttributes.COLOR if detect_mode else LightControlAttributes.NONE
+    )
+    assert manual(entity_id) == changed
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == (
+        [changed] if changed else []
+    )
     assert not calls
 
 

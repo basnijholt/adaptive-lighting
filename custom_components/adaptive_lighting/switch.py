@@ -248,6 +248,9 @@ BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
+# Only skipped-color baselines carry this metadata, not commands or manual state.
+_SKIPPED_COLOR_MODE = "_skipped_color_mode"
+
 # Extra seconds the transition timer lasts when an adaptation is sent, because
 # lights can report the new state later than the transition itself takes, see
 # #1655 (a Hue light took up to ~1.4 s to report a 1 s transition).
@@ -897,6 +900,11 @@ def _has_color_mode_changed(
     This must be called BEFORE _add_missing_attributes() to detect mode changes
     using the original attributes. See issue #1275.
     """
+    reported_mode = old_attributes.get(_SKIPPED_COLOR_MODE)
+    current_mode = new_attributes.get(ATTR_COLOR_MODE)
+    if reported_mode is not None and current_mode not in (None, ColorMode.UNKNOWN):
+        return reported_mode != current_mode
+
     old_has_color_temp = old_attributes.get(ATTR_COLOR_TEMP_KELVIN) is not None
     old_has_rgb = old_attributes.get(ATTR_RGB_COLOR) is not None
     old_has_xy = old_attributes.get(ATTR_XY_COLOR) is not None
@@ -920,7 +928,7 @@ def _has_color_mode_changed(
         new_mode = "color_temp"
     elif old_mode == "xy" and new_has_xy:
         # HA synthesizes RGB for XY reports, and XY for other color modes.
-        new_mode = new_attributes.get(ATTR_COLOR_MODE) or "xy"
+        new_mode = current_mode or "xy"
     elif new_has_rgb:
         new_mode = "rgb"
     elif new_has_xy:
@@ -3107,6 +3115,7 @@ class AdaptiveLightingManager:
             if state is not None and state.state == STATE_ON:
                 self.state_before_color_command[light] = state
             # Replace the color target but retain brightness for split commands.
+            baseline.pop(_SKIPPED_COLOR_MODE, None)
             for key in COLOR_ATTRS:
                 baseline.pop(key, None)
         baseline.update(service_data)
@@ -3428,6 +3437,9 @@ class AdaptiveLightingManager:
             if (value := state.attributes.get(key)) is not None
         }
         if reported:
+            mode = state.attributes.get(ATTR_COLOR_MODE)
+            if reported.keys() & COLOR_ATTRS and mode not in (None, ColorMode.UNKNOWN):
+                reported[_SKIPPED_COLOR_MODE] = mode
             self.last_service_data[light] = baseline | reported
 
     def rebase_adaptation_baseline(
@@ -3457,6 +3469,8 @@ class AdaptiveLightingManager:
                     self.update_manual_control_state(light, state, axis)
 
             if (baseline := self.last_service_data.get(light)) is not None:
+                if axis == LightControlAttributes.COLOR:
+                    baseline.pop(_SKIPPED_COLOR_MODE, None)
                 for key in keys:
                     baseline.pop(key, None)
                     if (
