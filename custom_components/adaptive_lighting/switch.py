@@ -195,7 +195,9 @@ from .const import (
     validate_interval,
 )
 from .hass_utils import (
+    ServiceCallInterception,
     async_check_target_permissions,
+    is_nested_adapted_dispatch,
     setup_service_call_interceptor,
     target_entities,
 )
@@ -2594,7 +2596,7 @@ class AdaptiveLightingManager:
         self,
         call: ServiceCall,
         service_data: ServiceData,
-    ) -> list[ServiceCallDispatch] | None:
+    ) -> ServiceCallInterception | None:
         """Intercept `light.turn_on` and `light.toggle` service calls and adapt them.
 
         It is possible that the calls are made for multiple lights at once,
@@ -2641,11 +2643,29 @@ class AdaptiveLightingManager:
             service_data,
         )
 
+        entity_ids = self._get_entity_list(service_data)
+        if (
+            call.service == SERVICE_TURN_ON
+            and not service_data[CONF_PARAMS]
+            and len(entity_ids) == 1
+            and is_nested_adapted_dispatch(self.hass, call.context.id, entity_ids[0])
+        ):
+            # Let the original driver handle the bare call without re-entering its setter.
+            return None
+
+        return await self._intercept_turn_on(call, service_data, entity_ids)
+
+    async def _intercept_turn_on(
+        self,
+        call: ServiceCall,
+        service_data: ServiceData,
+        entity_ids: list[str],
+    ) -> ServiceCallInterception | None:
+        """Adapt and route targets after the interceptor's early checks."""
         # Because `_service_interceptor_turn_on_single_light_handler` modifies the
         # original service data, we need to make a copy of it to use in the `skipped` call
         service_data_copy = deepcopy(service_data)
 
-        entity_ids = self._get_entity_list(service_data)
         # Note: we do not expand light groups anywhere in this method, instead
         # we skip them and rely on the followup call that HA will make
         # with the expanded entity IDs.
@@ -2689,7 +2709,7 @@ class AdaptiveLightingManager:
 
         # Intercept the call for first switch and call _adapt_light for the rest
         has_intercepted = False  # Can only intercept a turn_on call once
-        partitions = None
+        interception = None
         replay_in_parallel = False
         for switch, _entity_ids in switch_to_eids.items():
             transition = original_params.get(
@@ -2717,7 +2737,7 @@ class AdaptiveLightingManager:
                     "(3) _service_interceptor_turn_on_handler: intercepting entity_ids='%s'",
                     _entity_ids,
                 )
-                partitions = (
+                interception = (
                     await self._service_interceptor_turn_on_single_light_handler(
                         entity_ids=_entity_ids,
                         switch=switch,
@@ -2729,6 +2749,12 @@ class AdaptiveLightingManager:
                         preserve_color=preserve_color,
                     )
                 )
+                if (
+                    interception is not None
+                    and len(entity_ids) == 1
+                    and service_data[ATTR_ENTITY_ID] == entity_ids
+                ):
+                    interception.adapted_entity_id = entity_ids[0]
                 has_intercepted = True
                 continue
 
@@ -2785,9 +2811,11 @@ class AdaptiveLightingManager:
                 context=context,
             )
             if replay_in_parallel:
-                return [*(partitions or []), replay]
+                interception = interception or ServiceCallInterception()
+                interception.additional.append(replay)
+                return interception
             await replay()
-        return partitions
+        return interception
 
     def _intercepted_kelvin_to_rgb(
         self,
@@ -2973,7 +3001,7 @@ class AdaptiveLightingManager:
         caller_axes: LightControlAttributes,
         planckian_xy: bool,
         preserve_color: bool,
-    ) -> list[ServiceCallDispatch] | None:
+    ) -> ServiceCallInterception | None:
         _LOGGER.debug(
             "Intercepted TURN_ON call with data %s (%s)",
             data,
@@ -3033,9 +3061,10 @@ class AdaptiveLightingManager:
                 transition,
                 planckian_xy=planckian_xy,
             )
+        interception = ServiceCallInterception(additional=partitions or [])
         if preserve_color:
             # Brightness is now shared, and the caller supplied color. No follow-up.
-            return partitions
+            return interception
 
         # Schedule additional service calls for the remaining adaptation data.
         # We cannot know here whether there is another call to follow (since the
@@ -3071,7 +3100,7 @@ class AdaptiveLightingManager:
         # Remove tasks that are done
         if done_tasks := [t for t in self.adaptation_tasks if t.done()]:
             self.adaptation_tasks.difference_update(done_tasks)
-        return partitions
+        return interception
 
     def record_adaptation_command(
         self,

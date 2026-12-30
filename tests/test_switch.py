@@ -8578,6 +8578,75 @@ class _InterceptColorLight(LightEntity):
         self.async_write_ha_state()
 
 
+class _ReentryTestLight(_InterceptColorLight):
+    """A light the test can turn off again between calls."""
+
+    async def async_turn_off(self, **_kwargs):
+        self._attr_is_on = False
+        self.async_write_ha_state()
+
+
+@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TOGGLE])
+async def test_intercept_template_bare_reentry(hass, caplog, service):
+    """A setter can call its still-off template without AL entering it again."""
+    facade = "light.reentry_facade"
+    backing = _ReentryTestLight("Reentry Backing", ColorMode.BRIGHTNESS)
+    other = _ReentryTestLight("Reentry Peer", ColorMode.BRIGHTNESS)
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([backing, other])
+
+    def action(name, entity_id):
+        return {"action": f"light.{name}", "target": {ATTR_ENTITY_ID: entity_id}}
+
+    template = {
+        "name": "Reentry Facade",
+        "unique_id": "reentry_facade",
+        "state": f"{{{{ is_state('{backing.entity_id}', 'on') }}}}",
+        "turn_on": [action(SERVICE_TURN_ON, backing.entity_id)],
+        "turn_off": [action(SERVICE_TURN_OFF, backing.entity_id)],
+        "set_level": [
+            action(SERVICE_TURN_ON, other.entity_id),
+            action(SERVICE_TURN_ON, facade),
+        ],
+    }
+    assert await async_setup_component(
+        hass,
+        "template",
+        {"template": [{"light": [template]}]},
+    )
+    await hass.async_block_till_done()
+    await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [facade, other.entity_id],
+            CONF_INTERCEPT: True,
+            CONF_MIN_BRIGHTNESS: 40,
+            CONF_MAX_BRIGHTNESS: 40,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_DETECT_NON_HA_CHANGES: False,
+        },
+    )
+    origin = Context()
+    for request in (service, SERVICE_TURN_ON):
+        assert hass.states.is_state(facade, STATE_OFF)
+        assert not backing.is_on
+        assert not other.is_on
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            request,
+            {ATTR_ENTITY_ID: facade},
+            blocking=True,
+            context=origin,
+        )
+        await hass.async_block_till_done()
+        assert other.is_on
+        assert other.brightness == 102
+        assert backing.is_on
+        assert "Reentry Facade set_level: Already running" not in caplog.text
+        await _call_light(hass, SERVICE_TURN_OFF, [facade, other.entity_id])
+        await hass.async_block_till_done()
+
+
 @pytest.mark.parametrize(
     ("mode", "sleep_color_source", "prefer_rgb"),
     [
