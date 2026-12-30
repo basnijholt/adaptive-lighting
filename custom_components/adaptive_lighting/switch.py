@@ -1757,6 +1757,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     async def _execute_adaptation_calls(self, data: AdaptationData) -> None:
         """Executes a sequence of adaptation service calls for the given service datas."""
         is_interval = is_our_context(data.context, "interval")
+        sent = False
         for index in range(data.max_length):
             is_first_call = index == 0
 
@@ -1803,6 +1804,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 )
                 if get_light_control_attributes(service_data) & ~allowed:
                     continue
+                # Later phases may see the timer this sequence started.
+                if not sent and self.manager.is_transition_timer_running(
+                    data.entity_id,
+                ):
+                    return
+                sent = True
 
             _LOGGER.debug(
                 "%s: Scheduling 'light.turn_on' with the following 'service_data': %s"

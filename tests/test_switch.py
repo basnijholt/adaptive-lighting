@@ -4244,6 +4244,69 @@ async def test_interval_pacing_one_pass(hass, freezer, poll_seconds):
             freezer.tick(max(0, 1.5 - elapsed))
 
 
+async def test_interval_pacing_preserves_newer_apply_transition(hass):
+    """An apply during the pacing gap keeps its fade after its task finishes."""
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_3],
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            CONF_DETECT_NON_HA_CHANGES: False,
+        },
+    )
+    _, other = await setup_switch(
+        hass,
+        {
+            CONF_NAME: "other",
+            CONF_LIGHTS: [ENTITY_LIGHT_3],
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 30,
+            CONF_MAX_BRIGHTNESS: 30,
+        },
+    )
+    await _call_light(hass, SERVICE_TURN_ON, ENTITY_LIGHT_3)
+    await hass.async_block_till_done()
+    set_light_brightness(lights[2], 255)
+    lights[2].async_write_ha_state()
+    calls = _track_adaptive_light_calls(hass)
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        if asyncio.current_task() is tick:
+            waiting.set()
+            await release.wait()
+        else:
+            await real_sleep(delay)
+
+    with patch.object(asyncio, "sleep", new=sleep):
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_APPLY,
+                {
+                    ATTR_ENTITY_ID: other.entity_id,
+                    ATTR_TRANSITION: 5,
+                    "adapt_color": False,
+                },
+                blocking=True,
+            )
+            await hass.async_block_till_done()
+            first, applied = calls
+            assert first[ATTR_ENTITY_ID] == ENTITY_LIGHT_1
+            assert applied[ATTR_ENTITY_ID] == ENTITY_LIGHT_3
+            assert applied[ATTR_TRANSITION] == 5
+            assert ATTR_BRIGHTNESS in applied
+            assert switch.manager.is_transition_timer_running(ENTITY_LIGHT_3)
+        finally:
+            release.set()
+            await tick
+
+    assert len(calls) == 2
+
+
 async def test_interval_pacing_keeps_disjoint_axes_with_sibling_work(hass):
     """A still-running color adaptation cannot starve or cancel brightness."""
     settings = {
