@@ -9553,10 +9553,191 @@ async def test_multi_light_split_cancels_only_member_turned_off(
 
 
 @pytest.mark.parametrize(
+    ("split", "transition"),
+    [(False, 2), (True, 2), (True, 0)],
+    ids=["combined", "split", "split-zero"],
+)
+async def test_apply_preserves_requested_transition(
+    hass,
+    caplog,
+    cleanup,
+    split,
+    transition,
+):
+    """An apply's own OFF → ON report must not replace its transition."""
+    light = ENTITY_LIGHT_3
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_EXPAND_LIGHT_GROUPS: False,
+            CONF_LIGHTS: [light],
+            CONF_INITIAL_TRANSITION: 1,
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_SEND_SPLIT_DELAY: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    assert switch.is_on
+    assert hass.states.get(light).state == STATE_OFF
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 67,
+            ATTR_COLOR_TEMP_KELVIN: 3448,
+            "force_rgb_color": False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass, ours_only=False)
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_APPLY,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_LIGHTS: [light],
+            CONF_TURN_ON_LIGHTS: True,
+            CONF_TRANSITION: transition,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    target = {ATTR_ENTITY_ID: light}
+    if transition:
+        target[ATTR_TRANSITION] = transition / 2 if split else transition
+    brightness = {**target, ATTR_BRIGHTNESS: 171}
+    color = {**target, ATTR_COLOR_TEMP_KELVIN: 3448}
+    assert calls == ([brightness, color] if split else [brightness | color])
+    assert switch.manager.last_service_data[light] == brightness | color
+    assert hass.states.get(light).state == STATE_ON
+    assert "triggered by the adaptive_lighting integration itself" not in caplog.text
+
+
+@contextlib.asynccontextmanager
+async def _pause_shutdown_jobs(hass):
+    """Hold HA in its shutdown jobs, before it reports that it is stopping."""
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def shutdown_job():
+        entered.set()
+        await release.wait()
+
+    remove_job = hass.async_add_shutdown_job(core.HassJob(shutdown_job))
+    stopping = asyncio.create_task(hass.async_stop())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        assert not hass.is_stopping
+        yield stopping
+    finally:
+        release.set()
+        await stopping
+        remove_job()
+
+
+@pytest.mark.parametrize(
+    "turn_on_data",
+    # 5000 K round-trips exactly as 200 mired on older template lights.
+    [{ATTR_COLOR_TEMP_KELVIN: 5000}, {ATTR_BRIGHTNESS: 220}, {}, None],
+    ids=["color", "brightness", "bare", "shutdown"],
+)
+async def test_split_apply_yields_to_turn_on_or_shutdown(hass, cleanup, turn_on_data):
+    """Do not send a pending apply step after a newer turn-on or shutdown."""
+    light = ENTITY_LIGHT_3
+    brightness = {ATTR_ENTITY_ID: light, ATTR_BRIGHTNESS: 171}
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 0,
+        },
+    )
+    assert hass.states.is_state(light, STATE_OFF)
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 67,
+            ATTR_COLOR_TEMP_KELVIN: 3448,
+            "force_rgb_color": False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass, ours_only=False)
+    waiting_for_color, resume = asyncio.Event(), asyncio.Event()
+    original_next = AdaptationData.next_service_call_data
+
+    async def next_with_color_barrier(data):
+        payload = await original_next(data)
+        if (
+            payload
+            and ATTR_COLOR_TEMP_KELVIN in payload
+            and is_our_context(data.context, SERVICE_APPLY)
+        ):
+            waiting_for_color.set()
+            await resume.wait()
+        return payload
+
+    with patch.object(
+        AdaptationData,
+        "next_service_call_data",
+        new=next_with_color_barrier,
+    ):
+        applying = asyncio.create_task(
+            hass.services.async_call(
+                DOMAIN,
+                SERVICE_APPLY,
+                {
+                    ATTR_ENTITY_ID: switch.entity_id,
+                    CONF_LIGHTS: [light],
+                    CONF_TURN_ON_LIGHTS: True,
+                    CONF_TRANSITION: 0,
+                },
+                blocking=True,
+            ),
+        )
+        try:
+            await asyncio.wait_for(waiting_for_color.wait(), timeout=1)
+            await hass.async_block_till_done()
+            assert hass.states.is_state(light, STATE_ON)
+            if turn_on_data is None:
+                manager = switch.manager
+                assert calls == [brightness]
+                assert manager.last_service_data[light] == brightness
+                assert not manager._stopping
+                async with _pause_shutdown_jobs(hass) as stopping:
+                    resume.set()
+                    assert manager._stopping
+                    await applying
+                    assert not stopping.done()
+                    assert not hass.is_stopping
+                    assert (calls, manager.last_service_data[light]) == (
+                        [brightness],
+                        brightness,
+                    )
+                return
+            await _call_light(hass, SERVICE_TURN_ON, light, **turn_on_data)
+            await hass.async_block_till_done()
+        finally:
+            resume.set()
+            await applying
+    await hass.async_block_till_done()
+
+    assert calls == [brightness, {ATTR_ENTITY_ID: light, **turn_on_data}]
+    assert switch.manager.last_service_data[light] == brightness
+    if (kelvin := turn_on_data.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+        assert hass.states.get(light).attributes[ATTR_COLOR_TEMP_KELVIN] == kelvin
+
+
+@pytest.mark.parametrize(
     "off_action",
     [SERVICE_TURN_OFF, SERVICE_TOGGLE, "physical", "transition"],
 )
-async def test_forced_split_apply_stays_off(hass, off_action, cleanup):
+@pytest.mark.parametrize(
+    "apply_options",
+    [{}, {CONF_TRANSITION: 0}],
+    ids=["default", "explicit-zero"],
+)
+async def test_forced_split_apply_stays_off(hass, off_action, apply_options, cleanup):
     """Even forced apply must cancel its remaining color command after OFF."""
     switch, _ = await setup_lights_and_switch(
         hass,
@@ -9613,12 +9794,18 @@ async def test_forced_split_apply_stays_off(hass, off_action, cleanup):
                     ATTR_ENTITY_ID: switch.entity_id,
                     CONF_LIGHTS: [ENTITY_LIGHT_3],
                     CONF_TURN_ON_LIGHTS: True,
+                    **apply_options,
                 },
                 blocking=True,
             ),
         )
         await asyncio.wait_for(waiting_for_color.wait(), timeout=1)
         await asyncio.wait_for(light_on.wait(), timeout=1)
+        if apply_options:
+            # Let the ON acknowledgement settle before issuing the newer OFF.
+            await hass.async_block_till_done()
+            assert not applying.done()
+            assert ENTITY_LIGHT_3 in switch.manager.last_service_data
         if off_action == "physical":
             state = hass.states.get(ENTITY_LIGHT_3)
             hass.states.async_set(
@@ -10647,25 +10834,11 @@ async def test_shutdown_cancels_pending_recovery(hass, recovery_delays):
     """Cancel recovery before HA finishes running its shutdown jobs."""
     await _setup_recovery(hass, adapt_delay=RECOVERY_DELAY)
     calls = _track_adaptive_light_calls(hass, ours_only=False)
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def shutdown_job():
-        entered.set()
-        await release.wait()
-
-    remove_job = hass.async_add_shutdown_job(core.HassJob(shutdown_job))
     with patch(UPDATE_ENTITY) as refresh:
         _report_light_available(hass)
         gate = await asyncio.wait_for(recovery_delays.get(), 1)
-        stopping = asyncio.create_task(hass.async_stop())
-        try:
-            await asyncio.wait_for(entered.wait(), 1)
-            assert not hass.is_stopping
+        async with _pause_shutdown_jobs(hass):
             assert gate.cancelled()
-        finally:
-            release.set()
-            await stopping
-            remove_job()
         refresh.assert_not_awaited()
     assert not calls
 
