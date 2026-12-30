@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import service
 
 from .config import CONFIG_SCHEMA as CONFIG_SCHEMA
+from .config import async_update_yaml_entry
 from .const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_NAME,
@@ -76,16 +77,17 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
         )
 
     if DOMAIN in config:
-        # Existing entries can start setup before their import flows finish.
-        hass.data.setdefault(DOMAIN, {})["__yaml__"] = {
-            entry[CONF_NAME] for entry in config[DOMAIN]
-        }
-        for entry in config[DOMAIN]:
+        yaml = {profile[CONF_NAME]: profile for profile in config[DOMAIN]}
+        hass.data.setdefault(DOMAIN, {})["__yaml__"] = yaml
+        for profile in yaml.values():
+            # Existing entries need the new YAML before their platforms are set up.
+            if async_update_yaml_entry(hass, profile):
+                continue
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
                     DOMAIN,
                     context={CONF_SOURCE: SOURCE_IMPORT},
-                    data=entry,
+                    data=profile,
                 ),
             )
     return True

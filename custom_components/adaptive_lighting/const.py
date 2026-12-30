@@ -318,6 +318,15 @@ DOCS[CONF_AUTORESET_CONTROL] = (
     "Set to 0 to disable. ⏲️"
 )
 
+CONF_RESTORE_MANUAL_CONTROL, DEFAULT_RESTORE_MANUAL_CONTROL = (
+    "restore_manual_control",
+    False,
+)
+DOCS[CONF_RESTORE_MANUAL_CONTROL] = (
+    "Try to keep untimed manual control at Home Assistant startup for directly "
+    "configured, already-on lights that only this profile controls."
+)
+
 (
     CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
     DEFAULT_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
@@ -534,6 +543,7 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         DEFAULT_AUTORESET_CONTROL,
         int_between(0, 365 * 24 * 60 * 60),  # 1 year max
     ),
+    (CONF_RESTORE_MANUAL_CONTROL, DEFAULT_RESTORE_MANUAL_CONTROL, bool),
     (CONF_ONLY_ONCE, DEFAULT_ONLY_ONCE, bool),
     (CONF_ADAPT_ONLY_ON_BARE_TURN_ON, DEFAULT_ADAPT_ONLY_ON_BARE_TURN_ON, bool),
     (
@@ -650,7 +660,7 @@ def change_switch_settings_schema() -> dict[vol.Marker, Any]:
         vol.Optional(CONF_USE_DEFAULTS, default="current"): cv.string,
     }
     # Modifying these after init isn't possible
-    skip = (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS)
+    skip = (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS, CONF_RESTORE_MANUAL_CONTROL)
     for k, _, valid in VALIDATION_TUPLES:
         if k not in skip:
             args[vol.Optional(k)] = valid

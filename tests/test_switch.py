@@ -18,6 +18,7 @@ import voluptuous.error
 from flaky import flaky
 from homeassistant import core
 from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.components.adaptive_lighting import switch as switch_platform
 from homeassistant.components.adaptive_lighting.adaptation_utils import (
     AdaptationData,
     LightControlAttributes,
@@ -56,6 +57,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_ONLY_ONCE,
     CONF_PREFER_RGB_COLOR,
     CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
+    CONF_RESTORE_MANUAL_CONTROL,
     CONF_SEND_SPLIT_DELAY,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SKIP_REDUNDANT_COMMANDS,
@@ -1045,6 +1047,7 @@ async def test_reload_keeps_manual_control_and_timer(hass, cleanup, freezer, sha
     settings = {
         CONF_LIGHTS: [ENTITY_LIGHT_1],
         CONF_AUTORESET_CONTROL: 60,
+        CONF_RESTORE_MANUAL_CONTROL: True,
         CONF_INITIAL_TRANSITION: 0,
         CONF_TRANSITION: 0,
         CONF_MIN_BRIGHTNESS: 50,
@@ -4227,6 +4230,378 @@ async def test_restore_color_only_profile_with_light_already_on(hass):
     assert calls
     assert ATTR_COLOR_TEMP_KELVIN in calls[0]
     assert all(ATTR_BRIGHTNESS not in call for call in calls)
+
+
+def _restart_config(*lights):
+    return {
+        CONF_LIGHTS: list(lights),
+        CONF_RESTORE_MANUAL_CONTROL: True,
+        CONF_INITIAL_TRANSITION: 0,
+    }
+
+
+def _saved_hold(*lights, **changes):
+    return State(
+        ENTITY_SWITCH,
+        STATE_ON,
+        {
+            "manual_control": list(lights),
+            "manual_control_brightness": list(lights),
+            "manual_control_color": list(lights),
+            "autoreset_time_remaining": {},
+            **changes,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "color_disabled", "only_once", "adapted_lights"),
+    [
+        (TakeOverControlMode.PAUSE_CHANGED, False, False, [ENTITY_LIGHT_2]),
+        (TakeOverControlMode.PAUSE_ALL, False, False, []),
+        (TakeOverControlMode.PAUSE_ALL, True, False, [ENTITY_LIGHT_2]),
+        (TakeOverControlMode.PAUSE_CHANGED, False, True, []),
+    ],
+    ids=["partial", "pause-all", "disabled-held-axis", "only-once"],
+)
+async def test_restart_restores_manual_axes_before_first_command(
+    hass,
+    mode,
+    color_disabled,
+    only_once,
+    adapted_lights,
+):
+    """A full hold emits nothing; a partial hold never sends its held axis."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    saved = _saved_hold(
+        ENTITY_LIGHT_1,
+        ENTITY_LIGHT_2,
+        manual_control_brightness=[ENTITY_LIGHT_1],
+    )
+    states = [saved, State(ENTITY_INTENSITY_NUMBER, "25")]
+    if color_disabled:
+        states.append(State(ENTITY_ADAPT_COLOR_SWITCH, STATE_OFF))
+    mock_restore_cache(hass, states)
+    calls = _track_adaptive_light_calls(hass)
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+
+    _, switch = await setup_switch(
+        hass,
+        {
+            **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+            CONF_TAKE_OVER_CONTROL_MODE: mode,
+            CONF_ONLY_ONCE: only_once,
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+            CONF_SLEEP_BRIGHTNESS: 4,
+        },
+        intensity_enabled=True,
+    )
+
+    assert [call[ATTR_ENTITY_ID] for call in calls] == adapted_lights
+    for call in calls:
+        assert call[ATTR_BRIGHTNESS] == 71
+        assert ATTR_COLOR_TEMP_KELVIN not in call
+    for key, value in saved.attributes.items():
+        assert hass.states.get(switch.entity_id).attributes[key] == value
+    assert not events
+    assert not switch.manager.auto_reset_manual_control_timers
+
+
+@pytest.mark.parametrize(
+    ("overrides", "snapshot_changes"),
+    [
+        pytest.param(None, {}, id="default-off"),
+        pytest.param({CONF_TAKE_OVER_CONTROL: False}, {}, id="takeover-off"),
+        pytest.param({CONF_AUTORESET_CONTROL: 60}, {}, id="current-timeout"),
+        pytest.param(
+            {},
+            {"configuration": {CONF_AUTORESET_CONTROL: 60}},
+            id="saved-timeout",
+        ),
+        pytest.param({}, {"autoreset_time_remaining": None}, id="missing-timers"),
+        pytest.param({}, {"manual_control_color": ENTITY_LIGHT_1}, id="malformed-axes"),
+        pytest.param({}, {"manual_control": []}, id="inconsistent-aggregate"),
+    ],
+)
+async def test_restart_skips_ineligible_manual_snapshots(
+    hass,
+    overrides,
+    snapshot_changes,
+):
+    """Unusable snapshots leave the first adaptive command unchanged."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    mock_restore_cache(hass, [_saved_hold(ENTITY_LIGHT_1, **snapshot_changes)])
+    calls = _track_adaptive_light_calls(hass)
+    config = {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_INITIAL_TRANSITION: 0}
+    if overrides is not None:
+        config.update({CONF_RESTORE_MANUAL_CONTROL: True, **overrides})
+    _, switch = await setup_switch(hass, config)
+
+    assert len(calls) == 1
+    assert calls[0][ATTR_ENTITY_ID] == ENTITY_LIGHT_1
+    assert ATTR_BRIGHTNESS in calls[0]
+    assert ATTR_COLOR_TEMP_KELVIN in calls[0]
+    assert not switch.extra_state_attributes["manual_control"]
+    assert not switch.manager.auto_reset_manual_control_timers
+
+
+async def test_restart_does_not_restore_timed_or_unavailable_lights_later(hass):
+    """Boot eligibility is per light, and unavailable lights do not retry."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    light_2 = hass.states.get(ENTITY_LIGHT_2)
+    hass.states.async_set(ENTITY_LIGHT_2, STATE_UNAVAILABLE, light_2.attributes)
+    targets = [ENTITY_LIGHT_1, ENTITY_LIGHT_2, ENTITY_LIGHT_3, "light.missing"]
+    saved = _saved_hold(
+        *targets,
+        "light.removed",
+        autoreset_time_remaining={ENTITY_LIGHT_1: 30},
+    )
+    mock_restore_cache(hass, [saved])
+    calls = _track_adaptive_light_calls(hass)
+    _, switch = await setup_switch(hass, _restart_config(*targets))
+    assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+    assert not switch.extra_state_attributes["manual_control"]
+    assert not switch.manager.auto_reset_manual_control_timers
+
+    await hass.async_start()
+    hass.states.async_set(ENTITY_LIGHT_2, STATE_ON, light_2.attributes)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1, ENTITY_LIGHT_2]
+    assert not switch.extra_state_attributes["manual_control"]
+
+
+@pytest.mark.parametrize(
+    "sibling_first",
+    [False, True],
+    ids=["owner-first", "sibling-first"],
+)
+async def test_restart_skips_shared_holds_in_either_setup_order(hass, sibling_first):
+    """An off, non-opted sibling still owns its configured lights."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    assert await async_setup_component(hass, DOMAIN, {})
+    sibling = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "sibling", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+        options={CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_AUTORESET_CONTROL: 60},
+    )
+    sibling.add_to_hass(hass)
+    mock_restore_cache(
+        hass,
+        [
+            _saved_hold(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+            State(f"{_SWITCH_FMT}_sibling", STATE_OFF),
+        ],
+    )
+    calls = _track_adaptive_light_calls(hass)
+    if sibling_first:
+        assert await hass.config_entries.async_setup(sibling.entry_id)
+    _, switch = await setup_switch(
+        hass,
+        _restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+    )
+    if not sibling_first:
+        assert sibling.state is ConfigEntryState.NOT_LOADED
+        assert await hass.config_entries.async_setup(sibling.entry_id)
+    await hass.async_block_till_done()
+
+    assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+    assert switch.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_2]
+
+
+@pytest.mark.parametrize(
+    "known_group",
+    [True, False],
+    ids=["known-group", "unresolved-group"],
+)
+async def test_restart_accounts_for_pending_yaml_import(hass, known_group):
+    """An incoming profile can prevent restore before it even has a config entry."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    group = "light.pending_group"
+    if known_group:
+        hass.states.async_set(group, STATE_ON, {ATTR_ENTITY_ID: [ENTITY_LIGHT_1]})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEFAULT_NAME,
+        data={
+            CONF_NAME: DEFAULT_NAME,
+            **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_restore_cache(
+        hass,
+        [_saved_hold(ENTITY_LIGHT_1, ENTITY_LIGHT_2)],
+    )
+    calls = _track_adaptive_light_calls(hass)
+    release_import = asyncio.Event()
+    init_flow = hass.config_entries.flow.async_init
+
+    async def delayed_import(*args, **kwargs):
+        await release_import.wait()
+        return await init_flow(*args, **kwargs)
+
+    pending = {
+        CONF_NAME: "pending",
+        CONF_LIGHTS: [group],
+        CONF_EXPAND_LIGHT_GROUPS: False,
+    }
+    with patch.object(hass.config_entries.flow, "async_init", delayed_import):
+        try:
+            assert await async_setup_component(hass, DOMAIN, {DOMAIN: [pending]})
+            assert entry.state == ConfigEntryState.LOADED
+            assert hass.config_entries.async_entries(DOMAIN) == [entry]
+            expected = [ENTITY_LIGHT_1]
+            if not known_group:
+                expected.append(ENTITY_LIGHT_2)
+            assert sorted(call[ATTR_ENTITY_ID] for call in calls) == expected
+        finally:
+            release_import.set()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    "was_enabled",
+    [False, True],
+    ids=["new-opt-in", "existing-opt-in"],
+)
+async def test_restart_uses_yaml_before_delayed_own_import(hass, was_enabled):
+    """An existing YAML profile uses the new config for its first command."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    yaml = {
+        CONF_NAME: DEFAULT_NAME,
+        **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEFAULT_NAME,
+        source=SOURCE_IMPORT,
+        data={
+            **yaml,
+            CONF_RESTORE_MANUAL_CONTROL: was_enabled,
+            CONF_MIN_BRIGHTNESS: 100,
+            CONF_MAX_BRIGHTNESS: 100,
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_restore_cache(hass, [_saved_hold(ENTITY_LIGHT_1)])
+    calls = _track_adaptive_light_calls(hass)
+    release_import = asyncio.Event()
+    init_flow = hass.config_entries.flow.async_init
+
+    async def delayed_import(*args, **kwargs):
+        await release_import.wait()
+        return await init_flow(*args, **kwargs)
+
+    with patch.object(hass.config_entries.flow, "async_init", delayed_import):
+        try:
+            assert await async_setup_component(hass, DOMAIN, {DOMAIN: [yaml]})
+            payloads = [(call[ATTR_ENTITY_ID], call[ATTR_BRIGHTNESS]) for call in calls]
+            assert payloads == [(ENTITY_LIGHT_2, 128)]
+            switch = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+            assert switch.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_1]
+            assert entry.data[CONF_RESTORE_MANUAL_CONTROL] is True
+        finally:
+            release_import.set()
+            await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN] is switch
+    assert len(calls) == 1
+
+
+async def test_restart_accounts_for_a_constructed_sibling_before_entity_add(hass):
+    """New entry data does not conceal a sibling built from an earlier target list."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    assert await async_setup_component(hass, DOMAIN, {})
+    sibling = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: "sibling",
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_INITIAL_TRANSITION: 0,
+        },
+    )
+    owner = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_NAME: DEFAULT_NAME,
+            **_restart_config(ENTITY_LIGHT_1, ENTITY_LIGHT_2),
+        },
+    )
+    sibling.add_to_hass(hass)
+    owner.add_to_hass(hass)
+    mock_restore_cache(hass, [_saved_hold(ENTITY_LIGHT_1, ENTITY_LIGHT_2)])
+    calls = _track_adaptive_light_calls(hass)
+    constructed = asyncio.Event()
+    release_sibling = asyncio.Event()
+    setup_platform = switch_platform.async_setup_entry
+
+    async def setup_with_delayed_add(hass, entry, add_entities):
+        if entry is not sibling:
+            await setup_platform(hass, entry, add_entities)
+            return
+        queued_add = Mock()
+        await setup_platform(hass, entry, queued_add)
+        constructed.set()
+        await release_sibling.wait()
+        add_entities(*queued_add.call_args.args, **queued_add.call_args.kwargs)
+
+    with patch.object(switch_platform, "async_setup_entry", setup_with_delayed_add):
+        task = hass.async_create_task(hass.config_entries.async_setup(sibling.entry_id))
+        try:
+            await constructed.wait()
+            stale = hass.data[DOMAIN][sibling.entry_id][SWITCH_DOMAIN]
+            assert stale.entity_id is None
+            hass.config_entries.async_update_entry(
+                sibling,
+                options={CONF_LIGHTS: [ENTITY_LIGHT_3]},
+            )
+            assert await hass.config_entries.async_setup(owner.entry_id)
+            assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+            switch = hass.data[DOMAIN][owner.entry_id][SWITCH_DOMAIN]
+            assert switch.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_2]
+        finally:
+            release_sibling.set()
+            await task
+            await hass.async_block_till_done()
+
+
+async def test_restart_reload_does_not_reseed_cleared_hold(hass):
+    """A second cold setup cannot resurrect a hold cleared during this boot."""
+    await setup_lights(hass)
+    hass.set_state(CoreState.not_running)
+    saved = _saved_hold(ENTITY_LIGHT_1)
+    mock_restore_cache(hass, [saved])
+    calls = _track_adaptive_light_calls(hass)
+    entry, switch = await setup_switch(hass, _restart_config(ENTITY_LIGHT_1))
+    assert not calls
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_MANUAL_CONTROL,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_MANUAL_CONTROL: False},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert not switch.extra_state_attributes["manual_control"]
+    calls.clear()
+
+    # Even a stale RestoreEntity snapshot must not override the live reset.
+    with patch.object(AdaptiveSwitch, "async_get_last_state", return_value=saved):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+    reloaded = hass.data[DOMAIN][entry.entry_id][SWITCH_DOMAIN]
+    assert not reloaded.extra_state_attributes["manual_control"]
 
 
 async def test_offset_too_large(hass):
