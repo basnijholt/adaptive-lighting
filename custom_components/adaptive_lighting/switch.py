@@ -1749,6 +1749,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         interval_is_current: Callable[[], bool] | None = None,
     ) -> None:
         """Executes a sequence of adaptation service calls for the given service datas."""
+        is_interval = is_our_context(data.context, "interval")
         for index in range(data.max_length):
             is_first_call = index == 0
 
@@ -1788,6 +1789,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if interval_is_current is not None and (
                 self.manager._stopping or (is_first_call and not interval_is_current())
             ):
+                return
+
+            # A turn-off can arrive during an interval refresh, before there is
+            # an adaptation task for the off listener to cancel.
+            if is_interval and self.manager.turn_off_in_progress(data.entity_id):
+                _LOGGER.debug(
+                    "%s: Skipping adaptation of %s because it is still turning off",
+                    self._name,
+                    data.entity_id,
+                )
                 return
 
             _LOGGER.debug(
@@ -1894,14 +1905,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     ) -> list[str]:
         """Remove lights that still report 'on' while a 'light.turn_off' is in flight.
 
-        A forced adaptation must not turn such a light back on, see #1654.
+        An adaptation must not turn such a light back on, see #1654 and #1759.
         """
         filtered_lights = []
         for light in lights:
             if self.manager.turn_off_in_progress(light):
                 _LOGGER.debug(
-                    "%s: Light '%s' is still turning off, skip forced"
-                    " adaptation, context.id='%s'",
+                    "%s: Light '%s' is still turning off, skip adaptation,"
+                    " context.id='%s'",
                     self._name,
                     light,
                     context.id,
@@ -1953,7 +1964,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filtered_lights = self._without_lights_turning_off(on_lights, context)
         else:
             filtered_lights: list[str] = []
-            for light in on_lights:
+            for light in self._without_lights_turning_off(on_lights, context):
                 # Don't adapt lights that haven't finished prior transitions.
                 if self.manager.is_transition_timer_running(light):
                     _LOGGER.debug(
