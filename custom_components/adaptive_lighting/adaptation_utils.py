@@ -2,7 +2,7 @@
 
 import logging
 import math
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
 from enum import IntFlag, auto
 from typing import Any
@@ -28,7 +28,7 @@ from homeassistant.components.light import (
     ATTR_XY_COLOR,
     ColorMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.util.color import (
     color_hs_to_RGB,
@@ -369,6 +369,8 @@ async def _create_service_call_data_iterator(
     hass: HomeAssistant,
     service_datas: list[ServiceData],
     filter_by_state: bool,
+    *,
+    on_satisfied: Callable[[State, ServiceData], None] | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -378,6 +380,7 @@ async def _create_service_call_data_iterator(
     The main advantage of this generator over a list is that it applies the filter
     at the time when the service data is read instead of up front. This gives greater
     flexibility because entity states can change while the items are iterated.
+    Report satisfied ON targets separately, even if no service call remains.
     """
     for service_data in service_datas:
         if filter_by_state and (entity_id := service_data.get(ATTR_ENTITY_ID)):
@@ -385,10 +388,19 @@ async def _create_service_call_data_iterator(
 
             # Filter data to remove attributes that equal the current state
             if current_entity_state is not None:
-                service_data = _remove_redundant_attributes(  # noqa: PLW2901
+                filtered = _remove_redundant_attributes(
                     service_data,
-                    state=current_entity_state,
+                    current_entity_state,
                 )
+                if on_satisfied is not None and current_entity_state.state == STATE_ON:
+                    satisfied = {
+                        key: service_data[key]
+                        for key in service_data.keys() - filtered.keys()
+                        if key == ATTR_BRIGHTNESS or key in COLOR_ATTRS
+                    }
+                    if satisfied:
+                        on_satisfied(current_entity_state, satisfied)
+                service_data = filtered  # noqa: PLW2901
 
             # Emit service data if it still contains relevant attributes (else try next)
             if _has_relevant_service_data_attributes(service_data):
@@ -465,6 +477,8 @@ def prepare_adaptation_data(
     filter_by_state: bool,
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
+    *,
+    on_satisfied: Callable[[State, ServiceData], None] | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
@@ -505,6 +519,7 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
+        on_satisfied=on_satisfied,
     )
 
     attributes = _identify_light_control_attributes(service_data)

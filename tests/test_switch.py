@@ -8579,6 +8579,82 @@ class _InterceptColorLight(LightEntity):
 
 
 @pytest.mark.parametrize(
+    "change_brightness",
+    [True, False],
+    ids=["skip-color", "skip-all"],
+)
+async def test_detect_non_ha_color_change_after_manual_reset(hass, change_brightness):
+    """Detect a device color change when readapting did not dispatch color."""
+    light = _InterceptColorLight("Bulb", ColorMode.RGB)
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([light])
+    entity_id = light.entity_id
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [entity_id],
+            CONF_INTERCEPT: True,
+            CONF_TAKE_OVER_CONTROL: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+            CONF_INTERVAL: 3600,
+        },
+    )
+    await _call_light(hass, SERVICE_TURN_ON, entity_id)
+    await asyncio.gather(*switch.manager.adaptation_tasks)
+    await hass.async_block_till_done()
+    assert (light.brightness, light.color_temp_kelvin) == (128, 4000)
+
+    async def set_manual_control(value):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_MANUAL_CONTROL,
+            {ATTR_ENTITY_ID: switch.entity_id, CONF_MANUAL_CONTROL: value},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    expected_calls = []
+    manual = switch.manager.get_manual_control_attributes
+    if change_brightness:
+        await _call_light(hass, SERVICE_TURN_ON, entity_id, brightness=200)
+        await hass.async_block_till_done()
+        assert manual(entity_id) == LightControlAttributes.BRIGHTNESS
+        expected_calls = [{ATTR_ENTITY_ID: entity_id, ATTR_BRIGHTNESS: 128}]
+    else:
+        await set_manual_control(True)
+        assert manual(entity_id) == LightControlAttributes.ALL
+
+    calls = _track_adaptive_light_calls(hass)
+    await set_manual_control(False)
+    assert calls == expected_calls
+    assert (light.brightness, light.color_temp_kelvin) == (128, 4000)
+    assert not manual(entity_id)
+    calls.clear()
+
+    events = []
+    hass.bus.async_listen(f"{DOMAIN}.manual_control", events.append)
+    # Report green from the device without issuing an HA service call.
+    await light.async_turn_on(rgb_color=(0, 255, 0))
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+
+    assert [event.data[CONF_MANUAL_CONTROL] for event in events] == [
+        LightControlAttributes.COLOR,
+    ]
+    assert not calls
+    assert hass.states.get(entity_id).attributes[ATTR_RGB_COLOR] == (0, 255, 0)
+    assert manual(entity_id) == LightControlAttributes.COLOR
+
+
+@pytest.mark.parametrize(
     ("mode", "sleep_color_source", "prefer_rgb"),
     [
         pytest.param(ColorMode.RGBW, "color_temp", False, id="rgbw-kelvin"),

@@ -1576,6 +1576,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         force: bool = False,
         context: Context | None = None,
         already_applied: LightControlAttributes = LightControlAttributes.NONE,
+        *,
+        on_satisfied: Callable[[State, ServiceData], None] | None = None,
     ) -> AdaptationData | None:
         """Prepare `AdaptationData` for adapting a light."""
         adaptation_attributes = self.manager.get_adaption_control_attributes(
@@ -1663,6 +1665,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            on_satisfied=on_satisfied,
         )
 
     @property
@@ -1770,6 +1773,13 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             prefer_rgb_color,
             force,
             context,
+            on_satisfied=(
+                partial(self.manager.record_satisfied_adaptation_targets, self, context)
+                if self._skip_redundant_commands
+                and adapt_brightness is None
+                and adapt_color is None
+                else None
+            ),
         )
         if data is None:
             return  # nothing to adapt
@@ -3072,6 +3082,40 @@ class AdaptiveLightingManager:
         if done_tasks := [t for t in self.adaptation_tasks if t.done()]:
             self.adaptation_tasks.difference_update(done_tasks)
         return partitions
+
+    def record_satisfied_adaptation_targets(
+        self,
+        switch: AdaptiveSwitch,
+        context: Context,
+        state: State,
+        satisfied_targets: ServiceData,
+    ) -> None:
+        """Fill missing comparison axes without recording a command or transition."""
+        light = state.entity_id
+        if (
+            switch._removed
+            or self.hass.is_stopping
+            # An intercepted turn-on can still apply caller values to these axes.
+            or self.is_proactively_adapting(context.id, light)
+            or self.turn_off_in_progress(light)
+        ):
+            return
+
+        baseline = self.last_service_data.get(light, {ATTR_ENTITY_ID: light})
+        missing = self.get_adaption_control_attributes(
+            switch,
+            light,
+        ) & ~get_light_control_attributes(baseline)
+        targets = {
+            key: value
+            for key, value in satisfied_targets.items()
+            if (key == ATTR_BRIGHTNESS and LightControlAttributes.BRIGHTNESS in missing)
+            or (key in COLOR_ATTRS and LightControlAttributes.COLOR in missing)
+        }
+        if targets:
+            if (rgb := targets.get(ATTR_RGB_COLOR)) is not None:
+                targets[ATTR_RGB_COLOR] = rgb_comparison_target(rgb, state.attributes)
+            self.last_service_data[light] = baseline | targets
 
     def record_adaptation_command(
         self,
