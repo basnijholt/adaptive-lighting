@@ -4335,6 +4335,56 @@ async def test_interval_pacing_yields_to_newer_control(hass, change):
     assert not _calls_for(calls, target)
 
 
+@pytest.mark.parametrize("mode", list(TakeOverControlMode))
+async def test_interval_pacing_preserves_physical_split_color(hass, mode):
+    """A physical color change during pacing also constrains later phases."""
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            CONF_TAKE_OVER_CONTROL_MODE: mode,
+        },
+    )
+    light = next(light for light in lights if light.entity_id == ENTITY_LIGHT_2)
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        if 0 < delay <= 0.5:
+            waiting.set()
+            await release.wait()
+        else:
+            await real_sleep(delay)
+
+    with patch.object(asyncio, "sleep", new=sleep):
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            old_color = light.color_temp_kelvin
+            assert old_color is not None
+            new_color = old_color - 500 if old_color >= 2500 else old_color + 500
+            light._attr_color_temp_kelvin = new_color
+            if hasattr(light, "_temperature"):
+                light._temperature = color_temperature_kelvin_to_mired(new_color)
+            light.async_write_ha_state()
+        finally:
+            release.set()
+            await tick
+
+    assert len(_calls_for(calls, ENTITY_LIGHT_1)) == 2
+    target_calls = _calls_for(calls, light.entity_id)
+    assert not any(ATTR_COLOR_TEMP_KELVIN in call for call in target_calls)
+    if mode == TakeOverControlMode.PAUSE_CHANGED:
+        (brightness,) = target_calls
+        assert ATTR_BRIGHTNESS in brightness
+    else:
+        assert not target_calls
+    assert not switch.manager.get_manual_control_attributes(light.entity_id)
+
+
 async def test_interval_pacing_keeps_disjoint_axes_with_sibling_work(hass):
     """A still-running color adaptation cannot starve or cancel brightness."""
     settings = {

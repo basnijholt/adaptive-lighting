@@ -1758,6 +1758,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         batch = self._interval_update if is_interval else None
         light = data.entity_id
         before = self.hass.states.get(light) if batch is not None else None
+        reported_changes = LightControlAttributes.NONE
         sent = False
         for index in range(data.max_length):
             is_first_call = index == 0
@@ -1783,10 +1784,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                         first=not sent,
                     ):
                         return
+                    if pacing is not None:
+                        reported_changes |= self._interval_report_changes(data, before)
                     if not self._interval_phase_allowed(
                         data,
                         service_data,
-                        before if pacing is not None else None,
+                        reported_changes,
                     ):
                         continue
                 elif (
@@ -1811,35 +1814,43 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self,
         data: AdaptationData,
         service_data: ServiceData,
-        before: State | None,
+        reported_changes: LightControlAttributes,
     ) -> bool:
         light = data.entity_id
         axes = get_light_control_attributes(service_data)
-        if axes & ~self.manager.get_adaption_control_attributes(self, light):
-            return False
+        allowed = self.manager.get_adaption_control_attributes(
+            self,
+            light,
+            extra_manual=reported_changes,
+        )
         task = asyncio.current_task()
-        if any(
+        return not (axes & ~allowed) and not any(
             axis in axes and owner is not task
             for axis, owner in self.manager.adaptation_owners(light)
+        )
+
+    def _interval_report_changes(
+        self,
+        data: AdaptationData,
+        before: State | None,
+    ) -> LightControlAttributes:
+        # Compare all planned axes before the first send, not reports caused by
+        # this split itself. Only the normal refresh may record manual control.
+        if (
+            not self._take_over_control
+            or not self._detect_non_ha_changes
+            or before is None
+            or (current := self.hass.states.get(data.entity_id)) is None
+            or current is before
         ):
-            return False
-        # If a physical report changed during admission, let the next normal
-        # refresh classify it rather than overwrite it or guess at manual control.
-        current = self.hass.states.get(light)
-        return not (
-            self._take_over_control
-            and self._detect_non_ha_changes
-            and before is not None
-            and current is not None
-            and before is not current
-            and _attributes_have_changed(
-                light,
-                before.attributes,
-                current.attributes,
-                data.context,
-                attributes=axes,
-                detect_color_mode_changes=self._detect_color_mode_changes,
-            )
+            return LightControlAttributes.NONE
+        return _attributes_have_changed(
+            data.entity_id,
+            before.attributes,
+            current.attributes,
+            data.context,
+            attributes=data.attributes,
+            detect_color_mode_changes=self._detect_color_mode_changes,
         )
 
     async def _send_adaptation_call(
@@ -3439,10 +3450,14 @@ class AdaptiveLightingManager:
         self,
         switch: AdaptiveSwitch,
         light: str,
+        *,
+        extra_manual: LightControlAttributes = LightControlAttributes.NONE,
     ) -> LightControlAttributes:
         """Get this profile's enabled axes that aren't paused for the light."""
         enabled = switch.enabled_adaptation_attributes
-        relevant_manual = self.get_manual_control_attributes(light) & enabled
+        relevant_manual = (
+            self.get_manual_control_attributes(light) | extra_manual
+        ) & enabled
         if (
             relevant_manual
             and switch._take_over_control_mode == TakeOverControlMode.PAUSE_ALL
