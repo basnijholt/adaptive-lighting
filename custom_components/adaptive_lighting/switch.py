@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import homeassistant.util.dt as dt_util
 import ulid_transform
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
@@ -43,7 +44,7 @@ from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -78,7 +79,7 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import entity_platform, entity_registry, service
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_component import async_update_entity
@@ -125,6 +126,7 @@ from .const import (
     ATTR_ADAPT_BRIGHTNESS,
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    CHANGEABLE_SETTINGS_VALIDATORS,
     CONF_ADAPT_DELAY,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
@@ -185,6 +187,7 @@ from .const import (
     ICON_MAIN,
     ICON_SLEEP,
     INTENSITY_NUMBER,
+    SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SLEEP_MODE_SWITCH,
     TURNING_OFF_DELAY,
@@ -248,6 +251,9 @@ BRIGHTNESS_CHANGE = 25  # ≈10% of total range
 COLOR_TEMP_CHANGE = 100  # ≈3% of total range (2000-6500)
 RGB_REDMEAN_CHANGE = 80  # ≈10% of total range
 
+# Only skipped-color baselines carry this metadata, not commands or manual state.
+_SKIPPED_COLOR_MODE = "_skipped_color_mode"
+
 # Extra seconds the transition timer lasts when an adaptation is sent, because
 # lights can report the new state later than the transition itself takes, see
 # #1655 (a Hue light took up to ~1.4 s to report a 1 s transition).
@@ -303,6 +309,17 @@ def is_our_context(context: Context | None, which: str | None = None) -> bool:
     return is_our_context_id(context.id, which)
 
 
+def _ready_switch_id(switch: AdaptiveSwitch) -> str | None:
+    if (
+        switch.entity_id is not None
+        and switch.hass is not None
+        and switch.enabled
+        and not switch._removed
+    ):
+        return switch.entity_id
+    return None
+
+
 def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
     data = hass.data.get(DOMAIN, {})
     for config in hass.config_entries.async_entries(DOMAIN):
@@ -310,10 +327,7 @@ def _loaded_switches(hass: HomeAssistant) -> Iterable[AdaptiveSwitch]:
         if (
             isinstance(entry, dict)
             and (switch := entry.get(SWITCH_DOMAIN)) is not None
-            and switch.entity_id is not None
-            and switch.hass is not None
-            and switch.enabled
-            and not switch._removed
+            and _ready_switch_id(switch) is not None
         ):
             yield switch
 
@@ -482,6 +496,42 @@ async def handle_change_switch_settings(
         )
 
 
+async def handle_get_configuration_service(
+    hass: HomeAssistant,
+    service_call: ServiceCall,
+) -> dict[str, Any]:
+    """Return the saved runtime-adjustable settings for one loaded profile."""
+    (entity_id,) = service_call.data[ATTR_ENTITY_ID]
+    if not entity_id.startswith(f"{SWITCH_DOMAIN}."):
+        msg = "adaptive-lighting: get_configuration requires an Adaptive Lighting switch entity_id."
+        raise ServiceValidationError(msg)
+
+    context = service_call.context
+    user = None
+    if context.user_id is not None:
+        user = await hass.auth.async_get_user(context.user_id)
+        if user is None:
+            raise UnknownUser(context=context)
+
+    # Resolve after the awaited user lookup so we cannot read a departing profile.
+    (switch,) = _switches_from_service_call(hass, service_call)
+    if (
+        switch._config_entry.state is not ConfigEntryState.LOADED
+        or (main_entity_id := _ready_switch_id(switch)) is None
+    ):
+        msg = f"adaptive-lighting: Adaptive Lighting switch for entity '{entity_id}' is not loaded."
+        raise ServiceValidationError(msg)
+    if user is not None:
+        for target in {entity_id, main_entity_id}:
+            if not user.permissions.check_entity(target, POLICY_READ):
+                raise Unauthorized(
+                    context=context,
+                    entity_id=target,
+                    permission=POLICY_READ,
+                )
+    return {"entity_id": main_entity_id, "settings": switch.saved_settings()}
+
+
 async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -> None:
     """Handle the entity service apply."""
     data = service_call.data
@@ -496,11 +546,23 @@ async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -
         switch.manager.lights.update(all_lights)
         for light in all_lights:
             if data[CONF_TURN_ON_LIGHTS] or is_on(hass, light):
+                transition = data.get(CONF_TRANSITION)
+                context_type = "service"
+                # Keeping a split waits, so there must be no queued targets
+                # or group members that can turn off independently.
+                if (
+                    transition is not None
+                    and len(switches) == len(all_lights) == 1
+                    and (state := hass.states.get(light)) is not None
+                    and state.state == STATE_OFF
+                    and ATTR_ENTITY_ID not in state.attributes
+                    and not state.attributes.get("is_hue_group")
+                ):
+                    context_type = SERVICE_APPLY
                 context = switch.create_context(
-                    "service",
+                    context_type,
                     parent=service_call.context,
                 )
-                transition = data.get(CONF_TRANSITION)
                 if transition is None:
                     transition = switch.initial_transition
                 await switch._adapt_light(  # pylint: disable=protected-access
@@ -854,6 +916,11 @@ def _has_color_mode_changed(
     This must be called BEFORE _add_missing_attributes() to detect mode changes
     using the original attributes. See issue #1275.
     """
+    reported_mode = old_attributes.get(_SKIPPED_COLOR_MODE)
+    current_mode = new_attributes.get(ATTR_COLOR_MODE)
+    if reported_mode is not None and current_mode not in (None, ColorMode.UNKNOWN):
+        return reported_mode != current_mode
+
     old_has_color_temp = old_attributes.get(ATTR_COLOR_TEMP_KELVIN) is not None
     old_has_rgb = old_attributes.get(ATTR_RGB_COLOR) is not None
     old_has_xy = old_attributes.get(ATTR_XY_COLOR) is not None
@@ -877,7 +944,7 @@ def _has_color_mode_changed(
         new_mode = "color_temp"
     elif old_mode == "xy" and new_has_xy:
         # HA synthesizes RGB for XY reports, and XY for other color modes.
-        new_mode = new_attributes.get(ATTR_COLOR_MODE) or "xy"
+        new_mode = current_mode or "xy"
     elif new_has_rgb:
         new_mode = "rgb"
     elif new_has_xy:
@@ -928,8 +995,8 @@ def _attributes_have_changed(
 
     if (
         LightControlAttributes.BRIGHTNESS in attributes
-        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS))
-        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS))
+        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS)) is not None
+        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS)) is not None
         and abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE
     ):
         _LOGGER.debug(
@@ -1096,6 +1163,21 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             config_entry.options,
             data,
         )
+
+    def saved_settings(self) -> dict[str, Any]:
+        """Export the saved settings that change_switch_settings can override."""
+        settings = deepcopy(
+            {key: self._config_backup[key] for key in CHANGEABLE_SETTINGS_VALIDATORS},
+        )
+        for key, value in settings.items():
+            if isinstance(value, timedelta) and not value.microseconds:
+                # The setter accepts whole seconds as ints, not floats.
+                settings[key] = value // timedelta(seconds=1)
+            elif value is not None and key in EXTRA_VALIDATION:
+                settings[key] = EXTRA_VALIDATION[key][1](value)
+            elif isinstance(value, tuple):
+                settings[key] = list(value)
+        return settings
 
     def _set_changeable_settings(
         self,
@@ -1546,8 +1628,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         force: bool = False,
         context: Context | None = None,
         already_applied: LightControlAttributes = LightControlAttributes.NONE,
+        *,
+        caller_axes: LightControlAttributes | None = None,
     ) -> AdaptationData | None:
         """Prepare `AdaptationData` for adapting a light."""
+        # Explicit apply overrides are not ordinary adaptation plans.
+        observe_skips = caller_axes is not None or (
+            adapt_brightness is None and adapt_color is None
+        )
         adaptation_attributes = self.manager.get_adaption_control_attributes(
             self,
             light,
@@ -1586,7 +1674,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         )
 
         state = self.hass.states.get(light)
-        assert state is not None
+        if state is None:
+            return None
         features = _supported_features(state)
         service_data = build_adaptation_service_data(
             light,
@@ -1638,6 +1727,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            on_satisfied=(
+                partial(self.manager.seed_skipped_baseline, self, context, caller_axes)
+                if self._skip_redundant_commands and observe_skips
+                else None
+            ),
         )
 
     @property
@@ -1732,6 +1826,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         adapt_color: bool | None = None,
         prefer_rgb_color: bool | None = None,
         force: bool = False,
+        *,
+        caller_axes: LightControlAttributes | None = None,
     ) -> None:
         if is_our_context(context, "interval") and not is_on(self.hass, light):
             return
@@ -1747,6 +1843,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             prefer_rgb_color,
             force,
             context,
+            caller_axes=caller_axes,
         )
         if data is None:
             return  # nothing to adapt
@@ -1807,10 +1904,29 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     )
                     return
 
+                # Shutdown and newer turn-ons supersede a pending one-shot apply.
+                if self._apply_is_superseded(data, is_first_call):
+                    return
+
                 await self._send_adaptation_call(data, service_data, is_first_call)
                 if pacing is not None:
                     pacing.next_send = self.hass.loop.time() + pacing.gap
                 sent = True
+
+    def _apply_is_superseded(
+        self,
+        data: AdaptationData,
+        is_first_call: bool,
+    ) -> bool:
+        """Whether shutdown or a newer turn-on supersedes a pending one-shot apply."""
+        if is_first_call or not is_our_context(data.context, SERVICE_APPLY):
+            return False
+        turn_on = self.manager.turn_on_event.get(data.entity_id)
+        return (
+            self.manager._stopping
+            or turn_on is None
+            or turn_on.context.id != data.context.id
+        )
 
     def _filter_interval_service_data(
         self,
@@ -2844,6 +2960,7 @@ class AdaptiveLightingManager:
                     light=eid,
                     context=context,
                     transition=transition,
+                    caller_axes=requested,
                 )
 
         if skipped:
@@ -3087,6 +3204,7 @@ class AdaptiveLightingManager:
                 transition,
                 adapt_color=False if preserve_color else None,
                 context=switch.create_context("adapt_lights", parent=call.context),
+                caller_axes=caller_axes,
             )
             if adaptation_data is not None and (
                 first_service_data := await adaptation_data.next_service_call_data()
@@ -3143,6 +3261,7 @@ class AdaptiveLightingManager:
                     transition,
                     context=switch.create_context("adapt_lights", parent=call.context),
                     already_applied=already_applied,
+                    caller_axes=caller_axes,
                 )
                 if adaptation_data is None or not adaptation_data.max_length:
                     continue
@@ -3181,6 +3300,7 @@ class AdaptiveLightingManager:
             if state is not None and state.state == STATE_ON:
                 self.state_before_color_command[light] = state
             # Replace the color target but retain brightness for split commands.
+            baseline.pop(_SKIPPED_COLOR_MODE, None)
             for key in COLOR_ATTRS:
                 baseline.pop(key, None)
         baseline.update(service_data)
@@ -3465,6 +3585,52 @@ class AdaptiveLightingManager:
             return LightControlAttributes.NONE
         return enabled & ~relevant_manual
 
+    def seed_skipped_baseline(
+        self,
+        switch: AdaptiveSwitch,
+        context: Context,
+        caller_axes: LightControlAttributes | None,
+        state: State,
+        satisfied: LightControlAttributes,
+    ) -> None:
+        """Seed missing comparison axes from a report, not an unsent target."""
+        light = state.entity_id
+        if (
+            switch._removed
+            or self.hass.is_stopping
+            # Keep the proactive safeguard when caller axes are unknown.
+            or (caller_axes is None and self.is_proactively_adapting(context.id, light))
+            or self.turn_off_in_progress(light)
+        ):
+            return
+
+        baseline = self.last_service_data.get(light, {ATTR_ENTITY_ID: light})
+        missing = (
+            satisfied
+            & ~(caller_axes or LightControlAttributes.NONE)
+            & self.get_adaption_control_attributes(switch, light)
+            & ~get_light_control_attributes(baseline)
+        )
+        keys: set[str] = set()
+        if LightControlAttributes.BRIGHTNESS in missing:
+            keys.add(ATTR_BRIGHTNESS)
+        if LightControlAttributes.COLOR in missing:
+            # Keep native XY without synthetic RGB masking mode and XY comparisons.
+            if state.attributes.get(ATTR_COLOR_MODE) == ColorMode.XY:
+                keys.add(ATTR_XY_COLOR)
+            else:
+                keys.update(COLOR_ATTRS)
+        reported = {
+            key: value
+            for key in keys
+            if (value := state.attributes.get(key)) is not None
+        }
+        if reported:
+            mode = state.attributes.get(ATTR_COLOR_MODE)
+            if reported.keys() & COLOR_ATTRS and mode not in (None, ColorMode.UNKNOWN):
+                reported[_SKIPPED_COLOR_MODE] = mode
+            self.last_service_data[light] = baseline | reported
+
     def rebase_adaptation_baseline(
         self,
         switch: AdaptiveSwitch,
@@ -3492,6 +3658,8 @@ class AdaptiveLightingManager:
                     self.update_manual_control_state(light, state, axis)
 
             if (baseline := self.last_service_data.get(light)) is not None:
+                if axis == LightControlAttributes.COLOR:
+                    baseline.pop(_SKIPPED_COLOR_MODE, None)
                 for key in keys:
                     baseline.pop(key, None)
                     if (
@@ -3887,6 +4055,20 @@ class AdaptiveLightingManager:
                 # Note: the reset below already happened in `_service_interceptor_turn_on_handler`
                 return
 
+            # An apply's own acknowledgement must not clear its baseline or
+            # cancel a pending split command.
+            if (
+                is_our_context(event.context, SERVICE_APPLY)
+                and (turn_on := self.turn_on_event.get(entity_id)) is not None
+                and turn_on.context.id == event.context.id
+                and old_off.last_changed <= turn_on.time_fired
+                and (
+                    (turn_off := self.turn_off_event.get(entity_id)) is None
+                    or turn_off.time_fired < turn_on.time_fired
+                )
+            ):
+                return
+
             self.reset(entity_id, reset_manual_control=False)
             lock = self.turn_off_locks.setdefault(entity_id, asyncio.Lock())
             async with lock:
@@ -4064,7 +4246,8 @@ class AdaptiveLightingManager:
         if enabled.has_none() or last_service_data is None:
             return LightControlAttributes.NONE
         refreshed_state = self.hass.states.get(light)
-        assert refreshed_state is not None
+        if refreshed_state is None or refreshed_state.state != STATE_ON:
+            return LightControlAttributes.NONE
         self.consume_pending_manual_control_state(light, refreshed_state)
 
         manual_control = self.get_manual_control_attributes(light)
@@ -4129,6 +4312,7 @@ class AdaptiveLightingManager:
         # Adaptive Lighting should never turn on lights itself
         if is_our_context(off_to_on_event.context) and not (
             is_our_context(off_to_on_event.context, "service")
+            or is_our_context(off_to_on_event.context, SERVICE_APPLY)
             or is_our_context(off_to_on_event.context, "skipped")
         ):
             _LOGGER.warning(

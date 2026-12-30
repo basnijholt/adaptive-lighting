@@ -15,33 +15,8 @@ from custom_components.adaptive_lighting import const
 folder = Path("custom_components") / "adaptive_lighting"
 strings_fname = folder / "strings.json"
 en_fname = folder / "translations" / "en.json"
-translation_fnames = (folder / "translations").glob("*.json")
 with strings_fname.open() as f:
     strings = json.load(f)
-
-
-def _partition_options(values):
-    """Partition option translations into basic and advanced dictionaries."""
-    basic = {
-        key: values[key]
-        for key, _, _ in const.VALIDATION_TUPLES
-        if key in const.BASIC_OPTIONS and key in values
-    }
-    advanced = {
-        key: values[key]
-        for key, _, _ in const.VALIDATION_TUPLES
-        if key not in const.BASIC_OPTIONS and key in values
-    }
-    return basic, advanced
-
-
-def _migrate_translation_options(step):
-    """Move translated advanced options under the advanced section."""
-    sections = step.setdefault("sections", {})
-    advanced = sections.setdefault("advanced", {})
-    for key in ("data", "data_description"):
-        values = {**advanced.get(key, {}), **step.get(key, {})}
-        step[key], advanced[key] = _partition_options(values)
 
 
 # Set "options"
@@ -54,19 +29,18 @@ for k, _, typ in const.VALIDATION_TUPLES:
         data_description[k] = desc
     else:
         data[k] = f"{k}: {desc}"
-basic_data, advanced_data = _partition_options(data)
-basic_descriptions, advanced_descriptions = _partition_options(data_description)
 options_step = strings["options"]["step"]["init"]
-options_step["data"] = basic_data
-options_step["data_description"] = basic_descriptions
-options_step["sections"] = {
-    "advanced": {
-        "name": "Advanced settings",
-        "description": "Additional settings for fine-tuning Adaptive Lighting.",
-        "data": advanced_data,
-        "data_description": advanced_descriptions,
-    },
+sections = {
+    section: {"name": title} for section, (title, _) in const.OPTION_SECTIONS.items()
 }
+sections["misc"].update(
+    description="Additional settings for fine-tuning Adaptive Lighting.",
+)
+for key, values in (("data", data), ("data_description", data_description)):
+    options_step[key], grouped = const.partition_options(values)
+    for section, fields in grouped.items():
+        sections[section][key] = fields
+options_step["sections"] = sections
 
 # Set "services"
 services_filename = Path("custom_components") / "adaptive_lighting" / "services.yaml"
@@ -103,16 +77,3 @@ en["entity"] = strings["entity"]
 with en_fname.open("w") as f:
     json.dump(en, f, indent=2, ensure_ascii=False)
     f.write("\n")
-
-# Keep translated labels and descriptions when moving advanced options into a section.
-for translation_fname in translation_fnames:
-    if translation_fname == en_fname:
-        continue
-    with translation_fname.open() as f:
-        translation = json.load(f)
-    if "options" not in translation:
-        continue
-    _migrate_translation_options(translation["options"]["step"]["init"])
-    with translation_fname.open("w") as f:
-        json.dump(translation, f, indent=2, ensure_ascii=False)
-        f.write("\n")
