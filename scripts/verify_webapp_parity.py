@@ -147,9 +147,14 @@ def _cases():
             yield f"inverted {bm}", curves | inverted
             if bm != "default":
                 yield f"instant {bm}", curves | dict.fromkeys(ASYMMETRIC, 0)
-    for mode, rgb in product(MODES, ("color_temp", "rgb_color", "gray")):
+    for mode, rgb in product(MODES, ("color_temp", "rgb_color", "warm_rgb", "gray")):
         sleep = SLEEP | {"sleep_rgb_or_color_temp": rgb}
-        if rgb == "gray":
+        if rgb == "warm_rgb":
+            sleep.update(
+                sleep_rgb_or_color_temp="rgb_color",
+                sleep_rgb_color=[255, 56, 0],
+            )
+        elif rgb == "gray":
             sleep.update(
                 sleep_rgb_or_color_temp="rgb_color",
                 sleep_rgb_color=[127, 127, 127],

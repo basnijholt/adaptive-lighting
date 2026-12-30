@@ -245,6 +245,89 @@ function roundKelvin(value, a, b) {
 
 const rgbAtKelvin = (kelvin) => colorTemperatureToRgb(kelvin).map(roundEven);
 
+const GOLDEN_RATIO_CONJUGATE = (Math.sqrt(5) - 1) / 2;
+
+function rgbToUv(rgb) {
+  const [r, g, b] = rgb.map((channel) => {
+    const v = channel / 255;
+    return v > 0.04045 ? ((v + 0.055) / (1 + 0.055)) ** 2.4 : v / 12.92;
+  });
+  const x = r * 0.664511 + g * 0.154324 + b * 0.162028;
+  const y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+  const z = r * 0.000088 + g * 0.072310 + b * 0.986039;
+  const denom = x + 15 * y + 3 * z;
+  if (denom === 0) return [0, 0];
+  return [(4 * x) / denom, (6 * y) / denom];
+}
+
+const CCT_LOCUS_UV = Array.from({ length: 94 }, (_, idx) => {
+  const mired = 70 + idx * 10;
+  return [mired, ...rgbToUv(colorTemperatureToRgb(1e6 / mired))];
+});
+
+function rgbToCct(rgb) {
+  const [u0, v0] = rgbToUv(rgb);
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < CCT_LOCUS_UV.length; i += 1) {
+    const [, uk, vk] = CCT_LOCUS_UV[i];
+    const dist = (u0 - uk) ** 2 + (v0 - vk) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  let lo = CCT_LOCUS_UV[Math.max(0, bestIdx - 1)][0];
+  let hi = CCT_LOCUS_UV[Math.min(CCT_LOCUS_UV.length - 1, bestIdx + 1)][0];
+  const distSq = (mired) => {
+    const [uk, vk] = rgbToUv(colorTemperatureToRgb(1e6 / mired));
+    return (u0 - uk) ** 2 + (v0 - vk) ** 2;
+  };
+  let m1 = hi - GOLDEN_RATIO_CONJUGATE * (hi - lo);
+  let m2 = lo + GOLDEN_RATIO_CONJUGATE * (hi - lo);
+  let f1 = distSq(m1);
+  let f2 = distSq(m2);
+  for (let i = 0; i < 16; i += 1) {
+    if (f1 < f2) {
+      hi = m2;
+      m2 = m1;
+      f2 = f1;
+      m1 = hi - GOLDEN_RATIO_CONJUGATE * (hi - lo);
+      f1 = distSq(m1);
+    } else {
+      lo = m1;
+      m1 = m2;
+      f1 = f2;
+      m2 = lo + GOLDEN_RATIO_CONJUGATE * (hi - lo);
+      f2 = distSq(m2);
+    }
+  }
+  return 1e6 / ((lo + hi) / 2);
+}
+
+function colorTempKelvinMatchingRgb(baseCt, sleepCt, sleepRgb, rgb, linearKelvin) {
+  if (baseCt === sleepCt || sleepRgb.every((c) => c === 0) || rgb.every((c) => c === 0)) {
+    return linearKelvin;
+  }
+  const cctStart = rgbToCct(rgbAtKelvin(baseCt));
+  const cctSleep = rgbToCct(sleepRgb);
+  if ((cctSleep - cctStart) * (sleepCt - baseCt) <= 0) return linearKelvin;
+  const miredBase = 1e6 / baseCt;
+  const miredSleep = 1e6 / sleepCt;
+  const miredStart = 1e6 / cctStart;
+  const miredNow = 1e6 / rgbToCct(rgb);
+  let miredOut;
+  if ((miredSleep - miredStart) * (miredSleep - miredBase) > 0) {
+    const t = clamp((miredNow - miredStart) / (miredSleep - miredStart), 0, 1);
+    if (t === 0) return baseCt;
+    if (t === 1) return sleepCt;
+    miredOut = miredBase + t * (miredSleep - miredBase);
+  } else {
+    miredOut = Math.max(miredNow + (miredBase - miredStart), 1);
+  }
+  return roundKelvin(1e6 / miredOut, baseCt, sleepCt);
+}
+
 function adaptiveColor(config, sun, now, position) {
   const {
     min_color_temp: min, max_color_temp: max, color_temp_mode: mode,
@@ -283,7 +366,12 @@ function adaptiveColor(config, sun, now, position) {
   }
   if (nightRgb && config.sleep_rgb_or_color_temp === 'rgb_color') {
     const [base, progress] = nightRgb;
-    return [kelvin, lerpColorHsv(colorTemperatureToRgb(base), config.sleep_rgb_color, progress), true];
+    const rgb = lerpColorHsv(colorTemperatureToRgb(base), config.sleep_rgb_color, progress);
+    return [
+      colorTempKelvinMatchingRgb(base, sleep, config.sleep_rgb_color, rgb, kelvin),
+      rgb,
+      true,
+    ];
   }
   return [kelvin, rgbAtKelvin(kelvin), false];
 }
