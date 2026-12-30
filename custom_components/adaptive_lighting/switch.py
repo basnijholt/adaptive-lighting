@@ -1716,6 +1716,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     async def _execute_adaptation_calls(self, data: AdaptationData) -> None:
         """Executes a sequence of adaptation service calls for the given service datas."""
+        is_interval = is_our_context(data.context, "interval")
         for index in range(data.max_length):
             is_first_call = index == 0
 
@@ -1747,6 +1748,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 # Do a last-minute check if the entity is still on.
                 _LOGGER.debug(
                     "%s: Skipping adaptation of %s because it is now off",
+                    self._name,
+                    data.entity_id,
+                )
+                return
+
+            # A turn-off can arrive during an interval refresh, before there is
+            # an adaptation task for the off listener to cancel.
+            if is_interval and self.manager.turn_off_in_progress(data.entity_id):
+                _LOGGER.debug(
+                    "%s: Skipping adaptation of %s because it is still turning off",
                     self._name,
                     data.entity_id,
                 )

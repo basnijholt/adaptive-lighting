@@ -6368,6 +6368,43 @@ async def test_interval_adaptation_skips_light_still_turning_off(
     assert bool(_calls_for(calls, ENTITY_LIGHT_1)) is detect_non_ha_changes
 
 
+async def test_interval_adaptation_skips_turn_off_during_refresh(hass, freezer):
+    """An off command during polling must stop the interval from turning it back on."""
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(_hass, entity_id):
+        assert entity_id == light.entity_id
+        entered.set()
+        await release.wait()
+
+    freezer.tick(1)  # The stale 'on' report predates the off command.
+    with patch(UPDATE_ENTITY, new=refresh):
+        interval = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            await _turn_off_but_still_report_on(hass, light)
+        finally:
+            release.set()
+            await interval
+    await hass.async_block_till_done()
+    assert not calls
+
+    # A missed off command should not block adaptation after the fade window.
+    freezer.tick(TURNING_OFF_DELAY + 1)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert _calls_for(calls, light.entity_id)
+
+
 async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer):
     """Startup and the first interval after reload respect a pending fade."""
     lights = await setup_lights(hass)
