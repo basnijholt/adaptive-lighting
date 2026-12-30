@@ -522,7 +522,7 @@ Reads the saved runtime-adjustable settings of one loaded Adaptive Lighting prof
 Set `data.entity_id` to one main or child switch (not a list).
 Capture the response with `response_variable` to get the canonical main-switch `entity_id` and its saved `settings`, including defaults but not runtime overrides.
 The action works when the switch is off or `include_config_in_attributes` is disabled.
-Durations are returned in seconds, and unset clock times are returned as `null`.
+Offsets and ramp durations are returned in seconds; `send_split_delay` is returned in milliseconds, and unset clock times are returned as `null`.
 
 Pass only the settings you want to restore to [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings) with `use_defaults: current` to keep other runtime overrides.
 Fractional offsets and ramp durations from YAML are preserved in the response, but `change_switch_settings` accepts only whole seconds for those fields.
