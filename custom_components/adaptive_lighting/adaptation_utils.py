@@ -1,6 +1,7 @@
 """Utility functions for adaptation commands."""
 
 import logging
+import math
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from enum import IntFlag, auto
@@ -72,7 +73,9 @@ BRIGHTNESS_TOLERANCE = 2
 # (255, 38, 0) -> xy (0.691, 0.307) -> (255, 42, 3)). This tolerance per xy
 # coordinate absorbs rounding and device quantization (e.g., 1/65535 for Zigbee
 # xy), well below the manual-control-detection threshold (RGB_REDMEAN_CHANGE = 80).
-XY_COLOR_TOLERANCE = 0.002
+# Allow one ULP at the top of the [0, 1] range for float rounding at the
+# inclusive boundary (e.g. 0.693 - 0.691 is slightly greater than 0.002).
+XY_COLOR_TOLERANCE = 0.002 + math.ulp(1.0)
 
 # Home Assistant's precedence for sending an rgb_color request.
 _RGB_TARGET_MODE_PRECEDENCE = (

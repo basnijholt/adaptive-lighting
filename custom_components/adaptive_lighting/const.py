@@ -413,18 +413,90 @@ DOCS_APPLY = {
     ),
 }
 
-# Basic options shown at top level in options flow (not in collapsed section)
-BASIC_OPTIONS: set[str] = {
-    CONF_LIGHTS,
-    CONF_MIN_BRIGHTNESS,
-    CONF_MAX_BRIGHTNESS,
-    CONF_MIN_COLOR_TEMP,
-    CONF_MAX_COLOR_TEMP,
-    CONF_SLEEP_BRIGHTNESS,
-    CONF_SLEEP_COLOR_TEMP,
-    CONF_TRANSITION,
-    CONF_INTERVAL,
+# Section order and field order in the UI. Unlisted options stay at the top level.
+OPTION_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "sleep": (
+        "Sleep mode",
+        (
+            CONF_SLEEP_BRIGHTNESS,
+            CONF_SLEEP_COLOR_TEMP,
+            CONF_ADAPT_UNTIL_SLEEP,
+            CONF_INTENSITY_FLOOR,
+            CONF_SLEEP_TRANSITION,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP,
+            CONF_SLEEP_RGB_COLOR,
+        ),
+    ),
+    "sunrise": (
+        "Sunrise",
+        (
+            CONF_SUNRISE_TIME,
+            CONF_MIN_SUNRISE_TIME,
+            CONF_MAX_SUNRISE_TIME,
+            CONF_SUNRISE_OFFSET,
+        ),
+    ),
+    "sunset": (
+        "Sunset",
+        (
+            CONF_SUNSET_TIME,
+            CONF_MIN_SUNSET_TIME,
+            CONF_MAX_SUNSET_TIME,
+            CONF_SUNSET_OFFSET,
+        ),
+    ),
+    "transition": (
+        "Transition",
+        (
+            CONF_INITIAL_TRANSITION,
+            CONF_TRANSITION,
+            CONF_BRIGHTNESS_MODE,
+            CONF_BRIGHTNESS_MODE_TIME_DARK,
+            CONF_BRIGHTNESS_MODE_TIME_LIGHT,
+            CONF_COLOR_TEMP_MODE,
+            CONF_COLOR_TEMP_MODE_TIME_DARK,
+            CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+        ),
+    ),
+    "misc": (
+        "Advanced settings",
+        (
+            CONF_PREFER_RGB_COLOR,
+            CONF_USE_XY_FOR_COLOR_TEMP,
+            CONF_INTERVAL,
+            CONF_TAKE_OVER_CONTROL,
+            CONF_TAKE_OVER_CONTROL_MODE,
+            CONF_DETECT_NON_HA_CHANGES,
+            CONF_DETECT_COLOR_MODE_CHANGES,
+            CONF_AUTORESET_CONTROL,
+            CONF_ONLY_ONCE,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
+            CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
+            CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
+            CONF_SEPARATE_TURN_ON_COMMANDS,
+            CONF_SEND_SPLIT_DELAY,
+            CONF_ADAPT_DELAY,
+            CONF_SKIP_REDUNDANT_COMMANDS,
+            CONF_INTERCEPT,
+            CONF_MULTI_LIGHT_INTERCEPT,
+            CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
+            CONF_EXPAND_LIGHT_GROUPS,
+        ),
+    ),
 }
+
+
+def partition_options[T](
+    values: dict[str, T],
+) -> tuple[dict[str, T], dict[str, dict[str, T]]]:
+    """Split option values into top-level fields and ordered sections."""
+    sections = {
+        section: {key: values[key] for key in fields if key in values}
+        for section, (_, fields) in OPTION_SECTIONS.items()
+    }
+    section_fields = {key for fields in sections.values() for key in fields}
+    top = {key: value for key, value in values.items() if key not in section_fields}
+    return top, sections
 
 
 def int_between(min_int: int, max_int: int) -> vol.All:

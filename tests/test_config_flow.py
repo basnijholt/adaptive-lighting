@@ -1,16 +1,18 @@
 """Test Adaptive Lighting config flow."""
 
 import json
+from pathlib import Path
 
 import pytest
 import voluptuous as vol
+import yaml
 
 try:
     from probatio import to_field_list
 except ImportError:
     from voluptuous_serialize import convert as to_field_list
+from homeassistant.components.adaptive_lighting import const
 from homeassistant.components.adaptive_lighting.const import (
-    BASIC_OPTIONS,
     CONF_COLOR_TEMP_MODE,
     CONF_COLOR_TEMP_MODE_TIME_DARK,
     CONF_COLOR_TEMP_MODE_TIME_LIGHT,
@@ -22,6 +24,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
+    CONF_TRANSITION,
     DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
@@ -43,26 +46,29 @@ except ImportError:
 DEFAULT_DATA = {key: default for key, default, _ in VALIDATION_TUPLES}
 OPTIONAL_TIMES = {key for key, default in DEFAULT_DATA.items() if default == NONE_STR}
 
-# Split DEFAULT_DATA into basic and advanced for section-based input
-BASIC_DATA = {key: value for key, value in DEFAULT_DATA.items() if key in BASIC_OPTIONS}
-ADVANCED_DATA = {
-    key: value for key, value in DEFAULT_DATA.items() if key not in BASIC_OPTIONS
-}
+SECTIONS = ("sleep", "sunrise", "sunset", "transition", "misc")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+INTEGRATION = REPO_ROOT / "custom_components" / "adaptive_lighting"
 
 
-def _schema_defaults(schema: vol.Schema) -> dict[str, object]:
-    """Return the defaults from a voluptuous schema."""
-    return {
-        key.schema: key.default() if callable(key.default) else key.default
-        for key in schema.schema
-    }
+def _section(result, name: str) -> section:
+    """Return the named options section from a flow result."""
+    group = result["data_schema"].schema[name]
+    assert isinstance(group, section)
+    return group
 
 
-def _advanced_section(result) -> section:
-    """Return the advanced options section from a flow result."""
-    advanced = result["data_schema"].schema["advanced"]
-    assert isinstance(advanced, section)
-    return advanced
+def _form_values(schema: vol.Schema) -> dict[str, object]:
+    """Collect the initial values a form submits, including collapsed sections."""
+    values = {}
+    for marker, field in schema.schema.items():
+        if isinstance(field, section):
+            values[marker.schema] = _form_values(field.schema)
+        elif callable(marker.default):
+            values[marker.schema] = marker.default()
+        elif marker.description and "suggested_value" in marker.description:
+            values[marker.schema] = marker.description["suggested_value"]
+    return values
 
 
 async def test_flow_manual_configuration(hass):
@@ -101,7 +107,7 @@ async def test_import_success(hass):
 
 
 async def test_options(hass):
-    """Test updating options with collapsible sections."""
+    """Save flat options from every section and reopen them after reload."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=DEFAULT_NAME,
@@ -109,55 +115,62 @@ async def test_options(hass):
         options={},
     )
     entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    initial_profile = hass.data[DOMAIN][entry.entry_id]
 
-    await hass.config_entries.async_setup(entry.entry_id)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    assert form["type"] == FlowResultType.FORM
+    assert form["step_id"] == "init"
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    # Build input with advanced options nested in "advanced" section
-    advanced_data = ADVANCED_DATA.copy()
-    advanced_data[CONF_INITIAL_TRANSITION] = 23
-    advanced_data[CONF_COLOR_TEMP_MODE] = "tanh"
-    advanced_data[CONF_COLOR_TEMP_MODE_TIME_DARK] = 0
-    advanced_data[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = 7200
-    advanced_data[CONF_EXPAND_LIGHT_GROUPS] = False
-    advanced_data[CONF_DETECT_COLOR_MODE_CHANGES] = False
-    advanced_data[CONF_SUNRISE_TIME] = NONE_STR
-    advanced_data[CONF_SUNSET_TIME] = NONE_STR
-    basic_data = {**BASIC_DATA, "min_brightness": 12}
-    user_input = {
-        **basic_data,
-        "advanced": advanced_data,
+    updates = {
+        "sleep": {"sleep_brightness": 8},
+        "sunrise": {CONF_SUNRISE_TIME: "06:45:00"},
+        "sunset": {CONF_SUNSET_TIME: "18:20:00"},
+        "transition": {
+            CONF_TRANSITION: 45,
+            CONF_INITIAL_TRANSITION: 23,
+            CONF_COLOR_TEMP_MODE: "tanh",
+            CONF_COLOR_TEMP_MODE_TIME_DARK: 0,
+            CONF_COLOR_TEMP_MODE_TIME_LIGHT: 7200,
+        },
+        "misc": {
+            CONF_INTERVAL: 120,
+            CONF_EXPAND_LIGHT_GROUPS: False,
+            CONF_DETECT_COLOR_MODE_CHANGES: False,
+        },
     }
+    user_input = _form_values(form["data_schema"])
+    user_input["min_brightness"] = 12
+    for name, values in updates.items():
+        user_input[name].update(values)
+
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
+        form["flow_id"],
         user_input=user_input,
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN][entry.entry_id] is not initial_profile
+    expected = {**DEFAULT_DATA, "min_brightness": 12}
+    for values in updates.values():
+        expected.update(values)
+    assert result["data"] == entry.options == expected
 
-    # Verify flattened data is saved correctly
-    expected_data = {**basic_data, **advanced_data}
-    for key, value in expected_data.items():
-        assert result["data"][key] == value
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    reopened = _form_values(form["data_schema"])
+    assert reopened == user_input
 
-    assert "advanced" not in result["data"]
-
-    # Starting the flow again must load the saved flat options into both parts
-    # of the sectioned form.
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-    advanced_defaults = _schema_defaults(_advanced_section(result).schema)
-    assert advanced_defaults[CONF_INITIAL_TRANSITION] == 23
-    assert advanced_defaults[CONF_COLOR_TEMP_MODE] == "tanh"
-    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
-    assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_LIGHT] == 7200
-    assert advanced_defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
+    # A top-level edit preserves the current values of unopened groups.
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        user_input={**reopened, "min_brightness": 13},
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options == {**expected, "min_brightness": 13}
 
 
 async def test_options_schema_has_each_setting_once(hass):
-    """Test that basic and advanced options partition all settings."""
+    """Test grouping, field locations, and serialized validation and defaults."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=DEFAULT_NAME,
@@ -167,38 +180,43 @@ async def test_options_schema_has_each_setting_once(hass):
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    schema = result["data_schema"].schema
-    advanced = _advanced_section(result)
-
-    assert advanced.options == {"collapsed": True}
-    assert (
-        _schema_defaults(advanced.schema)[CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON]
-        is DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
-    )
-    assert {key.schema for key in schema if key.schema != "advanced"} == BASIC_OPTIONS
-    assert {key.schema for key in advanced.schema.schema} == set(
-        DEFAULT_DATA,
-    ) - BASIC_OPTIONS
-    assert _schema_defaults(result["data_schema"])["interval"] == 120
-    assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-
-    serialized_schema = to_field_list(
+    serialized = to_field_list(
         result["data_schema"],
         custom_serializer=cv.custom_serializer,
     )
-    json.dumps(serialized_schema)
-    serialized_advanced = next(
-        field for field in serialized_schema if field["name"] == "advanced"
-    )
-    assert serialized_advanced["type"] == "expandable"
-    assert serialized_advanced["expanded"] is False
-    assert {field["name"] for field in serialized_advanced["schema"]} == set(
-        DEFAULT_DATA,
-    ) - BASIC_OPTIONS
-    fields = {
-        field["name"]: field
-        for field in [*serialized_schema, *serialized_advanced["schema"]]
+    json.dumps(serialized)
+    top = [field for field in serialized if field.get("type") != "expandable"]
+    assert [field["name"] for field in top] == [
+        CONF_LIGHTS,
+        "min_brightness",
+        "max_brightness",
+        "min_color_temp",
+        "max_color_temp",
+    ]
+    groups = [field for field in serialized if field.get("type") == "expandable"]
+    assert tuple(field["name"] for field in groups) == SECTIONS
+    assert all(field["required"] and not field["expanded"] for field in groups)
+    by_section = {
+        field["name"]: {child["name"]: child for child in field["schema"]}
+        for field in groups
     }
+    assert set(by_section["sleep"]) >= {"sleep_brightness", "intensity_floor"}
+    assert set(by_section["sunrise"]) >= {CONF_SUNRISE_TIME, "max_sunrise_time"}
+    assert set(by_section["sunset"]) >= {CONF_SUNSET_TIME, "max_sunset_time"}
+    assert set(by_section["transition"]) >= {CONF_TRANSITION, CONF_COLOR_TEMP_MODE}
+    assert by_section["misc"].keys() >= {
+        CONF_DETECT_COLOR_MODE_CHANGES,
+        "use_xy_for_color_temp",
+    }
+    assert by_section["misc"][CONF_INTERVAL]["default"] == 120
+    assert (
+        by_section["misc"][CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON]["default"]
+        is DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
+    )
+    leaves = [*top, *(child for group in groups for child in group["schema"])]
+    fields = {field["name"]: field for field in leaves}
+    assert len(leaves) == len(fields)
+    assert fields.keys() == DEFAULT_DATA.keys()
     for name in DEFAULT_DATA:
         is_optional = name in OPTIONAL_TIMES | {CONF_LIGHTS}
         assert fields[name]["required"] is not is_optional
@@ -210,6 +228,43 @@ async def test_options_schema_has_each_setting_once(hass):
     assert fields[CONF_DETECT_COLOR_MODE_CHANGES]["type"] == "boolean"
     assert fields[CONF_LIGHTS]["selector"]["entity"]["multiple"] is True
     assert fields[CONF_LIGHTS]["selector"]["entity"]["domain"] == ["light"]
+    assert fields["sleep_rgb_color"]["selector"] == {"color_rgb": {}}
+    assert fields[CONF_COLOR_TEMP_MODE]["selector"]["select"]["options"] == [
+        "default",
+        "linear",
+        "tanh",
+    ]
+
+    strings = json.loads((INTEGRATION / "strings.json").read_bytes())
+    options = strings["options"]["step"]["init"]
+    assert options["data"].keys() == {field["name"] for field in top}
+    assert tuple(options["sections"]) == SECTIONS
+    for name in SECTIONS:
+        strings = options["sections"][name]
+        assert strings["name"]
+        assert strings["data"].keys() == by_section[name].keys()
+    for catalog in (INTEGRATION / "translations").glob("*.json"):
+        locale = json.loads(catalog.read_bytes()).get("options", {}).get("step", {})
+        if "init" not in locale:
+            continue
+        translated = locale["init"]
+        if catalog.name == "en.json":
+            assert translated == options
+        assert translated.get("sections", {}).keys() <= options["sections"].keys()
+        for key in ("data", "data_description"):
+            assert translated.get(key, {}).keys() <= options["data"].keys(), catalog
+            for name, strings in translated.get("sections", {}).items():
+                assert strings.get(key, {}).keys() <= by_section[name].keys(), catalog
+
+
+def test_change_switch_settings_boolean_selectors():
+    """Only the on/off settings get a toggle in the service UI."""
+    path = Path(const.__file__).with_name("services.yaml")
+    services = yaml.safe_load(path.read_text(encoding="utf-8"))
+    fields = services["change_switch_settings"]["fields"]
+    for key, _, validation in VALIDATION_TUPLES:
+        if key in fields:
+            assert ("boolean" in fields[key]["selector"]) == (validation is bool), key
 
 
 async def test_options_interval_minimum(hass):
@@ -222,21 +277,22 @@ async def test_options_interval_minimum(hass):
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    schema = result["data_schema"]
-    assert _schema_defaults(schema)[CONF_INTERVAL] == DEFAULT_INTERVAL
+    schema = _section(result, "misc").schema
+    assert _form_values(schema)[CONF_INTERVAL] == DEFAULT_INTERVAL
     fields = to_field_list(schema, custom_serializer=cv.custom_serializer)
     interval_field = next(field for field in fields if field["name"] == CONF_INTERVAL)
     assert interval_field["valueMin"] == 1
 
+    user_input = {name: {} for name in SECTIONS}
     with pytest.raises(InvalidData):
         await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={CONF_INTERVAL: 0, "advanced": ADVANCED_DATA},
+            user_input={**user_input, "misc": {CONF_INTERVAL: 0}},
         )
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={CONF_INTERVAL: 1, "advanced": ADVANCED_DATA},
+        user_input={**user_input, "misc": {CONF_INTERVAL: 1}},
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_INTERVAL] == 1
@@ -244,7 +300,7 @@ async def test_options_interval_minimum(hass):
 
 @pytest.mark.parametrize("lights", [[], ["light.missing"]])
 async def test_incorrect_options(hass, lights):
-    """Test updating incorrect options in advanced section."""
+    """Retry after submitting invalid times and, optionally, a missing light."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=DEFAULT_NAME,
@@ -257,18 +313,15 @@ async def test_incorrect_options(hass, lights):
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    # Build input with invalid advanced options nested in section
-    advanced_data = ADVANCED_DATA.copy()
-    advanced_data[CONF_SUNRISE_TIME] = "yolo"
-    advanced_data[CONF_SUNSET_TIME] = "yolo"
-    basic_data = {**BASIC_DATA, "min_brightness": 12, "lights": lights}
-    user_input = {
-        **basic_data,
-        "advanced": advanced_data,
-    }
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input=user_input,
+        user_input={
+            **{name: {} for name in SECTIONS},
+            "min_brightness": 12,
+            CONF_LIGHTS: lights,
+            "sunrise": {CONF_SUNRISE_TIME: "yolo"},
+            "sunset": {CONF_SUNSET_TIME: "yolo"},
+        },
     )
     # Should show form with errors
     assert result["type"] == FlowResultType.FORM
@@ -280,23 +333,17 @@ async def test_incorrect_options(hass, lights):
         key for key in result["data_schema"].schema if key == CONF_LIGHTS
     )
     assert (lights_marker.description or {}).get("suggested_value", []) == lights
-    assert _schema_defaults(result["data_schema"])["min_brightness"] == 12
-    sunrise = next(
-        key
-        for key in _advanced_section(result).schema.schema
-        if key == CONF_SUNRISE_TIME
-    )
-    assert sunrise.description == {"suggested_value": "yolo"}
+    values = _form_values(result["data_schema"])
+    assert values["min_brightness"] == 12
+    assert values["sunrise"][CONF_SUNRISE_TIME] == "yolo"
+    assert values["sunset"][CONF_SUNSET_TIME] == "yolo"
 
 
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_options_clear_lights_and_times_on_retry(hass, legacy):
     """Omitted and empty optional values override saved values, even in entry.data."""
-    saved = {
-        CONF_LIGHTS: ["light.saved"],
-        CONF_SUNRISE_TIME: "06:30",
-        CONF_SUNSET_TIME: "17:30",
-    }
+    saved = {name: "06:30" if "sunrise" in name else "17:30" for name in OPTIONAL_TIMES}
+    saved[CONF_LIGHTS] = ["light.saved"]
     hass.states.async_set("light.saved", "off")
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -308,7 +355,14 @@ async def test_options_clear_lights_and_times_on_retry(hass, legacy):
     flow_id = form["flow_id"]
 
     def suggestions(result):
-        keys = (*result["data_schema"].schema, *_advanced_section(result).schema.schema)
+        keys = (
+            *result["data_schema"].schema,
+            *(
+                key
+                for name in ("sunrise", "sunset")
+                for key in _section(result, name).schema.schema
+            ),
+        )
         return {
             key.schema: key.description["suggested_value"]
             for key in keys
@@ -319,23 +373,22 @@ async def test_options_clear_lights_and_times_on_retry(hass, legacy):
     form = await hass.config_entries.options.async_configure(
         flow_id,
         user_input={
-            "advanced": {
-                CONF_SUNRISE_TIME: "",
-                CONF_SUNSET_TIME: "invalid",
-                CONF_DETECT_COLOR_MODE_CHANGES: False,
-                CONF_COLOR_TEMP_MODE_TIME_DARK: 0,
-            },
+            **{name: {} for name in SECTIONS},
+            "sunrise": {CONF_SUNRISE_TIME: ""},
+            "sunset": {CONF_SUNSET_TIME: "invalid"},
+            "misc": {CONF_DETECT_COLOR_MODE_CHANGES: False},
+            "transition": {CONF_COLOR_TEMP_MODE_TIME_DARK: 0},
         },
     )
     assert form["errors"] == {"base": "option_error"}
     assert suggestions(form) == {CONF_SUNSET_TIME: "invalid"}
-    defaults = _schema_defaults(_advanced_section(form).schema)
-    assert defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
-    assert defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
+    values = _form_values(form["data_schema"])
+    assert values["misc"][CONF_DETECT_COLOR_MODE_CHANGES] is False
+    assert values["transition"][CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
 
     result = await hass.config_entries.options.async_configure(
         flow_id,
-        user_input={CONF_LIGHTS: [], "advanced": {}},
+        user_input={CONF_LIGHTS: [], **{name: {} for name in SECTIONS}},
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_LIGHTS] == []

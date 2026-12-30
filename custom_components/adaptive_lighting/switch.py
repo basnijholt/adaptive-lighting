@@ -1717,6 +1717,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
     async def _execute_adaptation_calls(self, data: AdaptationData) -> None:
         """Executes a sequence of adaptation service calls for the given service datas."""
+        is_interval = is_our_context(data.context, "interval")
         for index in range(data.max_length):
             is_first_call = index == 0
 
@@ -1748,6 +1749,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 # Do a last-minute check if the entity is still on.
                 _LOGGER.debug(
                     "%s: Skipping adaptation of %s because it is now off",
+                    self._name,
+                    data.entity_id,
+                )
+                return
+
+            # A turn-off can arrive during an interval refresh, before there is
+            # an adaptation task for the off listener to cancel.
+            if is_interval and self.manager.turn_off_in_progress(data.entity_id):
+                _LOGGER.debug(
+                    "%s: Skipping adaptation of %s because it is still turning off",
                     self._name,
                     data.entity_id,
                 )
@@ -1851,14 +1862,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
     ) -> list[str]:
         """Remove lights that still report 'on' while a 'light.turn_off' is in flight.
 
-        A forced adaptation must not turn such a light back on, see #1654.
+        An adaptation must not turn such a light back on, see #1654 and #1759.
         """
         filtered_lights = []
         for light in lights:
             if self.manager.turn_off_in_progress(light):
                 _LOGGER.debug(
-                    "%s: Light '%s' is still turning off, skip forced"
-                    " adaptation, context.id='%s'",
+                    "%s: Light '%s' is still turning off, skip adaptation,"
+                    " context.id='%s'",
                     self._name,
                     light,
                     context.id,
@@ -1909,7 +1920,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filtered_lights = self._without_lights_turning_off(on_lights, context)
         else:
             filtered_lights: list[str] = []
-            for light in on_lights:
+            for light in self._without_lights_turning_off(on_lights, context):
                 # Don't adapt lights that haven't finished prior transitions.
                 if self.manager.is_transition_timer_running(light):
                     _LOGGER.debug(
@@ -2190,14 +2201,10 @@ class SimpleSwitch(SwitchEntity, RestoreEntity):
         self._which = which
         self._config_name = data[CONF_NAME]
         self._unique_id = f"{self._config_name}_{slugify(self._which)}"
+        self._attr_translation_key = slugify(which)
         self._name = f"Adaptive Lighting {which}: {self._config_name}"
         self._initial_state = initial_state
         self.before_turn_on: CALLBACK_TYPE | None = None
-
-    @property
-    def name(self) -> str:
-        """Return the name of the entity within its device."""
-        return self._which
 
     @property
     def unique_id(self) -> str:
