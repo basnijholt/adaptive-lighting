@@ -312,13 +312,6 @@ DOCS[CONF_SEND_SPLIT_DELAY] = (
     "simultaneous brightness and color setting. ⏲️"
 )
 
-CONF_ADAPT_LIGHT_SPACING, DEFAULT_ADAPT_LIGHT_SPACING = "adapt_light_spacing", 0
-DOCS[CONF_ADAPT_LIGHT_SPACING] = (
-    "Delay (ms) between periodic adaptations of the lights of one switch. "
-    "When greater than 0, the lights are adapted one after another instead of "
-    "all at once, which can help avoid Zigbee congestion. ⏲️"
-)
-
 CONF_AUTORESET_CONTROL, DEFAULT_AUTORESET_CONTROL = "autoreset_control_seconds", 0
 DOCS[CONF_AUTORESET_CONTROL] = (
     "Automatically reset the manual control after a number of seconds. "
@@ -555,7 +548,6 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     ),
     (CONF_SEPARATE_TURN_ON_COMMANDS, DEFAULT_SEPARATE_TURN_ON_COMMANDS, bool),
     (CONF_SEND_SPLIT_DELAY, DEFAULT_SEND_SPLIT_DELAY, int_between(0, 10000)),
-    (CONF_ADAPT_LIGHT_SPACING, DEFAULT_ADAPT_LIGHT_SPACING, int_between(0, 10000)),
     (CONF_ADAPT_DELAY, DEFAULT_ADAPT_DELAY, cv.positive_float),
     (
         CONF_SKIP_REDUNDANT_COMMANDS,

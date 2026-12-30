@@ -33,7 +33,6 @@ from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_ADAPT_DELAY,
-    CONF_ADAPT_LIGHT_SPACING,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
     CONF_AUTORESET_CONTROL,
@@ -87,7 +86,6 @@ from homeassistant.components.adaptive_lighting.const import (
     TURNING_OFF_DELAY,
     UNDO_UPDATE_LISTENER,
     TakeOverControlMode,
-    change_switch_settings_schema,
 )
 from homeassistant.components.adaptive_lighting.hass_utils import (
     setup_service_call_interceptor,
@@ -4174,130 +4172,6 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
             await switch._async_update_at_interval_action()
             await hass.async_block_till_done()
             assert sent.await_count == 4
-
-
-async def test_adapt_light_spacing_staggers_interval_adaptations(hass, cleanup):
-    """Interval updates spread per-light adaptations when spacing is set (#1751)."""
-    await setup_lights(hass)
-    calls = _track_adaptive_light_calls(hass)
-    _, switch = await setup_switch(
-        hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2, ENTITY_LIGHT_3],
-            CONF_INITIAL_TRANSITION: 0,
-            CONF_TRANSITION: 0,
-            CONF_ADAPT_LIGHT_SPACING: 500,
-        },
-    )
-    await _call_light_3(hass, SERVICE_TURN_ON)
-    calls.clear()
-
-    spacing_sleeps = []
-    real_sleep = asyncio.sleep
-
-    async def sleep(delay, *args, **kwargs):
-        if delay in (0.5, 1.0):
-            spacing_sleeps.append(delay)
-            return
-        await real_sleep(delay, *args, **kwargs)
-
-    with patch.object(asyncio, "sleep", new=sleep):
-        await switch._async_update_at_interval_action()
-        await hass.async_block_till_done()
-
-    assert spacing_sleeps == [0.5, 1.0]
-    assert [call[ATTR_ENTITY_ID] for call in calls] == [
-        ENTITY_LIGHT_1,
-        ENTITY_LIGHT_2,
-        ENTITY_LIGHT_3,
-    ]
-
-
-@pytest.mark.parametrize("which", ["light_event", "intercept", "service"])
-async def test_adapt_light_spacing_keeps_other_contexts_immediate(
-    hass,
-    cleanup,
-    which,
-):
-    """Only interval updates are spaced; other contexts stay immediate (#1751)."""
-    await setup_lights(hass)
-    _, switch = await setup_switch(
-        hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2],
-            CONF_INITIAL_TRANSITION: 0,
-            CONF_TRANSITION: 0,
-            CONF_ADAPT_LIGHT_SPACING: 500,
-        },
-    )
-    calls = _track_adaptive_light_calls(hass)
-    spacing_sleeps = []
-    real_sleep = asyncio.sleep
-
-    async def sleep(delay, *args, **kwargs):
-        if delay in (0.5, 1.0):
-            spacing_sleeps.append(delay)
-            return
-        await real_sleep(delay, *args, **kwargs)
-
-    with patch.object(asyncio, "sleep", new=sleep):
-        await switch._update_attrs_and_maybe_adapt_lights(
-            context=switch.create_context(which),
-            transition=0,
-            force=True,
-        )
-        await hass.async_block_till_done()
-
-    assert spacing_sleeps == []
-    assert {call[ATTR_ENTITY_ID] for call in calls} == {
-        ENTITY_LIGHT_1,
-        ENTITY_LIGHT_2,
-    }
-
-
-async def test_adapt_light_spacing_default_dispatches_immediately(hass, cleanup):
-    """The default adapt_light_spacing of 0 keeps interval updates unspaced (#1751)."""
-    await setup_lights(hass)
-    _, switch = await setup_switch(
-        hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_2],
-            CONF_INITIAL_TRANSITION: 0,
-            CONF_TRANSITION: 0,
-        },
-    )
-    assert switch._adapt_light_spacing == 0
-    calls = _track_adaptive_light_calls(hass)
-    spacing_sleeps = []
-    real_sleep = asyncio.sleep
-
-    async def sleep(delay, *args, **kwargs):
-        if delay in (0.5, 1.0):
-            spacing_sleeps.append(delay)
-            return
-        await real_sleep(delay, *args, **kwargs)
-
-    with patch.object(asyncio, "sleep", new=sleep):
-        await switch._async_update_at_interval_action()
-        await hass.async_block_till_done()
-
-    assert spacing_sleeps == []
-    assert len(calls) == 2
-
-
-@pytest.mark.parametrize("value", [0, 500, 10000])
-def test_adapt_light_spacing_validation_accepts(value):
-    """adapt_light_spacing accepts 0..10000 milliseconds."""
-    schema = voluptuous.Schema(change_switch_settings_schema())
-    assert schema({CONF_ADAPT_LIGHT_SPACING: value})[CONF_ADAPT_LIGHT_SPACING] == value
-
-
-@pytest.mark.parametrize("value", [-1, 10001])
-def test_adapt_light_spacing_validation_rejects(value):
-    """adapt_light_spacing rejects values outside 0..10000 milliseconds."""
-    schema = voluptuous.Schema(change_switch_settings_schema())
-    with pytest.raises(voluptuous.error.MultipleInvalid):
-        schema({CONF_ADAPT_LIGHT_SPACING: value})
 
 
 @pytest.mark.parametrize("state", [STATE_ON, STATE_OFF, None])
