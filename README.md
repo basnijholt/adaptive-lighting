@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-205-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-206-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -1393,6 +1393,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/gpend"><img src="https://avatars.githubusercontent.com/u/2769832?v=4&size=100" width="100px" height="100px" alt="Greg Pendleton"/><br /><sub><b>Greg Pendleton</b></sub></a><br /><a href="#ideas-gpend" title="Ideas, Planning, & Feedback">🤔</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/megabitus98"><img src="https://avatars.githubusercontent.com/u/8408927?v=4&size=100" width="100px" height="100px" alt="Nitu Bogdan"/><br /><sub><b>Nitu Bogdan</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=megabitus98" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Amegabitus98" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/tshow"><img src="https://avatars.githubusercontent.com/u/6439829?v=4&size=100" width="100px" height="100px" alt="tshow"/><br /><sub><b>tshow</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=tshow" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>
