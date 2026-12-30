@@ -1913,6 +1913,15 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "olliemaller",
+      "name": "Oliver Maller",
+      "avatar_url": "https://avatars.githubusercontent.com/u/72330925?v=4",
+      "profile": "https://arcnode.com.au",
+      "contributions": [
+        "code"
+      ]
     }
   ],
   "contributorsPerLine": 7,
