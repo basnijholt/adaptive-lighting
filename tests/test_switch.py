@@ -8587,13 +8587,16 @@ class _ReentryTestLight(_InterceptColorLight):
 
 
 @pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TOGGLE])
-async def test_intercept_template_bare_reentry(hass, caplog, service):
+@pytest.mark.parametrize("split_off_peer", [False, True], ids=["direct", "split"])
+async def test_intercept_template_bare_reentry(hass, caplog, service, split_off_peer):
     """A setter can call its still-off template without AL entering it again."""
     facade = "light.reentry_facade"
     backing = _ReentryTestLight("Reentry Backing", ColorMode.BRIGHTNESS)
     other = _ReentryTestLight("Reentry Peer", ColorMode.BRIGHTNESS)
     assert await async_setup_component(hass, LIGHT_DOMAIN, {})
-    await hass.data[LIGHT_COMPONENT].async_add_entities([backing, other])
+    unmanaged = _ReentryTestLight("Reentry Unmanaged", ColorMode.BRIGHTNESS)
+    await hass.data[LIGHT_COMPONENT].async_add_entities([backing, other, unmanaged])
+    targets = [facade, unmanaged.entity_id] if split_off_peer else [facade]
 
     def action(name, entity_id):
         return {"action": f"light.{name}", "target": {ATTR_ENTITY_ID: entity_id}}
@@ -8631,19 +8634,22 @@ async def test_intercept_template_bare_reentry(hass, caplog, service):
         assert hass.states.is_state(facade, STATE_OFF)
         assert not backing.is_on
         assert not other.is_on
+        assert not unmanaged.is_on
         await hass.services.async_call(
             LIGHT_DOMAIN,
             request,
-            {ATTR_ENTITY_ID: facade},
+            {ATTR_ENTITY_ID: targets},
             blocking=True,
             context=origin,
         )
         await hass.async_block_till_done()
         assert other.is_on
         assert other.brightness == 102
+        assert unmanaged.is_on is split_off_peer
+        assert unmanaged.brightness is None
         assert backing.is_on
         assert "Reentry Facade set_level: Already running" not in caplog.text
-        await _call_light(hass, SERVICE_TURN_OFF, [facade, other.entity_id])
+        await _call_light(hass, SERVICE_TURN_OFF, [*targets, other.entity_id])
         await hass.async_block_till_done()
 
 

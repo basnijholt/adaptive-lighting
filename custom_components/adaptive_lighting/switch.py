@@ -2749,12 +2749,6 @@ class AdaptiveLightingManager:
                         preserve_color=preserve_color,
                     )
                 )
-                if (
-                    interception is not None
-                    and len(entity_ids) == 1
-                    and service_data[ATTR_ENTITY_ID] == entity_ids
-                ):
-                    interception.adapted_entity_id = entity_ids[0]
                 has_intercepted = True
                 continue
 
@@ -3061,7 +3055,13 @@ class AdaptiveLightingManager:
                 transition,
                 planckian_xy=planckian_xy,
             )
-        interception = ServiceCallInterception(additional=partitions or [])
+        dispatch_targets = data[ATTR_ENTITY_ID]
+        interception = ServiceCallInterception(
+            additional=partitions or [],
+            adapted_entity_id=(
+                dispatch_targets[0] if len(dispatch_targets) == 1 else None
+            ),
+        )
         if preserve_color:
             # Brightness is now shared, and the caller supplied color. No follow-up.
             return interception
