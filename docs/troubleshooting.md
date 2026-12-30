@@ -73,24 +73,19 @@ To keep detecting manual changes to lights that are already on while leaving unm
 
 #### Color-temperature lights incorrectly detected as manually controlled
 
-Some integrations report a requested color temperature as RGB/HS instead of
-reporting the active color-temperature mode. With `detect_non_ha_changes: true`,
-that representation change alone normally counts as manual control, even if the
-reported color is equivalent.
+Some integrations report a requested color temperature as RGB/HS instead of reporting the active color-temperature mode.
+With `detect_non_ha_changes: true`, that representation change alone normally counts as manual control, even if the reported color is equivalent.
 
-For those lights, set `detect_color_mode_changes: false` in their Adaptive
-Lighting instance's advanced settings. Brightness and meaningful color changes
-are still detected using the existing comparison tolerances; this does **not**
-disable external-change detection. The default is `true`, preserving detection
-of external scenes that change only the color mode. Disabling the option also
-means an intentional mode-only change to an equivalent color is ignored.
+For those lights, open **Advanced settings** in their Adaptive Lighting instance's options and set `detect_color_mode_changes: false`.
+Brightness and meaningful color changes are still detected using the existing comparison tolerances; this does **not** disable external-change detection.
+The default is `true`, preserving detection of external scenes that change only the color mode.
+Disabling the option also means an intentional mode-only change to an equivalent color is ignored.
 
-This setting applies to the whole instance. Use separate instances for different
-lights; if two instances share a light, a stricter instance can still mark it as
-manually controlled. Changing this setting through Advanced Settings or
-`adaptive_lighting.change_switch_settings` preserves existing manual-control
-flags. Neither method corrects inaccurate readback. To clear an existing pause,
-call `adaptive_lighting.set_manual_control` with `manual_control: false`.
+This setting applies to the whole instance.
+Use separate instances for different lights; if two instances share a light, a stricter instance can still mark it as manually controlled.
+Changing this setting through **Advanced settings** or `adaptive_lighting.change_switch_settings` preserves existing manual-control flags.
+Neither method corrects inaccurate readback.
+To clear an existing pause, call `adaptive_lighting.set_manual_control` with `manual_control: false`.
 
 #### :signal_strength: WiFi Networks
 
