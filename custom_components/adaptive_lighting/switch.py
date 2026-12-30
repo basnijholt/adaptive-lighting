@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import logging
 import zoneinfo
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
@@ -100,6 +101,7 @@ from homeassistant.util.color import (
     color_xy_to_RGB,
     color_xy_to_temperature,
 )
+from homeassistant.util.hass_dict import HassKey
 
 from .adaptation_utils import (
     BRIGHTNESS_ATTRS,
@@ -156,6 +158,7 @@ from .const import (
     CONF_ONLY_ONCE,
     CONF_PREFER_RGB_COLOR,
     CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
+    CONF_RESTORE_MANUAL_CONTROL,
     CONF_SEND_SPLIT_DELAY,
     CONF_SEPARATE_TURN_ON_COMMANDS,
     CONF_SKIP_REDUNDANT_COMMANDS,
@@ -206,7 +209,7 @@ from .helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine, Iterable, Mapping
+    from collections.abc import Callable, Coroutine, Iterable
     from typing import TypedDict
 
     from homeassistant.config_entries import ConfigEntry
@@ -254,6 +257,9 @@ SEND_TRANSITION_GRACE = 1
 
 # Keep a short domain version for the context instances (which can only be 36 chars)
 _DOMAIN_SHORT = "al"
+
+# A reload can replace the manager, so keep startup attempts with the HA session.
+_STARTUP_ENTRIES: HassKey[set[str]] = HassKey(f"{DOMAIN}.startup_entries")
 
 
 def create_context(
@@ -619,6 +625,15 @@ async def async_setup_entry(
         )
 
 
+def _entry_settings(entry: ConfigEntry) -> dict[str, Any]:
+    """Merge saved settings with the authoritative source last."""
+    if entry.source == SOURCE_IMPORT:
+        # The current YAML data wins over stray options from a prior UI setup.
+        return {**entry.options, **entry.data}
+    # UI edits live in options, not in the potentially stale entry data.
+    return {**entry.data, **entry.options}
+
+
 def validate(
     config_entry: ConfigEntry | None,
     service_data: dict[str, Any] | None = None,
@@ -633,20 +648,7 @@ def validate(
     if config_entry is not None:
         assert service_data is None
         assert defaults is None
-        if config_entry.source == SOURCE_IMPORT:
-            # YAML-configured entries: `data` is the authoritative YAML config
-            # and must win over any stray `options` from a prior UI setup.
-            data.update(config_entry.options)
-            data.update(config_entry.data)
-        else:
-            # UI-configured entries: settings are meant to live in `options`
-            # (see OptionsFlowHandler in config_flow.py). `data` here is
-            # either just the entry name, or - for entries created before
-            # data/options were split - a stale snapshot from initial setup.
-            # Applying it last would silently discard newer changes made
-            # through the options flow, so `options` must win instead.
-            data.update(config_entry.data)
-            data.update(config_entry.options)
+        data.update(_entry_settings(config_entry))
     else:
         assert service_data is not None
         changed_settings = {
@@ -693,11 +695,19 @@ def _turn_off_transition(turn_off_event: Event[EventCallServiceData]) -> float |
     return VALID_TRANSITION(transition)
 
 
+def _is_light_id_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and all(
+        isinstance(light, str) and light.startswith("light.") for light in value
+    )
+
+
 def _expand_light_groups(
     hass: HomeAssistant,
-    lights: list[str],
-) -> list[str]:
-    """Resolve nested groups without changing another profile's tracked targets."""
+    lights: Iterable[str],
+    *,
+    require_known: bool = False,
+) -> list[str] | None:
+    """Resolve nested groups, or return None if known members are required."""
     all_lights: set[str] = set()
     pending = list(lights)
     visited: set[str] = set()
@@ -707,11 +717,19 @@ def _expand_light_groups(
             continue
         visited.add(light)
         state = hass.states.get(light)
+        if require_known and (
+            state is None
+            or state.state not in (STATE_ON, STATE_OFF)
+            or state.attributes.get("is_hue_group")
+        ):
+            return None
         if state is None:
             _LOGGER.debug("State of %s is None", light)
             all_lights.add(light)
         elif _is_light_group(state):
             group = state.attributes["entity_id"]
+            if require_known and (not group or not _is_light_id_list(group)):
+                return None
             pending.extend(group)
             _LOGGER.debug("Expanded %s to %s", light, group)
         else:
@@ -1051,6 +1069,17 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._interval: timedelta = data[CONF_INTERVAL]
         self._configured_lights: list[str] = list(data[CONF_LIGHTS])
         self.lights: list[str] = []
+        self._startup_restore_config: (
+            tuple[Mapping[str, Any], Mapping[str, Any]] | None
+        ) = None
+        if hass.state in (CoreState.not_running, CoreState.starting):
+            startup_entries = hass.data.setdefault(_STARTUP_ENTRIES, set())
+            if (
+                config_entry.entry_id not in startup_entries
+                and data[CONF_RESTORE_MANUAL_CONTROL] is True
+            ):
+                self._startup_restore_config = (config_entry.data, config_entry.options)
+            startup_entries.add(config_entry.entry_id)
 
         # Keep the live value when change_switch_settings rebuilds SunLightSettings.
         self._intensity: float = DEFAULT_INTENSITY
@@ -1267,6 +1296,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         entry = self.hass.data[DOMAIN][entry_id]
         if (number := entry.get(INTENSITY_NUMBER)) is not None:
             self._set_intensity(number.native_value)
+        self._restore_startup_manual_control(last_state)
         is_new_entry = last_state is None  # newly added to HA
         if is_new_entry or last_state.state == STATE_ON:  # type: ignore[union-attr]
             await self.async_turn_on(
@@ -1282,13 +1312,114 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self._removed = True
         self._remove_listeners()
 
+    def _startup_sibling_targets(self) -> list[str] | None:
+        """Resolve possible overlapping targets, including pending entries and YAML."""
+        entry = self._config_entry
+        yaml = self.hass.data[DOMAIN].get("__yaml__", {})
+        if yaml.get(entry.unique_id, entry.data) != entry.data:
+            return None  # An import could still change this profile's setup.
+
+        # Loaded siblings may still be using the old settings during an import.
+        loaded = _loaded_switches(self.hass)
+        registered = self.hass.config_entries.async_entries(DOMAIN)
+        others = chain(
+            (switch._configured_lights for switch in loaded if switch is not self),
+            (
+                _entry_settings(other).get(CONF_LIGHTS, [])
+                for other in registered
+                if other is not entry
+            ),
+            (
+                profile.get(CONF_LIGHTS, [])
+                for name, profile in yaml.items()
+                if name != entry.unique_id
+            ),
+        )
+        targets: set[str] = set()
+        for lights in others:
+            if not _is_light_id_list(lights):
+                return None
+            targets.update(lights)
+        # Even an unexpanded group can fan out when HA receives the command.
+        return _expand_light_groups(self.hass, targets, require_known=True)
+
+    def _restore_startup_manual_control(self, snapshot: State | None) -> None:
+        """Seed untimed manual flags from the switch's existing restore snapshot."""
+        config = self._startup_restore_config
+        self._startup_restore_config = None
+        if (
+            config is None
+            or config != (self._config_entry.data, self._config_entry.options)
+            or self.hass.state not in (CoreState.not_running, CoreState.starting)
+            or snapshot is None
+            or snapshot.state != STATE_ON
+            or not self._take_over_control
+            or self._auto_reset_manual_control_time
+            or self.manager.departing_switches
+        ):
+            return
+
+        attrs = snapshot.attributes
+        saved_config = attrs.get("configuration", {})
+        timers = attrs.get("autoreset_time_remaining")
+        manual = attrs.get("manual_control")
+        brightness = attrs.get("manual_control_brightness")
+        color = attrs.get("manual_control_color")
+        if (
+            not isinstance(saved_config, Mapping)
+            or saved_config.get(CONF_AUTORESET_CONTROL, 0) != 0
+            or not isinstance(timers, Mapping)
+            or not all(map(_is_light_id_list, (manual, brightness, color)))
+            or set(manual) != set(brightness) | set(color)
+        ):
+            return
+
+        candidates = set(manual).intersection(self._configured_lights, self.lights)
+        candidates.difference_update(
+            timers,
+            self.manager.manual_control,  # Includes an explicit live reset.
+            self.manager.auto_reset_manual_control_times,
+            self.manager.auto_reset_manual_control_timers,
+        )
+        if not candidates or (siblings := self._startup_sibling_targets()) is None:
+            return
+        # A profile may fan out even when it sends an unexpanded group command.
+        if any(
+            (state := self.hass.states.get(light)) is not None
+            and state.attributes.get("is_hue_group")
+            for light in self.lights
+        ) or (
+            not self._expand_light_groups_flag
+            and _expand_light_groups(self.hass, self.lights, require_known=True)
+            != self.lights
+        ):
+            return
+        for light in sorted(candidates.difference(siblings)):
+            state = self.hass.states.get(light)
+            if (
+                state is None
+                or state.state != STATE_ON
+                or _is_light_group(state)
+                or self.manager.turn_off_in_progress(light)
+            ):
+                continue
+            axes = LightControlAttributes.NONE
+            if light in brightness:
+                axes |= LightControlAttributes.BRIGHTNESS
+            if light in color:
+                axes |= LightControlAttributes.COLOR
+            self.manager.set_manual_control_attributes(light, axes)
+            self.manager.update_manual_control_state(light, state, axes)
+
     def _resolve_lights(self, lights: list[str] | None = None) -> list[str]:
         """Apply this profile's group policy, preserving explicit member targets."""
         if lights is None:
             lights = self._configured_lights
-        if self._expand_light_groups_flag:
-            return _expand_light_groups(self.hass, lights)
-        return sorted(set(lights))
+        if not self._expand_light_groups_flag:
+            return sorted(set(lights))
+        expanded = _expand_light_groups(self.hass, lights)
+        assert expanded is not None
+        return expanded
 
     def _expand_light_groups(self) -> None:
         all_lights = self._resolve_lights()

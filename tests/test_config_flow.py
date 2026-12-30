@@ -20,6 +20,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_INTERVAL,
     CONF_LIGHTS,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
+    CONF_RESTORE_MANUAL_CONTROL,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     DEFAULT_INTERVAL,
@@ -124,6 +125,7 @@ async def test_options(hass):
     advanced_data[CONF_COLOR_TEMP_MODE_TIME_LIGHT] = 7200
     advanced_data[CONF_EXPAND_LIGHT_GROUPS] = False
     advanced_data[CONF_DETECT_COLOR_MODE_CHANGES] = False
+    advanced_data[CONF_RESTORE_MANUAL_CONTROL] = True
     advanced_data[CONF_SUNRISE_TIME] = NONE_STR
     advanced_data[CONF_SUNSET_TIME] = NONE_STR
     basic_data = {**BASIC_DATA, "min_brightness": 12}
@@ -154,6 +156,7 @@ async def test_options(hass):
     assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_DARK] == 0
     assert advanced_defaults[CONF_COLOR_TEMP_MODE_TIME_LIGHT] == 7200
     assert advanced_defaults[CONF_DETECT_COLOR_MODE_CHANGES] is False
+    assert advanced_defaults[CONF_RESTORE_MANUAL_CONTROL] is True
 
 
 async def test_options_schema_has_each_setting_once(hass):
@@ -208,6 +211,8 @@ async def test_options_schema_has_each_setting_once(hass):
     assert fields["min_brightness"]["valueMin"] == 1
     assert fields["min_brightness"]["valueMax"] == 100
     assert fields[CONF_DETECT_COLOR_MODE_CHANGES]["type"] == "boolean"
+    assert fields[CONF_RESTORE_MANUAL_CONTROL]["type"] == "boolean"
+    assert fields[CONF_RESTORE_MANUAL_CONTROL]["default"] is False
     assert fields[CONF_LIGHTS]["selector"]["entity"]["multiple"] is True
     assert fields[CONF_LIGHTS]["selector"]["entity"]["domain"] == ["light"]
 
@@ -376,7 +381,8 @@ async def test_options_flow_for_yaml_import(hass):
     # For YAML imports, the switch setup requires the unique_id to be in
     # hass.data[DOMAIN]["__yaml__"], otherwise it deletes the entry.
     # This simulates what async_step_import does.
-    hass.data.setdefault(DOMAIN, {}).setdefault("__yaml__", set()).add(entry.unique_id)
+    yaml = hass.data.setdefault(DOMAIN, {}).setdefault("__yaml__", {})
+    yaml[entry.unique_id] = entry.data
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

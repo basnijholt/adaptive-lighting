@@ -257,7 +257,7 @@ async def test_last_unload_disables_manager_after_yaml_import(hass):
         assert await hass.config_entries.async_unload(entry.entry_id)
     disable.assert_called_once()
     assert hass.states.get(number_id) is None
-    assert hass.data[domain] == {"__yaml__": {DEFAULT_NAME}}
+    assert hass.data[domain] == {"__yaml__": {DEFAULT_NAME: entry.data}}
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()

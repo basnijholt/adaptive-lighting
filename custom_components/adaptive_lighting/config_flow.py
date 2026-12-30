@@ -96,9 +96,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_data")
 
         await self.async_set_unique_id(user_input[CONF_NAME])
-        # Keep a list of switches that are configured via YAML
+        # Keep the incoming profiles available during entry setup.
         data = self.hass.data.setdefault(DOMAIN, {})
-        data.setdefault("__yaml__", set()).add(self.unique_id)
+        data.setdefault("__yaml__", {})[self.unique_id] = user_input
 
         for entry in self._async_current_entries():
             if entry.unique_id == self.unique_id:

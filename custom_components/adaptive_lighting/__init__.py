@@ -78,7 +78,7 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     if DOMAIN in config:
         # Existing entries can start setup before their import flows finish.
         hass.data.setdefault(DOMAIN, {})["__yaml__"] = {
-            entry[CONF_NAME] for entry in config[DOMAIN]
+            entry[CONF_NAME]: entry for entry in config[DOMAIN]
         }
         for entry in config[DOMAIN]:
             hass.async_create_task(

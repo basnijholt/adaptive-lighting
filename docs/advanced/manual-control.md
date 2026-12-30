@@ -116,6 +116,20 @@ adaptive_lighting:
     autoreset_control_seconds: 7200  # 2 hours
 ```
 
+### restore_manual_control
+
+Enable `restore_manual_control` in Advanced Options or YAML to try to keep manual control across a Home Assistant restart.
+It is off by default and requires `take_over_control: true` and `autoreset_control_seconds: 0`.
+
+Before its first adaptation, the previously-on Adaptive Lighting switch reads the saved brightness and color hold flags from its Home Assistant state snapshot.
+It only restores untimed holds for lights that already report `on`, are listed directly in the profile, and are not controlled by another profile.
+It skips restoration when it cannot establish ownership, for example when another profile's light group has not loaded yet.
+The current adaptation switches and `take_over_control_mode` still decide which axes are paused.
+
+The snapshot can be stale, and Adaptive Lighting cannot tell if a light was turned off and back on while Home Assistant was down.
+This option does not replay light values, recover timers, or retry restoration when a light becomes available later.
+Reloading a profile does not restore an old snapshot; the usual manual-control reset rules still apply.
+
 ### adapt_only_on_bare_turn_on
 
 When enabled, brightness or color specified in `light.turn_on` is marked as manually controlled only if that adaptation is enabled on the profile. This preserves values set by scenes; with `pause_changed`, other enabled attributes can still adapt. For example, if **Adapt Brightness** is off, a turn-on that specifies only brightness won't pause color adaptation.
