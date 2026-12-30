@@ -971,8 +971,8 @@ def _attributes_have_changed(
 
     if (
         LightControlAttributes.BRIGHTNESS in attributes
-        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS))
-        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS))
+        and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS)) is not None
+        and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS)) is not None
         and abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE
     ):
         _LOGGER.debug(
@@ -1610,7 +1610,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         )
 
         state = self.hass.states.get(light)
-        assert state is not None
+        if state is None:
+            return None
         features = _supported_features(state)
         service_data = build_adaptation_service_data(
             light,
@@ -2261,14 +2262,10 @@ class SimpleSwitch(SwitchEntity, RestoreEntity):
         self._which = which
         self._config_name = data[CONF_NAME]
         self._unique_id = f"{self._config_name}_{slugify(self._which)}"
+        self._attr_translation_key = slugify(which)
         self._name = f"Adaptive Lighting {which}: {self._config_name}"
         self._initial_state = initial_state
         self.before_turn_on: CALLBACK_TYPE | None = None
-
-    @property
-    def name(self) -> str:
-        """Return the name of the entity within its device."""
-        return self._which
 
     @property
     def unique_id(self) -> str:
@@ -3959,7 +3956,8 @@ class AdaptiveLightingManager:
         if enabled.has_none() or last_service_data is None:
             return LightControlAttributes.NONE
         refreshed_state = self.hass.states.get(light)
-        assert refreshed_state is not None
+        if refreshed_state is None or refreshed_state.state != STATE_ON:
+            return LightControlAttributes.NONE
         self.consume_pending_manual_control_state(light, refreshed_state)
 
         manual_control = self.get_manual_control_attributes(light)
