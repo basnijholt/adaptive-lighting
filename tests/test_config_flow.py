@@ -1,14 +1,17 @@
 """Test Adaptive Lighting config flow."""
 
 import json
+from pathlib import Path
 
 import pytest
 import voluptuous as vol
+import yaml
 
 try:
     from probatio import to_field_list
 except ImportError:
     from voluptuous_serialize import convert as to_field_list
+from homeassistant.components.adaptive_lighting import const
 from homeassistant.components.adaptive_lighting.const import (
     BASIC_OPTIONS,
     CONF_COLOR_TEMP_MODE,
@@ -210,6 +213,16 @@ async def test_options_schema_has_each_setting_once(hass):
     assert fields[CONF_DETECT_COLOR_MODE_CHANGES]["type"] == "boolean"
     assert fields[CONF_LIGHTS]["selector"]["entity"]["multiple"] is True
     assert fields[CONF_LIGHTS]["selector"]["entity"]["domain"] == ["light"]
+
+
+def test_change_switch_settings_boolean_selectors():
+    """Only the on/off settings get a toggle in the service UI."""
+    path = Path(const.__file__).with_name("services.yaml")
+    services = yaml.safe_load(path.read_text(encoding="utf-8"))
+    fields = services["change_switch_settings"]["fields"]
+    for key, _, validation in VALIDATION_TUPLES:
+        if key in fields:
+            assert ("boolean" in fields[key]["selector"]) == (validation is bool), key
 
 
 async def test_options_interval_minimum(hass):
