@@ -36,6 +36,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_TAKE_OVER_CONTROL_MODE,
     CONF_TRANSITION,
     DOMAIN,
+    SERVICE_CHANGE_SWITCH_SETTINGS,
 )
 from homeassistant.components.blueprint.models import Blueprint
 from homeassistant.components.light import (
@@ -909,6 +910,34 @@ async def test_daylight_blueprint_custom_inputs(
         assert adaptive_switch._sun_light_settings.max_brightness == (
             expected if valid_thresholds else 80
         )
+
+
+async def test_get_configuration_selective_restore_script(hass: HomeAssistant) -> None:
+    """The published script restores one saved setting and preserves other overrides."""
+    (script_config,) = _yaml_documents("Restore only the saved minimum brightness.")
+    _, switch = await setup_switch(
+        hass,
+        {CONF_NAME: "Living Room", CONF_MIN_BRIGHTNESS: 12, CONF_MAX_BRIGHTNESS: 85},
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MIN_BRIGHTNESS: 30,
+            CONF_MAX_BRIGHTNESS: 65,
+        },
+        blocking=True,
+    )
+    await _setup_script(hass, script_config)
+    await hass.services.async_call(
+        script.DOMAIN,
+        "restore_living_room_min_brightness",
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.min_brightness == 12
+    assert switch._sun_light_settings.max_brightness == 65
 
 
 async def test_hue_script_applies_current_values_to_fresh_profile_targets(

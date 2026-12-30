@@ -46,6 +46,7 @@ https://github.com/basnijholt/adaptive-lighting/assets/6897215/68908f7d-fbf1-499
   - [`adaptive_lighting.apply`](#adaptive_lightingapply)
   - [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control)
   - [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings)
+  - [`adaptive_lighting.get_configuration`](#adaptive_lightingget_configuration)
 - [:robot: Automation Examples](#robot-automation-examples)
 - [:sos: Troubleshooting](#sos-troubleshooting)
   - [:exclamation: Common Problems & Solutions](#exclamation-common-problems--solutions)
@@ -513,6 +514,40 @@ The following keys are disallowed:
 | `name`                      | You can rename your switch's display name in Home Assistant's UI.                               |
 | `interval`                  | The interval is used only once when the config loads. A config change and restart are required. |
 <!-- SECTION:change-switch-settings:END -->
+
+<!-- SECTION:get-configuration:START -->
+### `adaptive_lighting.get_configuration`
+
+Reads the saved runtime-adjustable settings of one loaded Adaptive Lighting profile without changing it.
+Set `data.entity_id` to one main or child switch (not a list).
+Capture the response with `response_variable` to get the canonical main-switch `entity_id` and its saved `settings`, including defaults but not runtime overrides.
+The action works when the switch is off or `include_config_in_attributes` is disabled.
+Durations are returned in seconds, and unset clock times are returned as `null`.
+
+Pass only the settings you want to restore to [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings) with `use_defaults: current` to keep other runtime overrides.
+To clear a clock time with that action, pass the string `"None"` rather than `null`.
+
+<details markdown="1">
+<summary>Restore only the saved minimum brightness.</summary>
+
+```yaml
+script:
+  restore_living_room_min_brightness:
+    sequence:
+      - action: adaptive_lighting.get_configuration
+        data:
+          entity_id: switch.adaptive_lighting_living_room
+        response_variable: saved
+      - action: adaptive_lighting.change_switch_settings
+        target:
+          entity_id: "{{ saved.entity_id }}"
+        data:
+          use_defaults: current
+          min_brightness: "{{ saved.settings.min_brightness }}"
+```
+
+</details>
+<!-- SECTION:get-configuration:END -->
 
 <!-- SECTION:automation-examples:START -->
 ## :robot: Automation Examples
