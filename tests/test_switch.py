@@ -9321,11 +9321,65 @@ async def test_multi_light_split_cancels_only_member_turned_off(
     assert other_state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3448
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
+async def test_apply_preserves_requested_transition(hass, caplog, cleanup, split):
+    """An apply's own OFF → ON report must not replace its transition."""
+    light = ENTITY_LIGHT_3
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_EXPAND_LIGHT_GROUPS: False,
+            CONF_LIGHTS: [light],
+            CONF_INITIAL_TRANSITION: 1,
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_SEND_SPLIT_DELAY: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    assert switch.is_on
+    assert hass.states.get(light).state == STATE_OFF
+    _mock_sun_light_settings(
+        switch,
+        {
+            ATTR_BRIGHTNESS_PCT: 67,
+            ATTR_COLOR_TEMP_KELVIN: 3448,
+            "force_rgb_color": False,
+        },
+    )
+    calls = _track_adaptive_light_calls(hass, ours_only=False)
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_APPLY,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_LIGHTS: [light],
+            CONF_TURN_ON_LIGHTS: True,
+            CONF_TRANSITION: 2,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    target = {ATTR_ENTITY_ID: light, ATTR_TRANSITION: 1 if split else 2}
+    brightness = {**target, ATTR_BRIGHTNESS: 171}
+    color = {**target, ATTR_COLOR_TEMP_KELVIN: 3448}
+    assert calls == ([brightness, color] if split else [brightness | color])
+    assert switch.manager.last_service_data[light] == brightness | color
+    assert hass.states.get(light).state == STATE_ON
+    assert "triggered by the adaptive_lighting integration itself" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "off_action",
     [SERVICE_TURN_OFF, SERVICE_TOGGLE, "physical", "transition"],
 )
-async def test_forced_split_apply_stays_off(hass, off_action, cleanup):
+@pytest.mark.parametrize(
+    "apply_options",
+    [{}, {CONF_TRANSITION: 0}],
+    ids=["default", "explicit-zero"],
+)
+async def test_forced_split_apply_stays_off(hass, off_action, apply_options, cleanup):
     """Even forced apply must cancel its remaining color command after OFF."""
     switch, _ = await setup_lights_and_switch(
         hass,
@@ -9382,12 +9436,18 @@ async def test_forced_split_apply_stays_off(hass, off_action, cleanup):
                     ATTR_ENTITY_ID: switch.entity_id,
                     CONF_LIGHTS: [ENTITY_LIGHT_3],
                     CONF_TURN_ON_LIGHTS: True,
+                    **apply_options,
                 },
                 blocking=True,
             ),
         )
         await asyncio.wait_for(waiting_for_color.wait(), timeout=1)
         await asyncio.wait_for(light_on.wait(), timeout=1)
+        if apply_options:
+            # Let the ON acknowledgement settle before issuing the newer OFF.
+            await hass.async_block_till_done()
+            assert not applying.done()
+            assert ENTITY_LIGHT_3 in switch.manager.last_service_data
         if off_action == "physical":
             state = hass.states.get(ENTITY_LIGHT_3)
             hass.states.async_set(

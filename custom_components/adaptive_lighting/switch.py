@@ -185,6 +185,7 @@ from .const import (
     ICON_MAIN,
     ICON_SLEEP,
     INTENSITY_NUMBER,
+    SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SLEEP_MODE_SWITCH,
     TURNING_OFF_DELAY,
@@ -539,11 +540,23 @@ async def handle_apply_service(hass: HomeAssistant, service_call: ServiceCall) -
         switch.manager.lights.update(all_lights)
         for light in all_lights:
             if data[CONF_TURN_ON_LIGHTS] or is_on(hass, light):
+                transition = data.get(CONF_TRANSITION)
+                context_type = "service"
+                # Keeping a split waits, so there must be no queued targets
+                # or group members that can turn off independently.
+                if (
+                    transition is not None
+                    and len(switches) == len(all_lights) == 1
+                    and (state := hass.states.get(light)) is not None
+                    and state.state == STATE_OFF
+                    and ATTR_ENTITY_ID not in state.attributes
+                    and not state.attributes.get("is_hue_group")
+                ):
+                    context_type = SERVICE_APPLY
                 context = switch.create_context(
-                    "service",
+                    context_type,
                     parent=service_call.context,
                 )
-                transition = data.get(CONF_TRANSITION)
                 if transition is None:
                     transition = switch.initial_transition
                 await switch._adapt_light(  # pylint: disable=protected-access
@@ -3779,6 +3792,20 @@ class AdaptiveLightingManager:
                 # Note: the reset below already happened in `_service_interceptor_turn_on_handler`
                 return
 
+            # An apply's own acknowledgement must not clear its baseline or
+            # cancel a pending split command.
+            if (
+                is_our_context(event.context, SERVICE_APPLY)
+                and (turn_on := self.turn_on_event.get(entity_id)) is not None
+                and turn_on.context.id == event.context.id
+                and old_off.last_changed <= turn_on.time_fired
+                and (
+                    (turn_off := self.turn_off_event.get(entity_id)) is None
+                    or turn_off.time_fired < turn_on.time_fired
+                )
+            ):
+                return
+
             self.reset(entity_id, reset_manual_control=False)
             lock = self.turn_off_locks.setdefault(entity_id, asyncio.Lock())
             async with lock:
@@ -4022,6 +4049,7 @@ class AdaptiveLightingManager:
         # Adaptive Lighting should never turn on lights itself
         if is_our_context(off_to_on_event.context) and not (
             is_our_context(off_to_on_event.context, "service")
+            or is_our_context(off_to_on_event.context, SERVICE_APPLY)
             or is_our_context(off_to_on_event.context, "skipped")
         ):
             _LOGGER.warning(
