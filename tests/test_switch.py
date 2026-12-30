@@ -9405,7 +9405,8 @@ async def _pause_shutdown_jobs(hass):
 
 @pytest.mark.parametrize(
     "turn_on_data",
-    [{ATTR_COLOR_TEMP_KELVIN: 4500}, {ATTR_BRIGHTNESS: 220}, {}, None],
+    # 5000 K round-trips exactly as 200 mired on older template lights.
+    [{ATTR_COLOR_TEMP_KELVIN: 5000}, {ATTR_BRIGHTNESS: 220}, {}, None],
     ids=["color", "brightness", "bare", "shutdown"],
 )
 async def test_split_apply_yields_to_turn_on_or_shutdown(hass, cleanup, turn_on_data):
