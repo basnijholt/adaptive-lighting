@@ -8771,6 +8771,65 @@ async def test_matching_xy_after_manual_reset_uses_reported_mode(hass, mode):
     assert not calls
 
 
+@pytest.mark.parametrize("caller_color", [False, True], ids=["bare", "caller-color"])
+async def test_detect_retained_color_change_after_intercepted_split_turn_on(
+    hass,
+    caller_color,
+):
+    """Compare the first physical color change even if the split color was skipped."""
+    light = _InterceptColorLight("Bulb", ColorMode.RGB)
+    # A brightness-only turn-on restores the bulb's previous color.
+    light._attr_color_temp_kelvin = 4000
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([light])
+    entity_id = light.entity_id
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_OFF
+    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [entity_id],
+            CONF_INTERCEPT: True,
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 50,
+            CONF_TAKE_OVER_CONTROL: True,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_SKIP_REDUNDANT_COMMANDS: True,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MIN_COLOR_TEMP: 4000,
+            CONF_MAX_COLOR_TEMP: 4000,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+            CONF_INTERVAL: 3600,
+        },
+    )
+    params = {ATTR_COLOR_TEMP_KELVIN: 4000} if caller_color else {}
+    with patch.object(light, "async_turn_on", wraps=light.async_turn_on) as driver:
+        await _call_light(hass, SERVICE_TURN_ON, entity_id, **params)
+        await asyncio.gather(*switch.manager.adaptation_tasks)
+        await hass.async_block_till_done()
+        driver.assert_awaited_once_with(brightness=128, **params)
+    assert (light.brightness, light.color_temp_kelvin) == (128, 4000)
+    assert not switch.manager.get_manual_control_attributes(entity_id)
+    if caller_color:
+        assert ATTR_COLOR_TEMP_KELVIN not in switch.manager.last_service_data[entity_id]
+        return
+
+    calls = _track_adaptive_light_calls(hass)
+    await light.async_turn_on(rgb_color=(0, 255, 0))
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    observed = (
+        calls,
+        hass.states.get(entity_id).attributes[ATTR_RGB_COLOR],
+        switch.manager.get_manual_control_attributes(entity_id),
+    )
+    assert observed == ([], (0, 255, 0), LightControlAttributes.COLOR), repr(observed)
+
+
 @pytest.mark.parametrize(
     ("modes", "case"),
     [
