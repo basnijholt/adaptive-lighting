@@ -1753,7 +1753,7 @@ async def test_tracked_change_seeds_non_ha_baseline(
     assert adaptive_value is not None
     manual_value = (
         adaptive_value - difference
-        if adaptive_value >= difference
+        if adaptive_value > difference
         else adaptive_value + difference
     )
 
@@ -1845,7 +1845,7 @@ async def test_unchanged_non_ha_change_preserves_manual_control_timeout(
     manual_values = {
         LightControlAttributes.BRIGHTNESS: (
             adaptive_brightness - 120
-            if adaptive_brightness >= 120
+            if adaptive_brightness > 120
             else adaptive_brightness + 120
         ),
         LightControlAttributes.COLOR: (
@@ -2008,7 +2008,7 @@ async def test_apply_updates_non_ha_change_baseline(
     difference = 120 if manual_attribute == LightControlAttributes.BRIGHTNESS else 500
     manual_value = (
         adaptive_value - difference
-        if adaptive_value >= difference
+        if adaptive_value > difference
         else adaptive_value + difference
     )
 
