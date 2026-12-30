@@ -8,8 +8,9 @@ import hashlib
 import inspect
 import logging
 import zoneinfo
+from contextlib import nullcontext
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from functools import partial
 from itertools import chain
@@ -1014,6 +1015,9 @@ class _IntervalUpdate:
     context: Context
     task: asyncio.Task[Any]
     targets: dict[str, tuple[State, Event[EventCallServiceData] | None]]
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    gap: float = 0
+    next_send: float = 0
 
 
 class AdaptiveSwitch(SwitchEntity, RestoreEntity):
@@ -1550,14 +1554,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         if is_our_context(context, "interval"):
             # A split owns only the axes it plans to send, even on a shared light.
-            for axis, tasks in (
-                (
-                    LightControlAttributes.BRIGHTNESS,
-                    self.manager.adaptation_tasks_brightness,
-                ),
-                (LightControlAttributes.COLOR, self.manager.adaptation_tasks_color),
-            ):
-                if (task := tasks.get(light)) is not None and not task.done():
+            for axis, task in self.manager.adaptation_owners(light):
+                if task is not None and not task.done():
                     adaptation_attributes &= ~axis
 
         if transition is None:
@@ -1755,91 +1753,130 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         await self.execute_cancellable_adaptation_calls(data)
 
     async def _execute_adaptation_calls(self, data: AdaptationData) -> None:
-        """Executes a sequence of adaptation service calls for the given service datas."""
+        """Execute a sequence of adaptation service calls for the given service datas."""
         is_interval = is_our_context(data.context, "interval")
+        batch = self._interval_update if is_interval else None
+        light = data.entity_id
+        before = self.hass.states.get(light) if batch is not None else None
         sent = False
         for index in range(data.max_length):
             is_first_call = index == 0
-
-            # Sleep between multiple service calls.
             if not is_first_call or data.initial_sleep:
                 await asyncio.sleep(data.sleep_time)
 
-            # Instead of directly iterating the generator in the while-loop, we get
-            # the next item here after the sleep to make sure it incorporates state
-            # changes which happened during the sleep.
-            service_data = await data.next_service_call_data()
-
-            if self._removed or self.hass.is_stopping:
-                return
-
-            if not service_data:
-                # All service datas processed
-                break
-
-            if (
-                not is_interval
-                and not data.force
-                and not is_on(self.hass, data.entity_id)
-                # Proactive adaptations come from `light.turn_on`.
-                and not self.manager.is_proactively_adapting(
-                    data.context.id,
-                    data.entity_id,
-                )
-            ):
-                # Do a last-minute check if the entity is still on.
-                _LOGGER.debug(
-                    "%s: Skipping adaptation of %s because it is now off",
-                    self._name,
-                    data.entity_id,
-                )
-                return
-
-            if is_interval:
-                if not self._interval_is_current(data.context, data.entity_id):
+            # Only the first actual send uses the shared gap. Polling continues
+            # independently and can consume the entire gap before task registration.
+            pacing = batch if batch is not None and batch.gap and not sent else None
+            async with pacing.send_lock if pacing is not None else nullcontext():
+                if pacing is not None:
+                    delay = pacing.next_send - self.hass.loop.time()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                # Read the next phase after waiting so state-based filtering is live.
+                service_data = await data.next_service_call_data()
+                if not service_data or self._removed or self.hass.is_stopping:
                     return
-                allowed = self.manager.get_adaption_control_attributes(
-                    self,
-                    data.entity_id,
-                )
-                if get_light_control_attributes(service_data) & ~allowed:
-                    continue
-                # Later phases may see the timer this sequence started.
-                if not sent and self.manager.is_transition_timer_running(
-                    data.entity_id,
+                if is_interval:
+                    if not self._interval_is_current(
+                        data.context,
+                        light,
+                        first=not sent,
+                    ):
+                        return
+                    if not self._interval_phase_allowed(
+                        data,
+                        service_data,
+                        before if pacing is not None else None,
+                    ):
+                        continue
+                elif (
+                    not data.force
+                    and not is_on(self.hass, light)
+                    # Proactive adaptations come from `light.turn_on`.
+                    and not self.manager.is_proactively_adapting(data.context.id, light)
                 ):
+                    _LOGGER.debug(
+                        "%s: Skipping adaptation of %s because it is now off",
+                        self._name,
+                        light,
+                    )
                     return
+
+                await self._send_adaptation_call(data, service_data, is_first_call)
+                if pacing is not None:
+                    pacing.next_send = self.hass.loop.time() + pacing.gap
                 sent = True
 
-            _LOGGER.debug(
-                "%s: Scheduling 'light.turn_on' with the following 'service_data': %s"
-                " with context.id='%s'",
-                self._name,
-                service_data,
-                data.context.id,
+    def _interval_phase_allowed(
+        self,
+        data: AdaptationData,
+        service_data: ServiceData,
+        before: State | None,
+    ) -> bool:
+        light = data.entity_id
+        axes = get_light_control_attributes(service_data)
+        if axes & ~self.manager.get_adaption_control_attributes(self, light):
+            return False
+        task = asyncio.current_task()
+        if any(
+            axis in axes and owner is not task
+            for axis, owner in self.manager.adaptation_owners(light)
+        ):
+            return False
+        # If a physical report changed during admission, let the next normal
+        # refresh classify it rather than overwrite it or guess at manual control.
+        current = self.hass.states.get(light)
+        return not (
+            self._take_over_control
+            and self._detect_non_ha_changes
+            and before is not None
+            and current is not None
+            and before is not current
+            and _attributes_have_changed(
+                light,
+                before.attributes,
+                current.attributes,
+                data.context,
+                attributes=axes,
+                detect_color_mode_changes=self._detect_color_mode_changes,
             )
-            light = service_data[ATTR_ENTITY_ID]
-            started_timer_task = self.manager.record_adaptation_command(
+        )
+
+    async def _send_adaptation_call(
+        self,
+        data: AdaptationData,
+        service_data: ServiceData,
+        is_first_call: bool,
+    ) -> None:
+        _LOGGER.debug(
+            "%s: Scheduling 'light.turn_on' with the following 'service_data': %s"
+            " with context.id='%s'",
+            self._name,
+            service_data,
+            data.context.id,
+        )
+        light = service_data[ATTR_ENTITY_ID]
+        started_timer_task = self.manager.record_adaptation_command(
+            service_data,
+            data.context.id,
+            transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+        )
+        try:
+            await self.hass.services.async_call(
+                LIGHT_DOMAIN,
+                SERVICE_TURN_ON,
                 service_data,
-                data.context.id,
-                transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+                blocking=False,
+                context=data.context,
             )
-            try:
-                await self.hass.services.async_call(
-                    LIGHT_DOMAIN,
-                    SERVICE_TURN_ON,
-                    service_data,
-                    blocking=False,
-                    context=data.context,
-                )
-            except BaseException:
-                if (
-                    started_timer_task is not None
-                    and (timer := self.manager.transition_timers.get(light)) is not None
-                    and timer.task is started_timer_task
-                ):
-                    self.manager._cancel_transition_timer(light)
-                raise
+        except BaseException:
+            if (
+                started_timer_task is not None
+                and (timer := self.manager.transition_timers.get(light)) is not None
+                and timer.task is started_timer_task
+            ):
+                self.manager._cancel_transition_timer(light)
+            raise
 
     async def execute_cancellable_adaptation_calls(self, data: AdaptationData) -> None:
         """Executes a cancellable sequence of adaptation service calls for the given service datas.
@@ -2008,13 +2045,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             if self._transition:
                 headroom -= SEND_TRANSITION_GRACE
             window = min(INTERVAL_PROCESSING_OVERHEAD, max(0, headroom))
-            gap = window / len(filtered_lights)
-            next_send = self.hass.loop.time()
+            batch.gap = window / len(filtered_lights)
 
         tasks: list[asyncio.Task[None]] = []
         for light in filtered_lights:
             is_current = (
-                partial(self._interval_is_current, context, light)
+                partial(self._interval_is_current, context, light, first=True)
                 if batch is not None
                 else recovery_is_current
             )
@@ -2055,10 +2091,6 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 )
                 continue
 
-            # Polling already separates dispatches; sleep only the remainder.
-            if batch is not None and (delay := next_send - self.hass.loop.time()) > 0:
-                await asyncio.sleep(delay)
-
             _LOGGER.debug(
                 "%s: Calling _adapt_light from _update_attrs_and_maybe_adapt_lights:"
                 " '%s' with transition %s and context.id=%s",
@@ -2077,12 +2109,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 await coro
             else:
                 tasks.append(self.hass.async_create_task(coro))
-                if batch is not None:
-                    next_send = self.hass.loop.time() + gap
         if tasks:
             await asyncio.gather(*tasks)
 
-    def _interval_is_current(self, context: Context, light: str) -> bool:
+    def _interval_is_current(
+        self,
+        context: Context,
+        light: str,
+        *,
+        first: bool = False,
+    ) -> bool:
         update = self._interval_update
         state = self.hass.states.get(light)
         if (
@@ -2096,6 +2132,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             or state is None
             or state.state != STATE_ON
             or state.last_changed != target[0].last_changed
+            or (first and self.manager.is_transition_timer_running(light))
         ):
             return False
         # An off arriving during this pass stays relevant even after its fade.
@@ -3449,6 +3486,19 @@ class AdaptiveLightingManager:
                         baseline[key] = value
             if axis == LightControlAttributes.COLOR:
                 self.state_before_color_command.pop(light, None)
+
+    def adaptation_owners(
+        self,
+        light: str,
+    ) -> tuple[tuple[LightControlAttributes, asyncio.Task[None] | None], ...]:
+        """Return the current task entries for the two independently adapted axes."""
+        return (
+            (
+                LightControlAttributes.BRIGHTNESS,
+                self.adaptation_tasks_brightness.get(light),
+            ),
+            (LightControlAttributes.COLOR, self.adaptation_tasks_color.get(light)),
+        )
 
     def cancel_ongoing_adaptation_calls(
         self,

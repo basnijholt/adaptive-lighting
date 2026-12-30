@@ -4206,8 +4206,7 @@ async def test_interval_pacing_one_pass(hass, freezer, poll_seconds):
     real_sleep = asyncio.sleep
 
     async def sleep(delay, *args, **kwargs):
-        if asyncio.current_task() is tick and delay > 0:
-            await hass.async_block_till_done()
+        if 0 < delay <= 0.5:
             assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
             freezer.tick(delay)
         else:
@@ -4244,21 +4243,21 @@ async def test_interval_pacing_one_pass(hass, freezer, poll_seconds):
             freezer.tick(max(0, 1.5 - elapsed))
 
 
-async def test_interval_pacing_preserves_newer_apply_transition(hass):
-    """An apply during the pacing gap keeps its fade after its task finishes."""
+@pytest.mark.parametrize("change", ["instant", "fade", "physical", "manual"])
+async def test_interval_pacing_yields_to_newer_control(hass, change):
+    """Control changes during the gap supersede the delayed periodic command."""
+    transition = 5 if change == "fade" else 0
+    target = ENTITY_LIGHT_3 if transition else ENTITY_LIGHT_2
     switch, lights = await setup_lights_and_switch(
         hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1, ENTITY_LIGHT_3],
-            CONF_SKIP_REDUNDANT_COMMANDS: False,
-            CONF_DETECT_NON_HA_CHANGES: False,
-        },
+        {CONF_SKIP_REDUNDANT_COMMANDS: False},
+        all_lights=True,
     )
     _, other = await setup_switch(
         hass,
         {
             CONF_NAME: "other",
-            CONF_LIGHTS: [ENTITY_LIGHT_3],
+            CONF_LIGHTS: [target],
             CONF_INITIAL_TRANSITION: 0,
             CONF_MIN_BRIGHTNESS: 30,
             CONF_MAX_BRIGHTNESS: 30,
@@ -4266,45 +4265,74 @@ async def test_interval_pacing_preserves_newer_apply_transition(hass):
     )
     await _call_light(hass, SERVICE_TURN_ON, ENTITY_LIGHT_3)
     await hass.async_block_till_done()
-    set_light_brightness(lights[2], 255)
-    lights[2].async_write_ha_state()
-    calls = _track_adaptive_light_calls(hass)
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    apply_calls = _track_adaptive_light_calls(hass, which="service")
+    manual_events = []
+    manual = asyncio.Event()
+
+    @callback
+    def record_manual(event):
+        manual_events.append(event)
+        manual.set()
+
+    hass.bus.async_listen("adaptive_lighting.manual_control", record_manual)
     waiting, release = asyncio.Event(), asyncio.Event()
     real_sleep = asyncio.sleep
 
     async def sleep(delay):
-        if asyncio.current_task() is tick:
+        if 0 < delay <= 0.5:
             waiting.set()
             await release.wait()
         else:
             await real_sleep(delay)
 
-    with patch.object(asyncio, "sleep", new=sleep):
+    async def refresh(_hass, entity_id):
+        if transition and entity_id == target:
+            await release.wait()
+
+    # Keep the device's last report unchanged after the explicit command.
+    light = next(light for light in lights if light.entity_id == target)
+    with (
+        patch.object(light, "async_turn_on", new_callable=AsyncMock),
+        patch(UPDATE_ENTITY, new=refresh),
+        patch.object(asyncio, "sleep", new=sleep),
+    ):
         tick = asyncio.create_task(switch._async_update_at_interval_action())
         try:
             await asyncio.wait_for(waiting.wait(), 1)
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_APPLY,
-                {
-                    ATTR_ENTITY_ID: other.entity_id,
-                    ATTR_TRANSITION: 5,
-                    "adapt_color": False,
-                },
-                blocking=True,
-            )
-            await hass.async_block_till_done()
-            first, applied = calls
-            assert first[ATTR_ENTITY_ID] == ENTITY_LIGHT_1
-            assert applied[ATTR_ENTITY_ID] == ENTITY_LIGHT_3
-            assert applied[ATTR_TRANSITION] == 5
-            assert ATTR_BRIGHTNESS in applied
-            assert switch.manager.is_transition_timer_running(ENTITY_LIGHT_3)
+            if change in ("fade", "physical"):
+                set_light_brightness(light, 5)
+                light.async_write_ha_state()
+            if change == "manual":
+                await _call_light(hass, SERVICE_TURN_ON, target, brightness=20)
+                await asyncio.wait_for(manual.wait(), 1)
+            elif change != "physical":
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_APPLY,
+                    {
+                        ATTR_ENTITY_ID: other.entity_id,
+                        ATTR_TRANSITION: transition,
+                        "adapt_color": False,
+                    },
+                    blocking=True,
+                )
+                (applied,) = apply_calls
+                assert applied[ATTR_ENTITY_ID] == target
+                assert ATTR_BRIGHTNESS in applied
+                assert switch.manager.is_transition_timer_running(target) is bool(
+                    transition,
+                )
         finally:
             release.set()
             await tick
-
-    assert len(calls) == 2
+    await hass.async_block_till_done()
+    assert bool(manual_events) is (change == "manual")
+    assert bool(switch.manager.get_manual_control_attributes(target)) is (
+        change == "manual"
+    )
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+    assert not _calls_for(calls, target)
 
 
 async def test_interval_pacing_keeps_disjoint_axes_with_sibling_work(hass):
