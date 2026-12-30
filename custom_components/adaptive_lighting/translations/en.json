@@ -331,6 +331,17 @@
       "intensity": {
         "name": "Intensity"
       }
+    },
+    "switch": {
+      "sleep_mode": {
+        "name": "Sleep Mode"
+      },
+      "adapt_color": {
+        "name": "Adapt Color"
+      },
+      "adapt_brightness": {
+        "name": "Adapt Brightness"
+      }
     }
   }
 }
