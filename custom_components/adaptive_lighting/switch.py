@@ -85,6 +85,7 @@ from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.event import (
     EventStateChangedData,
     async_call_later,
+    async_track_entity_registry_updated_event,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -1399,14 +1400,35 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
 
         self._update_time_interval_listener()
 
-        remove_sleep = async_track_state_change_event(
-            self.hass,
-            entity_ids=self.sleep_mode_switch.entity_id,
-            action=self._sleep_mode_switch_state_event_action,
-        )
-
-        self.remove_listeners.append(remove_sleep)
+        self._track_sleep_mode_switch(self.sleep_mode_switch.entity_id)
         self._expand_light_groups()
+
+    def _track_sleep_mode_switch(self, entity_id: str) -> None:
+        """Follow the sleep mode switch, also when its entity ID changes."""
+
+        @callback
+        def _registry_updated(
+            event: Event[entity_registry.EventEntityRegistryUpdatedData],
+        ) -> None:
+            if event.data["action"] == "update" and "old_entity_id" in event.data:
+                for remove_listener in listeners:
+                    self.remove_listeners.remove(remove_listener)
+                    remove_listener()
+                self._track_sleep_mode_switch(event.data["entity_id"])
+
+        listeners = [
+            async_track_state_change_event(
+                self.hass,
+                entity_ids=entity_id,
+                action=self._sleep_mode_switch_state_event_action,
+            ),
+            async_track_entity_registry_updated_event(
+                self.hass,
+                entity_ids=entity_id,
+                action=_registry_updated,
+            ),
+        ]
+        self.remove_listeners.extend(listeners)
 
     def _stagger_offset(self, adaptation_interval: timedelta) -> timedelta:
         """Return a stable relative delay to spread periodic updates.
@@ -2242,8 +2264,15 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         self,
         event: Event[EventStateChangedData],
     ) -> None:
+        old_state = event.data.get("old_state")
         new_state = event.data.get("new_state")
-        if new_state is None or new_state.state not in (STATE_ON, STATE_OFF):
+        # Renaming the switch also writes its state, without toggling it.
+        if (
+            old_state is None
+            or new_state is None
+            or new_state.state == old_state.state
+            or new_state.state not in (STATE_ON, STATE_OFF)
+        ):
             _LOGGER.debug("%s: Ignoring sleep event %s", self._name, event)
             return
         _LOGGER.debug(

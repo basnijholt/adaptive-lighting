@@ -1055,6 +1055,81 @@ async def test_sleep_mode_does_not_emit_manual_control_event(hass):
     }
 
 
+@pytest.mark.parametrize("readd", [False, True], ids=["in_place", "readd"])
+async def test_sleep_mode_switch_keeps_working_after_rename(hass, monkeypatch, readd):
+    """The profile must follow its sleep mode switch to a new entity ID."""
+    # HA re-adds renamed entities of custom integrations. Older releases always do.
+    monkeypatch.setattr(
+        "homeassistant.helpers.entity._entity_class_requires_readd",
+        lambda _: readd,
+        raising=False,
+    )
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_SLEEP_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+        },
+    )
+    manual_control = switch.manager.manual_control
+    manual_control[ENTITY_LIGHT_1] = LightControlAttributes.ALL
+
+    async def toggle_sleep_mode(service):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: switch.sleep_mode_switch.entity_id},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        return hass.states.get(ENTITY_LIGHT_1).attributes[ATTR_BRIGHTNESS]
+
+    old_entity_ids = []
+    for new_entity_id in ("switch.night_mode", "switch.night_mode_2"):
+        old_entity_ids.append(switch.sleep_mode_switch.entity_id)
+        entity_registry.async_get(hass).async_update_entity(
+            old_entity_ids[-1],
+            new_entity_id=new_entity_id,
+        )
+        await hass.async_block_till_done()
+        assert switch.sleep_mode_switch.entity_id == new_entity_id
+    # The rename itself is not a toggle.
+    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+
+    assert await toggle_sleep_mode(SERVICE_TURN_ON) == 3
+    assert not manual_control.get(ENTITY_LIGHT_1)
+    assert await toggle_sleep_mode(SERVICE_TURN_OFF) == 128
+
+    # Another entity may now use the old IDs.
+    manual_control[ENTITY_LIGHT_1] = LightControlAttributes.ALL
+    for old_entity_id in old_entity_ids:
+        for state in (STATE_OFF, STATE_ON):
+            hass.states.async_set(old_entity_id, state)
+            await hass.async_block_till_done()
+    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+
+    # Turning the profile off must also drop the listeners for the new ID.
+    await switch.async_turn_off()
+    assert not switch.remove_listeners
+    assert await toggle_sleep_mode(SERVICE_TURN_ON) == 128
+
+
+async def test_naming_sleep_mode_switch_keeps_manual_control(hass):
+    """A new name for the sleep mode switch is not a toggle."""
+    switch, _ = await setup_lights_and_switch(hass, {CONF_LIGHTS: [ENTITY_LIGHT_1]})
+    manual_control = switch.manager.manual_control
+    manual_control[ENTITY_LIGHT_1] = LightControlAttributes.ALL
+
+    entity_registry.async_get(hass).async_update_entity(
+        switch.sleep_mode_switch.entity_id,
+        name="Night mode",
+    )
+    await hass.async_block_till_done()
+    assert manual_control[ENTITY_LIGHT_1] == LightControlAttributes.ALL
+
+
 @pytest.mark.parametrize("shared", [False, True], ids=["exclusive", "shared"])
 async def test_reload_keeps_manual_control_and_timer(hass, cleanup, freezer, shared):
     """Reloading an on profile is not a user toggle, even for a shared light."""
