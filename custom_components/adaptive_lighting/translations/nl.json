@@ -33,8 +33,10 @@
           "min_color_temp": "min_color_temp: Warmste kleurtemperatuur in kelvin. 🔥",
           "max_color_temp": "max_color_temp: Koudste kleurtemperatuur in kelvin. ❄️"
         },
+        "data_description": {},
         "sections": {
           "sleep": {
+            "name": "Slaapmodus",
             "data": {
               "sleep_brightness": "sleep_brightness: Helderheid in slaapmodus",
               "sleep_color_temp": "sleep_color_temp: Kleurtemperatuur in slaapmodus",
@@ -54,6 +56,7 @@
             }
           },
           "sunrise": {
+            "name": "Zonsopkomst",
             "data": {
               "sunrise_time": "sunrise_time: Tijd zonsopkomst",
               "min_sunrise_time": "min_sunrise_time: Vroegste zonsopkomst",
@@ -68,6 +71,7 @@
             }
           },
           "sunset": {
+            "name": "Zonsondergang",
             "data": {
               "sunset_time": "sunset_time: Tijd zonsondergang",
               "min_sunset_time": "min_sunset_time: Vroegste zonsondergang",
@@ -82,6 +86,7 @@
             }
           },
           "transition": {
+            "name": "Overgang",
             "data": {
               "initial_transition": "initial_transition: Eerste overgang",
               "transition": "transition: Overgang",
@@ -194,6 +199,16 @@
         "manual_control": {
           "description": "Of alle aangepaste attributen van de lamp aan de lijst \"manual_control\" moeten worden toegevoegd (\"true\") of eruit verwijderd (\"false\"), of de naam van een attribuut om alleen dat toe te voegen. 🔒",
           "name": "Handmatige bediening"
+        }
+      }
+    },
+    "get_configuration": {
+      "name": "Configuratie ophalen",
+      "description": "Geeft de opgeslagen, tijdens het gebruik aanpasbare instellingen van één Adaptive Lighting-profiel terug.",
+      "fields": {
+        "entity_id": {
+          "description": "Entiteits-ID van de schakelaar. 📝",
+          "name": "Entiteit"
         }
       }
     },
@@ -352,6 +367,17 @@
     "number": {
       "intensity": {
         "name": "Intensiteit"
+      }
+    },
+    "switch": {
+      "sleep_mode": {
+        "name": "Slaapmodus"
+      },
+      "adapt_color": {
+        "name": "Kleur aanpassen"
+      },
+      "adapt_brightness": {
+        "name": "Helderheid aanpassen"
       }
     }
   }
