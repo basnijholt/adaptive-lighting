@@ -1321,3 +1321,20 @@ def test_adapt_until_sleep_rgb_edge_configurations():
     asleep = enabled.brightness_and_color(evening, is_sleep=True)
     assert asleep["color_temp_kelvin"] == 1000
     assert asleep["rgb_color"] == enabled.sleep_rgb_color
+
+
+def test_cct_search_finds_global_minimum_near_6600k_breakpoint():
+    """CCT search finds the global minimum near ~6558 K rather than ~9755 K."""
+    cct = color_xy_to_cct(*color_RGB_to_xy(45, 120, 0))
+    assert 6500 <= cct <= 6600
+
+    settings = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=8000,
+        max_color_temp=9000,
+        sleep_color_temp=1000,
+        sleep_rgb_color=(45, 120, 0),
+    )
+    midnight = _DAY + dt.timedelta(days=1)
+    at_midnight = settings.brightness_and_color(midnight, is_sleep=False)
+    assert 6500 <= at_midnight["color_temp_kelvin"] <= 6600

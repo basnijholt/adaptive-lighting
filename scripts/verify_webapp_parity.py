@@ -182,11 +182,25 @@ def _cases():
             yield f"overridden floor {rgb} {intensity}", config | BLEND
         if floor == "sleep" and intensity == 35:
             yield f"sleep mode {rgb}", config | {"sleep_mode": True}
-    yield "black sleep", {
-        "sleep_mode": True,
-        "sleep_rgb_or_color_temp": "rgb_color",
-        "sleep_rgb_color": [0, 0, 0],
-    }
+    yield (
+        "black sleep",
+        {
+            "sleep_mode": True,
+            "sleep_rgb_or_color_temp": "rgb_color",
+            "sleep_rgb_color": [0, 0, 0],
+        },
+    )
+    yield (
+        "breakpoint competing minima",
+        {
+            "min_color_temp": 8000,
+            "max_color_temp": 9000,
+            "sleep_color_temp": 1000,
+            "sleep_rgb_or_color_temp": "rgb_color",
+            "sleep_rgb_color": [45, 120, 0],
+            "transition_until_sleep": True,
+        },
+    )
 
     schedule_base = (
         CURVES | ASYMMETRIC | SLEEP | BLEND | {"sleep_rgb_or_color_temp": "rgb_color"}

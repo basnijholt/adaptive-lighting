@@ -32,6 +32,7 @@ def _transform_readme_links(content: str, *, page: str = "") -> str:
         "#adaptive_lightingapply": "services.md#adaptive_lightingapply",
         "#adaptive_lightingset_manual_control": "services.md#adaptive_lightingset_manual_control",
         "#adaptive_lightingchange_switch_settings": "services.md#adaptive_lightingchange_switch_settings",
+        "#adaptive_lightingget_configuration": "services.md#adaptive_lightingget_configuration",
         "#robot-automation-examples": "automation-examples.md",
         "#sos-troubleshooting": "troubleshooting.md",
         "#exclamation-common-problems--solutions": "troubleshooting.md#common-problems-solutions",

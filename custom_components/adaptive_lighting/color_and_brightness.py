@@ -766,6 +766,19 @@ _GOLDEN_RATIO_CONJUGATE = (math.sqrt(5.0) - 1.0) / 2.0
 _CCT_SEARCH_MIN_MIRED = 70  # ~14286 K, above max configurable 10000 K
 _CCT_SEARCH_MAX_MIRED = 1000  # 1000 K, min configurable color temp
 _CCT_SEARCH_STEP_MIRED = 10
+# Exact piecewise breakpoints of Home Assistant's Tanner Helland
+# `color_temperature_to_rgb`: formula switch at 6600 K, red clamping to 255
+# above 6600 K (~6696.8 K), green clamping to 255 below 6600 K (~6558.8 K),
+# and blue clamping to 0 at 1900 K.
+_CCT_BREAK_6600_MIRED = 1e6 / 6600.0
+_CCT_BREAK_6600_EPS = 1e-6
+_CCT_RED_CLAMP_MIRED = 1e6 / (
+    100.0 * (60.0 + (255.0 / 329.698727446) ** (-1.0 / 0.1332047592))
+)
+_CCT_GREEN_CLAMP_MIRED = 1e6 / (
+    100.0 * math.exp((255.0 + 161.1195681661) / 99.4708025861)
+)
+_CCT_BLUE_CLAMP_MIRED = 1e6 / 1900.0
 
 
 def _xy_to_uv(x: float, y: float) -> tuple[float, float]:
@@ -798,52 +811,87 @@ def _rgb_to_uv(r: float, g: float, b: float) -> tuple[float, float]:
     return 4.0 * x / denom, 6.0 * y / denom
 
 
-_CCT_LOCUS_UV: tuple[tuple[float, float, float], ...] = tuple(
-    (float(mired), *_rgb_to_uv(*color_temperature_to_rgb(1e6 / mired)))
-    for mired in range(
-        _CCT_SEARCH_MIN_MIRED,
-        _CCT_SEARCH_MAX_MIRED + 1,
-        _CCT_SEARCH_STEP_MIRED,
+def _build_cct_locus_segments() -> tuple[tuple[tuple[float, float, float], ...], ...]:
+    """Precompute coarse locus samples split at the 6600 K discontinuity."""
+    grid = [
+        float(mired)
+        for mired in range(
+            _CCT_SEARCH_MIN_MIRED,
+            _CCT_SEARCH_MAX_MIRED + 1,
+            _CCT_SEARCH_STEP_MIRED,
+        )
+    ]
+    cool_mireds = sorted(
+        {
+            *(m for m in grid if m < _CCT_BREAK_6600_MIRED - _CCT_BREAK_6600_EPS),
+            _CCT_RED_CLAMP_MIRED,
+            _CCT_BREAK_6600_MIRED - _CCT_BREAK_6600_EPS,
+        },
     )
-)
+    warm_mireds = sorted(
+        {
+            _CCT_BREAK_6600_MIRED + _CCT_BREAK_6600_EPS,
+            _CCT_GREEN_CLAMP_MIRED,
+            _CCT_BLUE_CLAMP_MIRED,
+            *(m for m in grid if m > _CCT_BREAK_6600_MIRED + _CCT_BREAK_6600_EPS),
+        },
+    )
+    return tuple(
+        tuple((m, *_rgb_to_uv(*color_temperature_to_rgb(1e6 / m))) for m in mireds)
+        for mireds in (cool_mireds, (_CCT_BREAK_6600_MIRED,), warm_mireds)
+    )
+
+
+_CCT_LOCUS_SEGMENTS = _build_cct_locus_segments()
 
 
 def _uv_to_cct(u0: float, v0: float) -> float:
     """Find the color temperature (K) closest to CIE 1960 UCS `(u0, v0)`.
 
-    Searches the locus produced by `color_temperature_to_rgb` using a coarse
-    global scan in mired space followed by golden-section refinement, ensuring
-    the global minimum even for saturated off-locus colors.
+    Searches each continuous segment of `color_temperature_to_rgb` in mired
+    space, refining every local minimum with golden-section search so
+    competing minima near the 6600 K breakpoint cannot hide the global optimum.
     """
-    best_idx = 0
+    best_mired = float(_CCT_SEARCH_MIN_MIRED)
     best_dist = math.inf
-    for idx, (_, uk, vk) in enumerate(_CCT_LOCUS_UV):
-        du = u0 - uk
-        dv = v0 - vk
-        dist = du * du + dv * dv
-        if dist < best_dist:
-            best_dist = dist
-            best_idx = idx
-    lo = _CCT_LOCUS_UV[max(0, best_idx - 1)][0]
-    hi = _CCT_LOCUS_UV[min(len(_CCT_LOCUS_UV) - 1, best_idx + 1)][0]
-    m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
-    m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
-    u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
-    f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
-    u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
-    f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
-    for _ in range(16):
-        if f1 < f2:
-            hi, m2, f2 = m2, m1, f1
-            m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
-            u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
-            f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
-        else:
-            lo, m1, f1 = m1, m2, f2
-            m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
-            u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
-            f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
-    return 1e6 / ((lo + hi) / 2.0)
+    for segment in _CCT_LOCUS_SEGMENTS:
+        dists = [(u0 - uk) ** 2 + (v0 - vk) ** 2 for _, uk, vk in segment]
+        n = len(segment)
+        for idx, dist in enumerate(dists):
+            if dist < best_dist:
+                best_dist = dist
+                best_mired = segment[idx][0]
+            if n == 1:
+                continue
+            if (idx == 0 or dist <= dists[idx - 1]) and (
+                idx == n - 1 or dist <= dists[idx + 1]
+            ):
+                lo = segment[max(0, idx - 1)][0]
+                hi = segment[min(n - 1, idx + 1)][0]
+                m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
+                f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
+                u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
+                f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
+                for _ in range(18):
+                    if f1 < f2:
+                        hi, m2, f2 = m2, m1, f1
+                        m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                        u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
+                        f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
+                    else:
+                        lo, m1, f1 = m1, m2, f2
+                        m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                        u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
+                        f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
+                mid = (lo + hi) / 2.0
+                um, vm = _rgb_to_uv(*color_temperature_to_rgb(1e6 / mid))
+                dm = (u0 - um) ** 2 + (v0 - vm) ** 2
+                if dm < best_dist:
+                    best_dist = dm
+                    best_mired = mid
+    return 1e6 / best_mired
 
 
 @lru_cache(maxsize=256)
