@@ -17,6 +17,7 @@ with open(services_filename) as f:  # noqa: PTH123
 for service_name, alternative_docs in (
     (const.SERVICE_SET_MANUAL_CONTROL, const.DOCS_MANUAL_CONTROL),
     (const.SERVICE_APPLY, const.DOCS_APPLY),
+    (const.SERVICE_GET_CONFIGURATION, const.DOCS),
     (const.SERVICE_CHANGE_SWITCH_SETTINGS, const.DOCS),
 ):
     for field_name, field in services[service_name]["fields"].items():

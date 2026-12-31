@@ -30,14 +30,10 @@
           "ambient_base_color_temp": "Ambient · Grunnverdi for fargetemperatur",
           "ambient_color_range": "Ambient · Maksimal endring i fargetemperatur",
           "lights": "Lys",
-          "interval": "Oppdateringsintervall (sekunder)",
-          "transition": "Overgangstid (sekunder)",
           "min_brightness": "Laveste lysstyrke (%)",
           "max_brightness": "Høyeste lysstyrke (%)",
           "min_color_temp": "Laveste fargetemperatur (K)",
-          "max_color_temp": "Høyeste fargetemperatur (K)",
-          "sleep_brightness": "Lysstyrke i søvnmodus (%)",
-          "sleep_color_temp": "Fargetemperatur i søvnmodus (K)"
+          "max_color_temp": "Høyeste fargetemperatur (K)"
         },
         "data_description": {
           "ambient_preset": "Når du lagrer et nytt valg, lastes innstillinger for Virtuelt dagslys inn og vektene erstattes. Endringene du gjør i dette skjemaet eller senere, har forrang. Egendefinert beholder gjeldende verdier.",
@@ -50,16 +46,86 @@
           "ambient_base_color_temp": "Gjelder Ambient og Virtuelt dagslys. Velg fargetemperaturen på dagtid i kelvin. Et tomt felt bruker profilens høyeste fargetemperatur. Velg en lavere verdi for å gi rom for kaldere lys. Profilens grenser gjelder når resultatet tas i bruk.",
           "ambient_color_range": "Gjelder Ambient og Virtuelt dagslys. Angi hvor mange kelvin fargetemperaturen kan øke eller synke fra grunnverdien. Bidragene summeres før grensen brukes. Med 4000 K som grunnverdi og 500 K i utslag blir området 3500–4500 K innenfor profilens grenser.",
           "lights": "Velg lysene som profilen skal styre. Listen kan være tom.",
-          "interval": "Velg hvor ofte lyset skal tilpasses.",
-          "transition": "Velg hvor lang tid hver lysendring skal ta.",
           "min_brightness": "Angi den laveste lysstyrken i den vanlige døgnsyklusen.",
           "max_brightness": "Angi den høyeste lysstyrken i den vanlige døgnsyklusen.",
           "min_color_temp": "Angi det varmeste lyset i døgnsyklusen.",
-          "max_color_temp": "Angi det kaldeste lyset i døgnsyklusen.",
-          "sleep_brightness": "Angi lysstyrken som brukes når søvnmodus er aktiv.",
-          "sleep_color_temp": "Brukes når fargemodusen for søvn er satt til `color_temp`."
+          "max_color_temp": "Angi det kaldeste lyset i døgnsyklusen."
         },
         "sections": {
+          "sleep": {
+            "data": {
+              "sleep_brightness": "Lysstyrke i søvnmodus (%)",
+              "sleep_color_temp": "Fargetemperatur i søvnmodus (K)",
+              "transition_until_sleep": "Gradvis overgang til søvnfargen",
+              "intensity_floor": "Verdier ved 0 % intensitet",
+              "sleep_transition": "Overgang til og fra søvnmodus (sekunder)",
+              "sleep_rgb_or_color_temp": "Fargemodus for søvn",
+              "sleep_rgb_color": "RGB-farge i søvnmodus"
+            },
+            "data_description": {
+              "sleep_brightness": "Angi lysstyrken som brukes når søvnmodus er aktiv.",
+              "sleep_color_temp": "Brukes når fargemodusen for søvn er satt til `color_temp`.",
+              "transition_until_sleep": "La lyset nærme seg søvnfargen ved solmidnatt når fargekurven gir rom for det. Dette setter den laveste intensiteten til søvnverdiene.",
+              "intensity_floor": "Velg søvnverdier eller profilens minsteverdier. Lavere intensitet demper bare lyset hvis sluttverdien er lavere enn gjeldende lysstyrke.",
+              "sleep_transition": "Angi hvor lenge overgangen varer ved endring av søvnmodus.",
+              "sleep_rgb_or_color_temp": "Velg RGB-farge eller fargetemperatur i søvnmodus.",
+              "sleep_rgb_color": "Brukes når fargemodusen for søvn er satt til `rgb_color`."
+            },
+            "name": "Søvnmodus"
+          },
+          "sunrise": {
+            "data": {
+              "sunrise_time": "Fast soloppgang",
+              "min_sunrise_time": "Tidligste soloppgang",
+              "max_sunrise_time": "Seneste soloppgang",
+              "sunrise_offset": "Forskyvning av soloppgang (sekunder)"
+            },
+            "data_description": {
+              "sunrise_time": "Angi et fast klokkeslett for soloppgang.",
+              "min_sunrise_time": "Tillat senere soloppgang, men aldri før dette klokkeslettet.",
+              "max_sunrise_time": "Tillat tidligere soloppgang, men aldri etter dette klokkeslettet.",
+              "sunrise_offset": "Bruk en negativ verdi for tidligere soloppgang og en positiv verdi for senere soloppgang."
+            },
+            "name": "Soloppgang"
+          },
+          "sunset": {
+            "data": {
+              "sunset_time": "Fast solnedgang",
+              "min_sunset_time": "Tidligste solnedgang",
+              "max_sunset_time": "Seneste solnedgang",
+              "sunset_offset": "Forskyvning av solnedgang (sekunder)"
+            },
+            "data_description": {
+              "sunset_time": "Angi et fast klokkeslett for solnedgang.",
+              "min_sunset_time": "Tillat senere solnedgang, men aldri før dette klokkeslettet.",
+              "max_sunset_time": "Tillat tidligere solnedgang, men aldri etter dette klokkeslettet.",
+              "sunset_offset": "Bruk en negativ verdi for tidligere solnedgang og en positiv verdi for senere solnedgang."
+            },
+            "name": "Solnedgang"
+          },
+          "transition": {
+            "data": {
+              "initial_transition": "Overgang ved påslag (sekunder)",
+              "transition": "Overgangstid (sekunder)",
+              "brightness_mode": "Lysstyrkekurve",
+              "brightness_mode_time_dark": "Overgang for lysstyrke om natten (sekunder)",
+              "brightness_mode_time_light": "Overgang for lysstyrke om dagen (sekunder)",
+              "color_temp_mode": "Kurve for fargetemperatur",
+              "color_temp_mode_time_dark": "Overgang for fargetemperatur om natten (sekunder)",
+              "color_temp_mode_time_light": "Overgang for fargetemperatur om dagen (sekunder)"
+            },
+            "data_description": {
+              "initial_transition": "Velg hvor lenge den første overgangen skal vare når lyset slås på.",
+              "transition": "Velg hvor lang tid hver lysendring skal ta.",
+              "brightness_mode": "Velg standardkurve, lineær kurve eller S-kurve (tanh).",
+              "brightness_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
+              "brightness_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve.",
+              "color_temp_mode": "Standardkurven følger solhøyden. Lineær kurve og S-kurve (tanh) endrer fargetemperaturen rundt soloppgang og solnedgang.",
+              "color_temp_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
+              "color_temp_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve."
+            },
+            "name": "Overganger"
+          },
           "virtual_daylight": {
             "name": "Virtuelt dagslys",
             "description": "Beregn dagslyset ut fra sol, vær og vindusretning. Velg hvor mye og hvor raskt lyset skal endres.",
@@ -206,32 +272,11 @@
               "daylight_fallback_factor": "Vindusmodell. Startverdi når både inndata og en lagret faktor mangler. Verdien avgrenses av den nedre og øvre grensen."
             }
           },
-          "advanced": {
-            "name": "Avanserte innstillinger",
-            "description": "Tilpass overganger, søvnmodus, soloppgang og solnedgang, manuell styring og hvordan kommandoer sendes.",
+          "misc": {
             "data": {
-              "initial_transition": "Overgang ved påslag (sekunder)",
               "prefer_rgb_color": "Foretrekk RGB-farge",
               "use_xy_for_color_temp": "Bruk XY for fargetemperatur",
-              "sleep_rgb_or_color_temp": "Fargemodus for søvn",
-              "sleep_rgb_color": "RGB-farge i søvnmodus",
-              "sleep_transition": "Overgang til og fra søvnmodus (sekunder)",
-              "transition_until_sleep": "Gradvis overgang til søvnfargen",
-              "intensity_floor": "Verdier ved 0 % intensitet",
-              "sunrise_time": "Fast soloppgang",
-              "min_sunrise_time": "Tidligste soloppgang",
-              "max_sunrise_time": "Seneste soloppgang",
-              "sunrise_offset": "Forskyvning av soloppgang (sekunder)",
-              "sunset_time": "Fast solnedgang",
-              "min_sunset_time": "Tidligste solnedgang",
-              "max_sunset_time": "Seneste solnedgang",
-              "sunset_offset": "Forskyvning av solnedgang (sekunder)",
-              "brightness_mode": "Lysstyrkekurve",
-              "brightness_mode_time_dark": "Overgang for lysstyrke om natten (sekunder)",
-              "brightness_mode_time_light": "Overgang for lysstyrke om dagen (sekunder)",
-              "color_temp_mode": "Kurve for fargetemperatur",
-              "color_temp_mode_time_dark": "Overgang for fargetemperatur om natten (sekunder)",
-              "color_temp_mode_time_light": "Overgang for fargetemperatur om dagen (sekunder)",
+              "interval": "Oppdateringsintervall (sekunder)",
               "take_over_control": "Tillat manuell styring",
               "take_over_control_mode": "Pause ved manuell styring",
               "detect_non_ha_changes": "Oppdag endringer utenfor Home Assistant",
@@ -251,28 +296,9 @@
               "expand_light_groups": "Utvid lysgrupper"
             },
             "data_description": {
-              "initial_transition": "Velg hvor lenge den første overgangen skal vare når lyset slås på.",
               "prefer_rgb_color": "Bruk RGB fremfor fargetemperatur når lyset støtter det.",
               "use_xy_for_color_temp": "Bruk XY på lys som støtter XY og mangler fargetemperatur. Gjelder ikke ved foretrukket RGB eller RGB i søvnmodus.",
-              "sleep_rgb_or_color_temp": "Velg RGB-farge eller fargetemperatur i søvnmodus.",
-              "sleep_rgb_color": "Brukes når fargemodusen for søvn er satt til `rgb_color`.",
-              "sleep_transition": "Angi hvor lenge overgangen varer ved endring av søvnmodus.",
-              "transition_until_sleep": "La lyset nærme seg søvnfargen ved solmidnatt når fargekurven gir rom for det. Dette setter den laveste intensiteten til søvnverdiene.",
-              "intensity_floor": "Velg søvnverdier eller profilens minsteverdier. Lavere intensitet demper bare lyset hvis sluttverdien er lavere enn gjeldende lysstyrke.",
-              "sunrise_time": "Angi et fast klokkeslett for soloppgang.",
-              "min_sunrise_time": "Tillat senere soloppgang, men aldri før dette klokkeslettet.",
-              "max_sunrise_time": "Tillat tidligere soloppgang, men aldri etter dette klokkeslettet.",
-              "sunrise_offset": "Bruk en negativ verdi for tidligere soloppgang og en positiv verdi for senere soloppgang.",
-              "sunset_time": "Angi et fast klokkeslett for solnedgang.",
-              "min_sunset_time": "Tillat senere solnedgang, men aldri før dette klokkeslettet.",
-              "max_sunset_time": "Tillat tidligere solnedgang, men aldri etter dette klokkeslettet.",
-              "sunset_offset": "Bruk en negativ verdi for tidligere solnedgang og en positiv verdi for senere solnedgang.",
-              "brightness_mode": "Velg standardkurve, lineær kurve eller S-kurve (tanh).",
-              "brightness_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
-              "brightness_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve.",
-              "color_temp_mode": "Standardkurven følger solhøyden. Lineær kurve og S-kurve (tanh) endrer fargetemperaturen rundt soloppgang og solnedgang.",
-              "color_temp_mode_time_dark": "Varighet før soloppgang og etter solnedgang for lineær kurve og S-kurve.",
-              "color_temp_mode_time_light": "Varighet etter soloppgang og før solnedgang for lineær kurve og S-kurve.",
+              "interval": "Velg hvor ofte lyset skal tilpasses.",
               "take_over_control": "Sett automatisk tilpasning på pause når andre endrer et lys som allerede er på.",
               "take_over_control_mode": "Velg om begge tilpasningene skal settes på pause eller bare den som ble endret.",
               "detect_non_ha_changes": "Oppdaterer lysenes tilstand ved hvert intervall. Kan tilpasse lys som slås på utenfra og registrere manuelle endringer. Krever manuell styring. Slå av hvis feilrapportering får lys til å slå seg på uventet.",
@@ -290,7 +316,8 @@
               "multi_light_intercept": "Tilpass kommandoer som gjelder flere lys. En kommando kan bli delt opp. Krever tilpasning ved påslag.",
               "include_config_in_attributes": "Ta med alle profilinnstillingene i bryterens attributter.",
               "expand_light_groups": "Styr hvert lys i gruppen separat. Slå av for å sende kommandoer og registrere manuell styring for hele gruppen."
-            }
+            },
+            "name": "Avanserte innstillinger"
           }
         }
       }

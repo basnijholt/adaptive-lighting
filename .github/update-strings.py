@@ -14,36 +14,8 @@ from custom_components.adaptive_lighting import const
 folder = Path("custom_components") / "adaptive_lighting"
 strings_fname = folder / "strings.json"
 en_fname = folder / "translations" / "en.json"
-translation_fnames = (folder / "translations").glob("*.json")
 with strings_fname.open() as f:
     strings = json.load(f)
-
-
-def _group_options(step):
-    """Move translated fields into the same sections as the live options form."""
-    old = step.get("sections", {})
-    sections = {}
-    for section in const.OPTION_SECTIONS:
-        if section in old:
-            sections[section] = {
-                key: value
-                for key, value in old[section].items()
-                if key not in ("data", "data_description")
-            }
-
-    for key in ("data", "data_description"):
-        values = {k: v for group in old.values() for k, v in group.get(key, {}).items()}
-        values.update(step.get(key, {}))
-        step[key] = {
-            k: values[k]
-            for k, _, _ in const.VALIDATION_TUPLES
-            if k in const.BASIC_OPTIONS and k in values
-        }
-        for section, names in const.OPTION_SECTIONS.items():
-            fields = {name: values[name] for name in names if name in values}
-            if fields or section in sections:
-                sections.setdefault(section, {})[key] = fields
-    step["sections"] = sections
 
 
 # Set "options"
@@ -139,9 +111,19 @@ def _label(key):
 
 
 options_step = strings["options"]["step"]["init"]
-options_step["data"] = {key: _label(key) for key in data_description}
-options_step["data_description"] = data_description
-_group_options(options_step)
+sections = {}
+for section, (title, _) in const.OPTION_SECTIONS.items():
+    sections[section] = {"name": title}
+    if description := options_step["sections"][section].get("description"):
+        sections[section]["description"] = description
+for key, values in (
+    ("data", {key: _label(key) for key in data_description}),
+    ("data_description", data_description),
+):
+    options_step[key], grouped = const.partition_options(values)
+    for section, fields in grouped.items():
+        sections[section][key] = fields
+options_step["sections"] = sections
 
 # Set "services"
 services_filename = Path("custom_components") / "adaptive_lighting" / "services.yaml"
@@ -151,6 +133,7 @@ services_json = strings["services"]
 for service_name in (
     const.SERVICE_APPLY,
     const.SERVICE_SET_MANUAL_CONTROL,
+    const.SERVICE_GET_CONFIGURATION,
     const.SERVICE_CHANGE_SWITCH_SETTINGS,
 ):
     dct = services[service_name]
@@ -184,16 +167,3 @@ en["options"]["error"] = strings["options"]["error"]
 with en_fname.open("w") as f:
     json.dump(en, f, indent=2, ensure_ascii=False)
     f.write("\n")
-
-# Keep translated labels and descriptions when the options form is rearranged.
-for translation_fname in translation_fnames:
-    if translation_fname == en_fname:
-        continue
-    with translation_fname.open() as f:
-        translation = json.load(f)
-    if "options" not in translation:
-        continue
-    _group_options(translation["options"]["step"]["init"])
-    with translation_fname.open("w") as f:
-        json.dump(translation, f, indent=2, ensure_ascii=False)
-        f.write("\n")

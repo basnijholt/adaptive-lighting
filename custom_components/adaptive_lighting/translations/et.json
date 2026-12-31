@@ -21,33 +21,47 @@
         "description": "Kohanduva valguse suvandid. Valikute nimetused ühtuvad YAML kirjes olevatega. Valikuid ei kuvata kui seadistus on tehtud YAML kirjes. Parameetrite mõju näitavate interaktiivsete graafikute vaatamiseks külasta [seda veebirakendust]({webapp_url}). Lisateabe saamiseks vaata [ametlikku dokumentatsiooni]({docs_url}).",
         "data": {
           "lights": "valgustid",
-          "interval": "Intervall, aeg muutuste vahel sekundites",
-          "transition": "Üleminekud, sekundites",
           "min_brightness": "Vähim heledus %",
           "max_brightness": "Suurim heledus %",
           "min_color_temp": "Vähim värvustemperatuur Kelvinites",
-          "max_color_temp": "Suurim värvustemperatuur Kelvinites",
-          "sleep_brightness": "Unerežiimi heledus %",
-          "sleep_color_temp": "Uneržiimi värvus Kelvinites"
+          "max_color_temp": "Suurim värvustemperatuur Kelvinites"
         },
         "sections": {
-          "advanced": {
+          "sleep": {
+            "data": {
+              "sleep_brightness": "Unerežiimi heledus %",
+              "sleep_color_temp": "Uneržiimi värvus Kelvinites"
+            }
+          },
+          "sunrise": {
+            "data": {
+              "sunrise_time": "Päikesetõusu aeg 'HH:MM:SS' vormingus. (Kui jätta tühjaks kasutatakse asukohajärgset)",
+              "sunrise_offset": "Nihe päikesetõusust, +/- sekundit"
+            }
+          },
+          "sunset": {
+            "data": {
+              "sunset_time": "Päikeseloojangu aeg 'HH:MM:SS' vormingus. (Kui jätta tühjaks kasutatakse asukohajärgset)",
+              "sunset_offset": "Nihe päikeseloojangust, +/- sekundit"
+            }
+          },
+          "transition": {
             "data": {
               "initial_transition": "Algne üleminek kui valgustid lülituvad sisse/välja või unerežiim muutub",
+              "transition": "Üleminekud, sekundites"
+            }
+          },
+          "misc": {
+            "data": {
               "prefer_rgb_color": "Eelista RGB värve, võimalusel kasuta RGB sätteid värvustemperatuuri asemel",
-              "sunrise_time": "Päikesetõusu aeg 'HH:MM:SS' vormingus. (Kui jätta tühjaks kasutatakse asukohajärgset)",
-              "sunrise_offset": "Nihe päikesetõusust, +/- sekundit",
-              "sunset_time": "Päikeseloojangu aeg 'HH:MM:SS' vormingus. (Kui jätta tühjaks kasutatakse asukohajärgset)",
-              "sunset_offset": "Nihe päikeseloojangust, +/- sekundit",
+              "interval": "Intervall, aeg muutuste vahel sekundites",
               "take_over_control": "Käsitsi juhtimine: kui miski peale kohanduva valguse enda lültiab valgusti sisse ja see juba põleb, katkesta kohandamine kuni järgmise välise lülitamiseni.",
               "detect_non_ha_changes": "Märka väliseid lülitusi: kui mõni säte muutub üle 10% (isegi väljaspoolt HA juhituna) siis peab käsitsi juhtimine olema lubatud (kutsutakse 'homeassistant.update_entity')'interval'!)",
               "only_once": "Ainult üks kord, rakendub ainult valgusti sisselülitamisel",
               "separate_turn_on_commands": "Eraldi lülitused iga valiku (värvus, heledus jne.) sisselülitamiseks, mõned valgustid vajavad seda."
-            },
-            "data_description": {}
+            }
           }
-        },
-        "data_description": {}
+        }
       }
     },
     "error": {

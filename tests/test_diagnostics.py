@@ -41,7 +41,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import State
+from homeassistant.core import Event, State, callback
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
 try:
@@ -228,7 +228,13 @@ async def test_diagnostics_reports_latest_partial_adaptation_values(
         {ATTR_ENTITY_ID: ENTITY_LIGHT_1, ATTR_COLOR_TEMP_KELVIN: 3500},
     ]
     call_events = []
-    remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, call_events.append)
+
+    # Record inline so executor scheduling cannot reorder the service events.
+    @callback
+    def record_call(event: Event) -> None:
+        call_events.append(event)
+
+    remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, record_call)
 
     await switch._execute_adaptation_calls(
         AdaptationData(

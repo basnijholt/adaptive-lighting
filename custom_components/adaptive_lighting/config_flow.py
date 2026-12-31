@@ -16,7 +16,6 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (  # pylint: disable=unused-import
-    BASIC_OPTIONS,
     CONF_AMBIENT_BASE_BRIGHTNESS,
     CONF_AMBIENT_BASE_COLOR_TEMP,
     CONF_AMBIENT_COLOR_RANGE,
@@ -41,6 +40,7 @@ from .const import (  # pylint: disable=unused-import
     PROFILE_SLIDERS,
     VALIDATION_TUPLES,
     ProfileSlider,
+    partition_options,
     validate_daylight_bounds,
     validate_interval,
 )
@@ -221,11 +221,46 @@ def _apply_selected_preset(
             submitted[key] = value
 
 
+def _option_selectors() -> dict[str, Any]:
+    """Build the entity pickers and sliders for the options form."""
+    to_replace: dict[str, Any] = {
+        CONF_WEATHER_ENTITY: EntitySelector(EntitySelectorConfig(domain="weather")),
+        CONF_DAYLIGHT_REDUCTION: NumberSelector(
+            NumberSelectorConfig(
+                min=0,
+                max=100,
+                step=1,
+                mode=NumberSelectorMode.SLIDER,
+                unit_of_measurement="%",
+            ),
+        ),
+        CONF_LIGHTS: EntitySelector(
+            EntitySelectorConfig(
+                domain="light",
+                multiple=True,
+            ),
+        ),
+    }
+
+    to_replace[CONF_DAYLIGHT_FACADES] = str
+    for name, (low, high, step) in PROFILE_SLIDERS.items():
+        config = NumberSelectorConfig(
+            min=low,
+            max=high,
+            step=step,
+            mode=NumberSelectorMode.SLIDER,
+        )
+        if name in PROFILE_SLIDER_UNITS:
+            config["unit_of_measurement"] = PROFILE_SLIDER_UNITS[name]
+        to_replace[name] = ProfileSlider(config)
+    return to_replace
+
+
 class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle a option flow for Adaptive Lighting."""
 
     def _flatten_section_input(self, user_input: dict[str, Any]) -> dict[str, Any]:
-        """Persist all sections in the original flat options format."""
+        """Flatten form sections into the persisted options."""
         flat_input: dict[str, Any] = {}
         for key, value in user_input.items():
             if key in OPTION_SECTIONS and isinstance(value, dict):
@@ -277,37 +312,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     configured_light,
                 )
 
-        to_replace: dict[str, Any] = {
-            CONF_WEATHER_ENTITY: EntitySelector(EntitySelectorConfig(domain="weather")),
-            CONF_DAYLIGHT_REDUCTION: NumberSelector(
-                NumberSelectorConfig(
-                    min=0,
-                    max=100,
-                    step=1,
-                    mode=NumberSelectorMode.SLIDER,
-                    unit_of_measurement="%",
-                ),
-            ),
-            CONF_LIGHTS: EntitySelector(
-                EntitySelectorConfig(
-                    domain="light",
-                    multiple=True,
-                ),
-            ),
-        }
-
-        to_replace[CONF_DAYLIGHT_FACADES] = str
-        for name, (low, high, step) in PROFILE_SLIDERS.items():
-            config = NumberSelectorConfig(
-                min=low,
-                max=high,
-                step=step,
-                mode=NumberSelectorMode.SLIDER,
-            )
-            if name in PROFILE_SLIDER_UNITS:
-                config["unit_of_measurement"] = PROFILE_SLIDER_UNITS[name]
-            to_replace[name] = ProfileSlider(config)
-
+        to_replace = _option_selectors()
         fields: dict[str, tuple[vol.Marker, Any]] = {}
         for name, default, validation in VALIDATION_TUPLES:
             current = form_data.get(name, default)
@@ -324,20 +329,17 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 key = vol.Required(name, default=current)
             fields[name] = (key, to_replace.get(name, validation))
 
-        full_schema = dict(
-            field for name, field in fields.items() if name in BASIC_OPTIONS
-        )
-        sections = {
-            vol.Optional(group, default=dict): data_entry_flow.section(
-                vol.Schema(dict(fields[name] for name in names)),
+        top, sections = partition_options(fields)
+        full_schema: dict[vol.Marker, Any] = dict(top.values())
+        for section, section_fields in sections.items():
+            full_schema[vol.Required(section)] = data_entry_flow.section(
+                vol.Schema(dict(section_fields.values())),
                 data_entry_flow.SectionConfig(collapsed=True),
             )
-            for group, names in OPTION_SECTIONS.items()
-        }
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({**full_schema, **sections}),
+            data_schema=vol.Schema(full_schema),
             errors=errors,
             description_placeholders=OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS,
         )

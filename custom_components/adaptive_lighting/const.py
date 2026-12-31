@@ -527,6 +527,7 @@ DOCS[ATTR_ADAPT_COLOR] = "Whether to adapt the color on supporting lights. 🌈"
 ATTR_ADAPT_BRIGHTNESS = "adapt_brightness"
 DOCS[ATTR_ADAPT_BRIGHTNESS] = "Whether to adapt the brightness of the light. 🌞"
 
+SERVICE_GET_CONFIGURATION = "get_configuration"
 SERVICE_SET_MANUAL_CONTROL = "set_manual_control"
 CONF_MANUAL_CONTROL = "manual_control"
 DOCS[CONF_MANUAL_CONTROL] = "Whether to manually control the lights. 🔒"
@@ -563,27 +564,148 @@ DOCS_APPLY = {
     ),
 }
 
-# Basic options shown at top level in options flow (not in collapsed section)
-BASIC_OPTIONS: set[str] = {
-    CONF_AMBIENT_PRESET,
-    CONF_DAYLIGHT_APPLY_TO_PROFILE,
-    CONF_AMBIENT_BASE_BRIGHTNESS,
-    CONF_AMBIENT_RANGE,
-    CONF_AMBIENT_BASE_COLOR_TEMP,
-    CONF_AMBIENT_COLOR_RANGE,
-    CONF_WEATHER_ENTITY,
-    CONF_DAYLIGHT_REDUCTION,
-    CONF_DAYLIGHT_MODE,
-    CONF_LIGHTS,
-    CONF_MIN_BRIGHTNESS,
-    CONF_MAX_BRIGHTNESS,
-    CONF_MIN_COLOR_TEMP,
-    CONF_MAX_COLOR_TEMP,
-    CONF_SLEEP_BRIGHTNESS,
-    CONF_SLEEP_COLOR_TEMP,
-    CONF_TRANSITION,
-    CONF_INTERVAL,
+
+def _weight_fields(*signals: str) -> tuple[str, ...]:
+    """Keep brightness and color weights for each input next to one another."""
+    return tuple(
+        keys[signal]
+        for signal in signals
+        for keys in (AMBIENT_WEIGHT_KEYS, AMBIENT_COLOR_WEIGHT_KEYS)
+    )
+
+
+# Section order and field order in the UI. Unlisted options stay at the top level.
+OPTION_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "sleep": (
+        "Sleep mode",
+        (
+            CONF_SLEEP_BRIGHTNESS,
+            CONF_SLEEP_COLOR_TEMP,
+            CONF_ADAPT_UNTIL_SLEEP,
+            CONF_INTENSITY_FLOOR,
+            CONF_SLEEP_TRANSITION,
+            CONF_SLEEP_RGB_OR_COLOR_TEMP,
+            CONF_SLEEP_RGB_COLOR,
+        ),
+    ),
+    "sunrise": (
+        "Sunrise",
+        (
+            CONF_SUNRISE_TIME,
+            CONF_MIN_SUNRISE_TIME,
+            CONF_MAX_SUNRISE_TIME,
+            CONF_SUNRISE_OFFSET,
+        ),
+    ),
+    "sunset": (
+        "Sunset",
+        (
+            CONF_SUNSET_TIME,
+            CONF_MIN_SUNSET_TIME,
+            CONF_MAX_SUNSET_TIME,
+            CONF_SUNSET_OFFSET,
+        ),
+    ),
+    "transition": (
+        "Transition",
+        (
+            CONF_INITIAL_TRANSITION,
+            CONF_TRANSITION,
+            CONF_BRIGHTNESS_MODE,
+            CONF_BRIGHTNESS_MODE_TIME_DARK,
+            CONF_BRIGHTNESS_MODE_TIME_LIGHT,
+            CONF_COLOR_TEMP_MODE,
+            CONF_COLOR_TEMP_MODE_TIME_DARK,
+            CONF_COLOR_TEMP_MODE_TIME_LIGHT,
+        ),
+    ),
+    "virtual_daylight": (
+        "Virtual daylight",
+        (
+            CONF_DAYLIGHT_FACADES,
+            CONF_AMBIENT_LUX_REFERENCE,
+            CONF_AMBIENT_LUX_SMOOTHING,
+            CONF_AMBIENT_LUX_HYSTERESIS,
+            *_weight_fields("lux"),
+        ),
+    ),
+    "sun_weather": (
+        "Sun and weather",
+        (
+            CONF_DAYLIGHT_WEATHER_CURVE,
+            *_weight_fields(
+                "sun",
+                "cloud",
+                "fog",
+                "precipitation",
+                "uv",
+                "elevation",
+                "sunrise",
+                "sunset",
+                "twilight",
+            ),
+        ),
+    ),
+    "window_exposure": (
+        "Sunlight through windows",
+        _weight_fields("north", "east", "south", "west"),
+    ),
+    "time_of_day": (
+        "Time of day",
+        _weight_fields("morning", "midday", "evening"),
+    ),
+    "windows_model": (
+        "Window model",
+        (
+            *DAYLIGHT_WINDOW_BEARINGS,
+            *DAYLIGHT_WEIGHT_DEFAULTS,
+            CONF_DAYLIGHT_CALIBRATION,
+            CONF_DAYLIGHT_RESPONSE_UP,
+            CONF_DAYLIGHT_RESPONSE_DOWN,
+            CONF_DAYLIGHT_MIN_FACTOR,
+            CONF_DAYLIGHT_MAX_FACTOR,
+            CONF_DAYLIGHT_FALLBACK_FACTOR,
+        ),
+    ),
+    "misc": (
+        "Advanced settings",
+        (
+            CONF_PREFER_RGB_COLOR,
+            CONF_USE_XY_FOR_COLOR_TEMP,
+            CONF_INTERVAL,
+            CONF_TAKE_OVER_CONTROL,
+            CONF_TAKE_OVER_CONTROL_MODE,
+            CONF_DETECT_NON_HA_CHANGES,
+            CONF_DETECT_COLOR_MODE_CHANGES,
+            CONF_AUTORESET_CONTROL,
+            CONF_ONLY_ONCE,
+            CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
+            CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
+            CONF_RESET_MANUAL_CONTROL_ON_SLEEP_MODE_CHANGE,
+            CONF_SEPARATE_TURN_ON_COMMANDS,
+            CONF_SEND_SPLIT_DELAY,
+            CONF_ADAPT_DELAY,
+            CONF_SKIP_REDUNDANT_COMMANDS,
+            CONF_INTERCEPT,
+            CONF_MULTI_LIGHT_INTERCEPT,
+            CONF_INCLUDE_CONFIG_IN_ATTRIBUTES,
+            CONF_EXPAND_LIGHT_GROUPS,
+        ),
+    ),
 }
+
+
+def partition_options[T](
+    values: dict[str, T],
+) -> tuple[dict[str, T], dict[str, dict[str, T]]]:
+    """Split option values into top-level fields and ordered sections."""
+    sections = {
+        section: {key: values[key] for key in fields if key in values}
+        for section, (_, fields) in OPTION_SECTIONS.items()
+    }
+    section_fields = {key for fields in sections.values() for key in fields}
+    top = {key: value for key, value in values.items() if key not in section_fields}
+    return top, sections
 
 
 def int_between(min_int: int, max_int: int) -> vol.All:
@@ -892,54 +1014,12 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
 ]
 
 
-def _weight_fields(*signals: str) -> tuple[str, ...]:
-    """Keep brightness and color weights for each input next to one another."""
-    return tuple(
-        keys[signal]
-        for signal in signals
-        for keys in (AMBIENT_WEIGHT_KEYS, AMBIENT_COLOR_WEIGHT_KEYS)
-    )
-
-
-def _option_sections() -> dict[str, tuple[str, ...]]:
-    """Share the form layout with the translation generator."""
-    sections = {
-        "virtual_daylight": (
-            CONF_DAYLIGHT_FACADES,
-            CONF_AMBIENT_LUX_REFERENCE,
-            CONF_AMBIENT_LUX_SMOOTHING,
-            CONF_AMBIENT_LUX_HYSTERESIS,
-            *_weight_fields("lux"),
-        ),
-        "sun_weather": (
-            CONF_DAYLIGHT_WEATHER_CURVE,
-            *_weight_fields(
-                "sun",
-                "cloud",
-                "fog",
-                "precipitation",
-                "uv",
-                "elevation",
-                "sunrise",
-                "sunset",
-                "twilight",
-            ),
-        ),
-        "window_exposure": _weight_fields("north", "east", "south", "west"),
-        "time_of_day": _weight_fields("morning", "midday", "evening"),
-    }
-    assigned = BASIC_OPTIONS.union(*sections.values())
-    sections["windows_model"] = tuple(
-        key for key, _, _ in DAYLIGHT_VALIDATION_TUPLES if key not in assigned
-    )
-    assigned.update(sections["windows_model"])
-    sections["advanced"] = tuple(
-        key for key, _, _ in VALIDATION_TUPLES if key not in assigned
-    )
-    return sections
-
-
-OPTION_SECTIONS = _option_sections()
+# The documented profile options that can be modified after setup.
+CHANGEABLE_SETTINGS_VALIDATORS = {
+    key: validator
+    for key, _, validator in VALIDATION_TUPLES
+    if key not in (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS)
+}
 
 
 def timedelta_as_int(value: timedelta) -> float:
@@ -1033,12 +1113,17 @@ def change_switch_settings_schema() -> dict[vol.Marker, Any]:
     args: dict[vol.Marker, Any] = {
         vol.Optional(CONF_USE_DEFAULTS, default="current"): cv.string,
     }
-    # Modifying these after init isn't possible
-    skip = (CONF_INTERVAL, CONF_NAME, CONF_LIGHTS)
-    for k, _, valid in VALIDATION_TUPLES:
-        if k not in skip:
-            args[vol.Optional(k)] = valid
+    args.update(
+        (vol.Optional(key), validator)
+        for key, validator in CHANGEABLE_SETTINGS_VALIDATORS.items()
+    )
     return args
+
+
+# Require a scalar ID before adapting it to the shared service resolver's list input.
+GET_CONFIGURATION_SCHEMA = vol.Schema(
+    {vol.Required(CONF_ENTITY_ID): vol.All(cv.entity_id, cv.ensure_list)},
+)
 
 
 SET_MANUAL_CONTROL_SCHEMA = vol.Schema(
