@@ -150,6 +150,23 @@ async def test_periodic_dispatch(hass, dispatch, levels, options, group, singles
         )
 
 
+async def test_redundant_group_seeds_reported_brightness(hass, dispatch):
+    """Seed manual-control baselines from reports when the whole group is skipped."""
+    levels = (126, 130)
+    switch, lights, groups, _ = await dispatch(levels)
+    manager = switch.manager
+    manager.last_service_data.clear()
+
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+
+    assert not groups
+    for light, level in zip(lights, levels, strict=True):
+        assert not light.commands
+        assert not manager.is_transition_timer_running(light.entity_id)
+        assert manager.last_service_data[light.entity_id][ATTR_BRIGHTNESS] == level
+
+
 @pytest.mark.parametrize("multi", [False, True])
 async def test_intercept_then_interval(hass, dispatch, multi):
     """Intercept activation normally, then multicast once during the fade."""

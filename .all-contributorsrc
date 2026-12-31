@@ -1765,7 +1765,8 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/46862733?v=4",
       "profile": "https://github.com/the-cyberspace",
       "contributions": [
-        "translation"
+        "translation",
+        "ideas"
       ]
     },
     {
@@ -1884,6 +1885,52 @@
       "profile": "https://github.com/gpend",
       "contributions": [
         "ideas"
+      ]
+    },
+    {
+      "login": "megabitus98",
+      "name": "Nitu Bogdan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/8408927?v=4",
+      "profile": "https://github.com/megabitus98",
+      "contributions": [
+        "code",
+        "bug"
+      ]
+    },
+    {
+      "login": "tshow",
+      "name": "tshow",
+      "avatar_url": "https://avatars.githubusercontent.com/u/6439829?v=4",
+      "profile": "https://github.com/tshow",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "monlex13",
+      "name": "Monlex",
+      "avatar_url": "https://avatars.githubusercontent.com/u/136154954?v=4",
+      "profile": "https://monlex13.github.io/repofilm/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "olliemaller",
+      "name": "Oliver Maller",
+      "avatar_url": "https://avatars.githubusercontent.com/u/72330925?v=4",
+      "profile": "https://arcnode.com.au",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "rolbr",
+      "name": "Rolf Brocke",
+      "avatar_url": "https://avatars.githubusercontent.com/u/5709376?v=4",
+      "profile": "https://github.com/rolbr",
+      "contributions": [
+        "code"
       ]
     }
   ],

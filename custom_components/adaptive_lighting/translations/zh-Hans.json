@@ -25,57 +25,98 @@
     "step": {
       "init": {
         "title": "自适应照明选项",
-        "description": "配置自适应照明组件。选项名称与 YAML 配置一致。如果已通过 YAML 定义此配置条目，此处将不显示任何选项。有关参数效果的交互式图表，请访问[网页应用]({webapp_url})。更多详情请参阅[官方文档]({docs_url})。",
+        "description": "仅需颜色时，在此配置文件的设备上关闭“自适应亮度”；仅需亮度时，关闭“自适应颜色”。以下限值仅在自适应开启时决定范围。配置自适应照明组件。选项名称与 YAML 配置一致。如果已通过 YAML 定义此配置条目，此处将不显示任何选项。有关参数效果的交互式图表，请访问[网页应用]({webapp_url})。更多详情请参阅[官方文档]({docs_url})。",
         "data": {
           "lights": "灯光：要控制的灯光实体 ID 列表（可为空）。🌟",
-          "interval": "自适应调整间隔",
-          "transition": "过渡时长",
           "min_brightness": "最小亮度百分比 💡",
           "max_brightness": "最大亮度百分比 💡",
           "min_color_temp": "最暖色温（开尔文）🔥",
-          "max_color_temp": "最冷色温（开尔文）❄️",
-          "sleep_brightness": "睡眠模式亮度",
-          "sleep_color_temp": "睡眠模式色温"
-        },
-        "data_description": {
-          "interval": "调整灯光的频率，以秒为单位。🔄",
-          "transition": "灯光变化时的过渡持续时间，以秒为单位。🕑",
-          "sleep_brightness": "睡眠模式中的亮度百分比。😴",
-          "sleep_color_temp": "睡眠模式下的色温（“睡眠模式颜色类型”设为 `color_temp` 时使用），单位为开尔文。😴"
+          "max_color_temp": "最冷色温（开尔文）❄️"
         },
         "sections": {
-          "advanced": {
-            "name": "高级设置",
-            "description": "用于微调自适应照明的其他设置。",
+          "sleep": {
             "data": {
-              "initial_transition": "初始过渡时长",
-              "prefer_rgb_color": "优先使用 RGB 调色：在可行时，以 RGB 颜色调整替代色温调整。🌈",
-              "sleep_rgb_or_color_temp": "睡眠模式颜色类型",
-              "sleep_rgb_color": "睡眠模式 RGB 颜色",
-              "sleep_transition": "睡眠模式过渡时长",
+              "sleep_brightness": "睡眠模式亮度",
+              "sleep_color_temp": "睡眠模式色温",
               "transition_until_sleep": "过渡至睡眠模式：在太阳午夜时，将夜间颜色渐变至配置的睡眠颜色。仅当暗色渐变在太阳午夜前后都留有空间时，自定义颜色渐变才会混合。不会改变未缩放的亮度曲线。强制使用 `sleep` 强度下限。🌙",
               "intensity_floor": "强度下限",
+              "sleep_transition": "睡眠模式过渡时长",
+              "sleep_rgb_or_color_temp": "睡眠模式颜色类型",
+              "sleep_rgb_color": "睡眠模式 RGB 颜色"
+            },
+            "data_description": {
+              "sleep_brightness": "睡眠模式中的亮度百分比。😴",
+              "sleep_color_temp": "睡眠模式下的色温（“睡眠模式颜色类型”设为 `color_temp` 时使用），单位为开尔文。😴",
+              "intensity_floor": "强度刻度盘 0% 所代表的含义。`sleep` 会向“睡眠模式亮度”和配置的睡眠颜色渐变；`minimum` 会向“最小亮度”和“最暖色温”渐变。“过渡至睡眠模式”会强制使用睡眠端点。只有端点低于当前自适应值时，降低强度才会使灯光变暗。🎚️",
+              "sleep_transition": "切换“睡眠模式”时的过渡持续时间，以秒为单位。😴",
+              "sleep_rgb_or_color_temp": "在睡眠模式中使用 `\"rgb_color\"` 或 `\"color_temp\"`。🌙",
+              "sleep_rgb_color": "睡眠模式下的 RGB 颜色（“睡眠模式颜色类型”设为 `rgb_color` 时使用）。🌈"
+            }
+          },
+          "sunrise": {
+            "data": {
               "sunrise_time": "日出时间",
               "min_sunrise_time": "最早日出时间",
               "max_sunrise_time": "最晚日出时间",
-              "sunrise_offset": "日出时间偏移",
+              "sunrise_offset": "日出时间偏移"
+            },
+            "data_description": {
+              "sunrise_time": "设置固定的日出时间（HH:MM:SS）。🌅",
+              "min_sunrise_time": "设置最早的虚拟日出时间（HH:MM:SS），允许更晚的日出。🌅",
+              "max_sunrise_time": "设置最晚的虚拟日出时间（HH:MM:SS），允许更早的日出。🌅",
+              "sunrise_offset": "以秒为单位的正负偏移调整日出时间。⏰"
+            }
+          },
+          "sunset": {
+            "data": {
               "sunset_time": "日落时间",
               "min_sunset_time": "最早日落时间",
               "max_sunset_time": "最晚日落时间",
-              "sunset_offset": "日落时间偏移",
+              "sunset_offset": "日落时间偏移"
+            },
+            "data_description": {
+              "sunset_time": "设置固定的日落时间（HH:MM:SS）。🌇",
+              "min_sunset_time": "设置最早的虚拟日落时间（HH:MM:SS），允许更晚的日落。🌇",
+              "max_sunset_time": "设置最晚的虚拟日落时间（HH:MM:SS），允许更早的日落。🌇",
+              "sunset_offset": "以秒为单位的正负偏移调整日落时间。⏰"
+            }
+          },
+          "transition": {
+            "data": {
+              "initial_transition": "初始过渡时长",
+              "transition": "过渡时长",
               "brightness_mode": "亮度模式",
               "brightness_mode_time_dark": "暗态亮度渐变时长",
               "brightness_mode_time_light": "亮态亮度渐变时长",
               "color_temp_mode": "色温模式",
               "color_temp_mode_time_dark": "暗态色温渐变时长",
-              "color_temp_mode_time_light": "亮态色温渐变时长",
+              "color_temp_mode_time_light": "亮态色温渐变时长"
+            },
+            "data_description": {
+              "initial_transition": "灯光从 `off` 变为 `on` 时的首次过渡持续时间，以秒为单位。⏲️",
+              "transition": "灯光变化时的过渡持续时间，以秒为单位。🕑",
+              "brightness_mode": "要使用的亮度模式。可选值为 `default`、`linear` 和 `tanh`（使用“暗态亮度渐变时长”和“亮态亮度渐变时长”）。📈",
+              "brightness_mode_time_dark": "（“亮度模式”为 `default` 时忽略）日出前/日落后提高或降低亮度的持续时间，以秒为单位。📈📉",
+              "brightness_mode_time_light": "（“亮度模式”为 `default` 时忽略）日出后/日落前提高或降低亮度的持续时间，以秒为单位。📈📉",
+              "color_temp_mode": "要使用的色温模式。`default` 遵循太阳位置（仅在太阳正午达到最冷色温）；`linear` 和 `tanh` 在日出/日落前后于“最暖色温”和“最冷色温”之间渐变，并在两段渐变之间趋近“最冷色温”（使用“暗态色温渐变时长”和“亮态色温渐变时长”）。🌡️",
+              "color_temp_mode_time_dark": "（“色温模式”为 `default` 时忽略）日出前/日落后色温渐变的持续时间，以秒为单位。🌡️",
+              "color_temp_mode_time_light": "（“色温模式”为 `default` 时忽略）日出后/日落前色温渐变的持续时间，以秒为单位。🌡️"
+            }
+          },
+          "misc": {
+            "name": "高级设置",
+            "description": "用于微调自适应照明的其他设置。",
+            "data": {
+              "prefer_rgb_color": "优先使用 RGB 调色：在可行时，以 RGB 颜色调整替代色温调整。🌈",
+              "use_xy_for_color_temp": "色温使用 XY 颜色：对支持 `xy` 但不支持 `color_temp` 的灯，色温自适应改为发送普朗克轨迹上的 CIE `xy_color`，而非 `rgb_color`。启用“优先使用 RGB 调色”或使用 RGB 睡眠颜色时忽略。",
+              "interval": "自适应调整间隔",
               "take_over_control": "控制权接管：暂停单个灯的自适应调整，并将（手动）控制权交给对已开启的灯调用 `light.turn_on` 的其他来源。🔒",
               "take_over_control_mode": "控制接管模式",
               "detect_non_ha_changes": "检测非 Home Assistant 更改：对于由 `off` 变为 `on`，但未匹配到 Home Assistant 开启操作（`light.turn_on` 或 `light.toggle`，且操作前为 `off` 状态）的灯，执行自适应调整；除非启用了“外部开启时标记手动控制”。这种情况可能由物理开关、厂商应用、Siri 或 Google Assistant 引起。从 `unavailable` 状态重新连接会单独处理。检测到已开启的灯被外部更改时，暂停自适应调整并标记为手动控制。需要启用“控制权接管”。🕵️ 注意：⚠️ 某些灯可能误报“开启”状态，导致灯意外打开。请注意，此功能会按照“自适应调整间隔”设定的周期调用 `homeassistant.update_entity`！如遇到此类问题，请禁用此功能。",
               "detect_color_mode_changes": "检测颜色模式变化：启用“检测非 Home Assistant 更改”时，仅上报的颜色模式变化也会视为手动控制。对于将请求的色温上报为 RGB/HS 的灯，请禁用此选项；亮度和实质性颜色变化仍会被检测。这样，颜色等效但仅颜色模式变化的情况将被忽略。",
               "autoreset_control_seconds": "手动控制自动重置时长",
               "only_once": "仅开启时调整：仅在打开灯光时调整（`true`），或持续调整（`false`）。🔄",
-              "adapt_only_on_bare_turn_on": "仅未指定颜色或亮度时调整：首次打开灯时，若设为 `true`，只有调用 `light.turn_on` 时未指定颜色或亮度才进行自适应。❌🌈 这可避免激活场景时调整，并将灯标记为手动控制。若设为 `false`，无论初始服务数据是否包含颜色或亮度都会调整。需要启用“控制权接管”。🕵️",
+              "adapt_only_on_bare_turn_on": "仅标记已指定的属性：设为 `true` 时，`light.turn_on` 中指定的亮度或颜色，仅在该配置文件已启用对应自适应时才标记为手动控制。这样可保留场景设定的值；配合 `pause_changed`，其他已启用的属性仍会继续自适应。设为 `false` 时，显式指定的值不会在开灯时暂停自适应。需要启用“控制权接管”。🕵️",
               "manual_control_on_external_turn_on": "外部开启时标记手动控制：将未匹配到 Home Assistant `light.turn_on` 上下文的开启操作视为手动控制。常规的手动控制重置规则仍然适用。对于已开启的灯，仍可使用“检测非 Home Assistant 更改”。需要启用“控制权接管”。🕵️",
               "reset_manual_control_on_sleep_mode_change": "睡眠模式变化时重置手动控制：切换睡眠模式开关时重置手动控制。设为 `false` 可在睡眠模式变化时保留手动控制状态。😴",
               "separate_turn_on_commands": "拆分开启命令：使用单独的 `light.turn_on` 调用分别设置颜色和亮度，适用于部分灯光类型。🔀",
@@ -88,25 +129,7 @@
               "expand_light_groups": "展开灯组：将灯组展开为其成员（`true`，默认）。设为 `false` 时，向灯组发送命令并跟踪灯组的手动控制。服务中显式指定的成员目标仍作为单独目标。"
             },
             "data_description": {
-              "initial_transition": "灯光从 `off` 变为 `on` 时的首次过渡持续时间，以秒为单位。⏲️",
-              "sleep_rgb_or_color_temp": "在睡眠模式中使用 `\"rgb_color\"` 或 `\"color_temp\"`。🌙",
-              "sleep_rgb_color": "睡眠模式下的 RGB 颜色（“睡眠模式颜色类型”设为 `rgb_color` 时使用）。🌈",
-              "sleep_transition": "切换“睡眠模式”时的过渡持续时间，以秒为单位。😴",
-              "intensity_floor": "强度刻度盘 0% 所代表的含义。`sleep` 会向“睡眠模式亮度”和配置的睡眠颜色渐变；`minimum` 会向“最小亮度”和“最暖色温”渐变。“过渡至睡眠模式”会强制使用睡眠端点。只有端点低于当前自适应值时，降低强度才会使灯光变暗。🎚️",
-              "sunrise_time": "设置固定的日出时间（HH:MM:SS）。🌅",
-              "min_sunrise_time": "设置最早的虚拟日出时间（HH:MM:SS），允许更晚的日出。🌅",
-              "max_sunrise_time": "设置最晚的虚拟日出时间（HH:MM:SS），允许更早的日出。🌅",
-              "sunrise_offset": "以秒为单位的正负偏移调整日出时间。⏰",
-              "sunset_time": "设置固定的日落时间（HH:MM:SS）。🌇",
-              "min_sunset_time": "设置最早的虚拟日落时间（HH:MM:SS），允许更晚的日落。🌇",
-              "max_sunset_time": "设置最晚的虚拟日落时间（HH:MM:SS），允许更早的日落。🌇",
-              "sunset_offset": "以秒为单位的正负偏移调整日落时间。⏰",
-              "brightness_mode": "要使用的亮度模式。可选值为 `default`、`linear` 和 `tanh`（使用“暗态亮度渐变时长”和“亮态亮度渐变时长”）。📈",
-              "brightness_mode_time_dark": "（“亮度模式”为 `default` 时忽略）日出前/日落后提高或降低亮度的持续时间，以秒为单位。📈📉",
-              "brightness_mode_time_light": "（“亮度模式”为 `default` 时忽略）日出后/日落前提高或降低亮度的持续时间，以秒为单位。📈📉",
-              "color_temp_mode": "要使用的色温模式。`default` 遵循太阳位置（仅在太阳正午达到最冷色温）；`linear` 和 `tanh` 在日出/日落前后于“最暖色温”和“最冷色温”之间渐变，并在两段渐变之间趋近“最冷色温”（使用“暗态色温渐变时长”和“亮态色温渐变时长”）。🌡️",
-              "color_temp_mode_time_dark": "（“色温模式”为 `default` 时忽略）日出前/日落后色温渐变的持续时间，以秒为单位。🌡️",
-              "color_temp_mode_time_light": "（“色温模式”为 `default` 时忽略）日出后/日落前色温渐变的持续时间，以秒为单位。🌡️",
+              "interval": "调整灯光的频率，以秒为单位。🔄",
               "take_over_control_mode": "其他来源更改灯的亮度或颜色时使用的自适应暂停模式。`pause_all` 始终同时暂停亮度和颜色自适应；`pause_changed` 仅暂停已更改属性的自适应，继续调整未更改的属性，例如只更改亮度时仍继续进行颜色自适应。",
               "autoreset_control_seconds": "在指定秒数后自动重置手动控制。设为 0 可禁用。⏲️",
               "send_split_delay": "对于不支持同时设置亮度和颜色的灯光，“拆分开启命令”各次调用之间的延迟（毫秒）。⏲️",
@@ -233,6 +256,10 @@
         "prefer_rgb_color": {
           "description": "在可行时，是否优先使用 RGB 颜色调整而非灯光色温。🌈",
           "name": "优先使用 RGB 调色"
+        },
+        "use_xy_for_color_temp": {
+          "description": "对支持 `xy` 但不支持 `color_temp` 的灯，色温自适应改为发送普朗克轨迹上的 CIE `xy_color`，而非 `rgb_color`。启用“优先使用 RGB 调色”或使用 RGB 睡眠颜色时忽略。",
+          "name": "色温使用 XY 颜色"
         },
         "expand_light_groups": {
           "description": "将灯组展开为其成员（`true`，默认）。设为 `false` 时，向灯组发送命令并跟踪灯组的手动控制。服务中显式指定的成员目标仍作为单独目标。",

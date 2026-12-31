@@ -1,7 +1,8 @@
 """Utility functions for adaptation commands."""
 
 import logging
-from collections.abc import AsyncGenerator, Mapping
+import math
+from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass
 from enum import IntFlag, auto
 from typing import Any
@@ -27,7 +28,7 @@ from homeassistant.components.light import (
     ATTR_XY_COLOR,
     ColorMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.util.color import (
     color_hs_to_RGB,
@@ -72,7 +73,9 @@ BRIGHTNESS_TOLERANCE = 2
 # (255, 38, 0) -> xy (0.691, 0.307) -> (255, 42, 3)). This tolerance per xy
 # coordinate absorbs rounding and device quantization (e.g., 1/65535 for Zigbee
 # xy), well below the manual-control-detection threshold (RGB_REDMEAN_CHANGE = 80).
-XY_COLOR_TOLERANCE = 0.002
+# Allow one ULP at the top of the [0, 1] range for float rounding at the
+# inclusive boundary (e.g. 0.693 - 0.691 is slightly greater than 0.002).
+XY_COLOR_TOLERANCE = 0.002 + math.ulp(1.0)
 
 # Home Assistant's precedence for sending an rgb_color request.
 _RGB_TARGET_MODE_PRECEDENCE = (
@@ -84,6 +87,25 @@ _RGB_TARGET_MODE_PRECEDENCE = (
 )
 
 ServiceData = dict[str, Any]
+
+
+def build_adaptation_service_data(
+    entity_id: str,
+    *,
+    transition: float,
+    supports_transition: bool,
+    brightness_pct: float | None,
+    color_target: ServiceData,
+) -> ServiceData:
+    """Build an unsplit light command; None means no brightness target."""
+    service_data: ServiceData = {ATTR_ENTITY_ID: entity_id}
+    # Do not send a zero transition (#378).
+    if supports_transition and transition > 0:
+        service_data[ATTR_TRANSITION] = transition
+    if brightness_pct is not None:
+        service_data[ATTR_BRIGHTNESS] = round(255 * brightness_pct / 100)
+    service_data.update(color_target)
+    return service_data
 
 
 class LightControlAttributes(IntFlag):
@@ -347,6 +369,8 @@ async def _create_service_call_data_iterator(
     hass: HomeAssistant,
     service_datas: list[ServiceData],
     filter_by_state: bool,
+    *,
+    on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
 
@@ -356,6 +380,7 @@ async def _create_service_call_data_iterator(
     The main advantage of this generator over a list is that it applies the filter
     at the time when the service data is read instead of up front. This gives greater
     flexibility because entity states can change while the items are iterated.
+    Report satisfied ON axes separately, even if no service call remains.
     """
     for service_data in service_datas:
         if filter_by_state and (entity_id := service_data.get(ATTR_ENTITY_ID)):
@@ -363,10 +388,20 @@ async def _create_service_call_data_iterator(
 
             # Filter data to remove attributes that equal the current state
             if current_entity_state is not None:
-                service_data = _remove_redundant_attributes(  # noqa: PLW2901
+                filtered = _remove_redundant_attributes(
                     service_data,
-                    state=current_entity_state,
+                    current_entity_state,
                 )
+                if on_satisfied is not None and current_entity_state.state == STATE_ON:
+                    skipped = service_data.keys() - filtered.keys()
+                    satisfied = LightControlAttributes.NONE
+                    if ATTR_BRIGHTNESS in skipped:
+                        satisfied |= LightControlAttributes.BRIGHTNESS
+                    if skipped & COLOR_ATTRS:
+                        satisfied |= LightControlAttributes.COLOR
+                    if satisfied:
+                        on_satisfied(current_entity_state, satisfied)
+                service_data = filtered  # noqa: PLW2901
 
             # Emit service data if it still contains relevant attributes (else try next)
             if _has_relevant_service_data_attributes(service_data):
@@ -443,6 +478,8 @@ def prepare_adaptation_data(
     filter_by_state: bool,
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
+    *,
+    on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
     _LOGGER.debug(
@@ -483,6 +520,7 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
+        on_satisfied=on_satisfied,
     )
 
     attributes = _identify_light_control_attributes(service_data)

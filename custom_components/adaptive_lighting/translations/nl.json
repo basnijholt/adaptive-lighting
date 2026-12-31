@@ -28,48 +28,88 @@
         "description": "Alleen kleur: schakel Helderheid aanpassen uit op het apparaat van dit profiel. Alleen helderheid: schakel Kleur aanpassen uit. De grenzen hieronder bepalen alleen het bereik wanneer aanpassen is ingeschakeld. Configureer een Adaptive Lighting-component. De optienamen komen overeen met de YAML-instellingen. Als je deze configuratie in YAML hebt gedefinieerd, verschijnen hier geen opties. Bezoek [deze webapp]({webapp_url}) voor interactieve grafieken die het effect van de parameters laten zien. Zie de [officiële documentatie]({docs_url}) voor meer informatie.",
         "data": {
           "lights": "lights: Lijst met lampentiteiten die bediend worden (mag leeg zijn). 🌟",
-          "interval": "interval: Interval",
-          "transition": "transition: Overgang",
           "min_brightness": "min_brightness: Minimale helderheid in procenten. 💡",
           "max_brightness": "max_brightness: Maximale helderheid in procenten. 💡",
           "min_color_temp": "min_color_temp: Warmste kleurtemperatuur in kelvin. 🔥",
-          "max_color_temp": "max_color_temp: Koudste kleurtemperatuur in kelvin. ❄️",
-          "sleep_brightness": "sleep_brightness: Helderheid in slaapmodus",
-          "sleep_color_temp": "sleep_color_temp: Kleurtemperatuur in slaapmodus"
-        },
-        "data_description": {
-          "interval": "Hoe vaak de lampen worden aangepast, in seconden. 🔄",
-          "transition": "Duur van de overgang wanneer lampen veranderen, in seconden. 🕑",
-          "sleep_brightness": "Helderheidspercentage van de lampen in slaapmodus. 😴",
-          "sleep_color_temp": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op `color_temp` staat) in kelvin. 😴"
+          "max_color_temp": "max_color_temp: Koudste kleurtemperatuur in kelvin. ❄️"
         },
         "sections": {
-          "advanced": {
-            "name": "Geavanceerde instellingen",
-            "description": "Extra instellingen om Adaptive Lighting nauwkeurig af te stellen.",
+          "sleep": {
             "data": {
-              "initial_transition": "initial_transition: Eerste overgang",
-              "prefer_rgb_color": "prefer_rgb_color: Geef waar mogelijk de voorkeur aan aanpassing via RGB-kleur boven de kleurtemperatuur van de lamp. 🌈",
-              "use_xy_for_color_temp": "use_xy_for_color_temp: Stuur CIE-`xy_color` op de Planckiaanse kromme in plaats van `rgb_color` om de kleurtemperatuur aan te passen bij lampen die `xy` maar geen `color_temp` ondersteunen. Wordt genegeerd wanneer `prefer_rgb_color` is ingeschakeld of wanneer de RGB-slaapkleur wordt gebruikt.",
-              "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp: RGB of kleurtemperatuur in slaapmodus",
-              "sleep_rgb_color": "sleep_rgb_color: RGB-kleur in slaapmodus",
-              "sleep_transition": "sleep_transition: Overgang naar slaapmodus",
+              "sleep_brightness": "sleep_brightness: Helderheid in slaapmodus",
+              "sleep_color_temp": "sleep_color_temp: Kleurtemperatuur in slaapmodus",
               "transition_until_sleep": "transition_until_sleep: Laat de nachtkleur rond middernacht (zonnetijd) geleidelijk overgaan naar de ingestelde slaapkleur. Aangepaste kleurverlopen gaan alleen geleidelijk over als het donkere verloop aan beide kanten van middernacht (zonnetijd) ruimte laat. Verandert de ongeschaalde helderheidscurve niet. Dwingt de intensiteitsondergrens `sleep` af. 🌙",
               "intensity_floor": "intensity_floor: Intensiteitsondergrens",
+              "sleep_transition": "sleep_transition: Overgang naar slaapmodus",
+              "sleep_rgb_or_color_temp": "sleep_rgb_or_color_temp: RGB of kleurtemperatuur in slaapmodus",
+              "sleep_rgb_color": "sleep_rgb_color: RGB-kleur in slaapmodus"
+            },
+            "data_description": {
+              "sleep_brightness": "Helderheidspercentage van de lampen in slaapmodus. 😴",
+              "sleep_color_temp": "Kleurtemperatuur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op `color_temp` staat) in kelvin. 😴",
+              "intensity_floor": "Wat 0% op de intensiteitsregelaar betekent. `sleep` gaat geleidelijk naar `sleep_brightness` en de ingestelde slaapkleur; `minimum` naar `min_brightness`/`min_color_temp`. `transition_until_sleep` dwingt het slaap-eindpunt af. Een lagere intensiteit dimt alleen wanneer het eindpunt onder de huidige adaptieve waarde ligt. 🎚️",
+              "sleep_transition": "Duur van de overgang wanneer de \"slaapmodus\" wordt omgezet, in seconden. 😴",
+              "sleep_rgb_or_color_temp": "Gebruik `\"rgb_color\"` of `\"color_temp\"` in slaapmodus. 🌙",
+              "sleep_rgb_color": "RGB-kleur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op \"rgb_color\" staat). 🌈"
+            }
+          },
+          "sunrise": {
+            "data": {
               "sunrise_time": "sunrise_time: Tijd zonsopkomst",
               "min_sunrise_time": "min_sunrise_time: Vroegste zonsopkomst",
               "max_sunrise_time": "max_sunrise_time: Laatste zonsopkomst",
-              "sunrise_offset": "sunrise_offset: Verschuiving zonsopkomst",
+              "sunrise_offset": "sunrise_offset: Verschuiving zonsopkomst"
+            },
+            "data_description": {
+              "sunrise_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsopkomst. 🌅",
+              "min_sunrise_time": "Stel de vroegste virtuele zonsopkomst in (UU:MM:SS), zodat latere zonsopkomsten mogelijk zijn. 🌅",
+              "max_sunrise_time": "Stel de laatste virtuele zonsopkomst in (UU:MM:SS), zodat eerdere zonsopkomsten mogelijk zijn. 🌅",
+              "sunrise_offset": "Verschuif de zonsopkomst met een positieve of negatieve verschuiving in seconden. ⏰"
+            }
+          },
+          "sunset": {
+            "data": {
               "sunset_time": "sunset_time: Tijd zonsondergang",
               "min_sunset_time": "min_sunset_time: Vroegste zonsondergang",
               "max_sunset_time": "max_sunset_time: Laatste zonsondergang",
-              "sunset_offset": "sunset_offset: Verschuiving zonsondergang",
+              "sunset_offset": "sunset_offset: Verschuiving zonsondergang"
+            },
+            "data_description": {
+              "sunset_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsondergang. 🌇",
+              "min_sunset_time": "Stel de vroegste virtuele zonsondergang in (UU:MM:SS), zodat latere zonsondergangen mogelijk zijn. 🌇",
+              "max_sunset_time": "Stel de laatste virtuele zonsondergang in (UU:MM:SS), zodat eerdere zonsondergangen mogelijk zijn. 🌇",
+              "sunset_offset": "Verschuif de zonsondergang met een positieve of negatieve verschuiving in seconden. ⏰"
+            }
+          },
+          "transition": {
+            "data": {
+              "initial_transition": "initial_transition: Eerste overgang",
+              "transition": "transition: Overgang",
               "brightness_mode": "brightness_mode: Helderheidsmodus",
               "brightness_mode_time_dark": "brightness_mode_time_dark: Helderheidsverloop rond het donker",
               "brightness_mode_time_light": "brightness_mode_time_light: Helderheidsverloop rond het licht",
               "color_temp_mode": "color_temp_mode: Kleurtemperatuurmodus",
               "color_temp_mode_time_dark": "color_temp_mode_time_dark: Kleurtemperatuurverloop rond het donker",
-              "color_temp_mode_time_light": "color_temp_mode_time_light: Kleurtemperatuurverloop rond het licht",
+              "color_temp_mode_time_light": "color_temp_mode_time_light: Kleurtemperatuurverloop rond het licht"
+            },
+            "data_description": {
+              "initial_transition": "Duur van de eerste overgang wanneer lampen van `off` naar `on` gaan, in seconden. ⏲️",
+              "transition": "Duur van de overgang wanneer lampen veranderen, in seconden. 🕑",
+              "brightness_mode": "Te gebruiken helderheidsmodus. Mogelijke waarden zijn `default`, `linear` en `tanh` (gebruikt `brightness_mode_time_dark` en `brightness_mode_time_light`). 📈",
+              "brightness_mode_time_dark": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid vóór zonsopkomst/na zonsondergang omhoog/omlaag loopt. 📈📉",
+              "brightness_mode_time_light": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid na zonsopkomst/vóór zonsondergang omhoog/omlaag loopt. 📈📉",
+              "color_temp_mode": "Te gebruiken kleurtemperatuurmodus. `default` volgt de stand van de zon (alleen op het zonnemiddaguur het koudst); `linear` en `tanh` lopen rond zonsopkomst/zonsondergang tussen `min_color_temp` en `max_color_temp` en benaderen `max_color_temp` tussen die overgangen in (gebruikt `color_temp_mode_time_dark` en `color_temp_mode_time_light`). 🌡️",
+              "color_temp_mode_time_dark": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur vóór zonsopkomst/na zonsondergang verloopt. 🌡️",
+              "color_temp_mode_time_light": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur na zonsopkomst/vóór zonsondergang verloopt. 🌡️"
+            }
+          },
+          "misc": {
+            "name": "Geavanceerde instellingen",
+            "description": "Extra instellingen om Adaptive Lighting nauwkeurig af te stellen.",
+            "data": {
+              "prefer_rgb_color": "prefer_rgb_color: Geef waar mogelijk de voorkeur aan aanpassing via RGB-kleur boven de kleurtemperatuur van de lamp. 🌈",
+              "use_xy_for_color_temp": "use_xy_for_color_temp: Stuur CIE-`xy_color` op de Planckiaanse kromme in plaats van `rgb_color` om de kleurtemperatuur aan te passen bij lampen die `xy` maar geen `color_temp` ondersteunen. Wordt genegeerd wanneer `prefer_rgb_color` is ingeschakeld of wanneer de RGB-slaapkleur wordt gebruikt.",
+              "interval": "interval: Interval",
               "take_over_control": "take_over_control: Pauzeer het aanpassen van afzonderlijke lampen en geef de (handmatige) bediening over aan andere bronnen die `light.turn_on` aanroepen voor lampen die aan zijn. 🔒",
               "take_over_control_mode": "take_over_control_mode: Modus voor overnemen bediening",
               "detect_non_ha_changes": "detect_non_ha_changes: Past lampen aan die van `off` naar `on` gaan zonder bijbehorende inschakeling vanuit Home Assistant (`light.turn_on` of `light.toggle` vanuit `off`), tenzij `manual_control_on_external_turn_on` is ingeschakeld. Dit kan gebeuren met een fysieke schakelaar, een app van de fabrikant, Siri of Google Assistant. Het opnieuw verbinden vanuit `unavailable` wordt apart afgehandeld. Pauzeert het aanpassen en markeert handmatige bediening wanneer externe wijzigingen aan een lamp die al aan is worden gedetecteerd. Vereist dat `take_over_control` is ingeschakeld. 🕵️ Let op: ⚠️ Sommige lampen geven onterecht de status 'aan' door, waardoor lampen onverwacht kunnen inschakelen. Houd er rekening mee dat dit elke `interval` `homeassistant.update_entity` aanroept! Schakel deze functie uit als je zulke problemen ondervindt.",
@@ -89,25 +129,7 @@
               "expand_light_groups": "expand_light_groups: Splits lampgroepen op in hun leden (`true`, standaard). Stel in op `false` om commando's naar de groep te sturen en handmatige bediening voor de groep bij te houden. Leden die in acties expliciet als doel zijn opgegeven, blijven afzonderlijke doelen."
             },
             "data_description": {
-              "initial_transition": "Duur van de eerste overgang wanneer lampen van `off` naar `on` gaan, in seconden. ⏲️",
-              "sleep_rgb_or_color_temp": "Gebruik `\"rgb_color\"` of `\"color_temp\"` in slaapmodus. 🌙",
-              "sleep_rgb_color": "RGB-kleur in slaapmodus (gebruikt wanneer `sleep_rgb_or_color_temp` op \"rgb_color\" staat). 🌈",
-              "sleep_transition": "Duur van de overgang wanneer de \"slaapmodus\" wordt omgezet, in seconden. 😴",
-              "intensity_floor": "Wat 0% op de intensiteitsregelaar betekent. `sleep` gaat geleidelijk naar `sleep_brightness` en de ingestelde slaapkleur; `minimum` naar `min_brightness`/`min_color_temp`. `transition_until_sleep` dwingt het slaap-eindpunt af. Een lagere intensiteit dimt alleen wanneer het eindpunt onder de huidige adaptieve waarde ligt. 🎚️",
-              "sunrise_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsopkomst. 🌅",
-              "min_sunrise_time": "Stel de vroegste virtuele zonsopkomst in (UU:MM:SS), zodat latere zonsopkomsten mogelijk zijn. 🌅",
-              "max_sunrise_time": "Stel de laatste virtuele zonsopkomst in (UU:MM:SS), zodat eerdere zonsopkomsten mogelijk zijn. 🌅",
-              "sunrise_offset": "Verschuif de zonsopkomst met een positieve of negatieve verschuiving in seconden. ⏰",
-              "sunset_time": "Stel een vaste tijd (UU:MM:SS) in voor zonsondergang. 🌇",
-              "min_sunset_time": "Stel de vroegste virtuele zonsondergang in (UU:MM:SS), zodat latere zonsondergangen mogelijk zijn. 🌇",
-              "max_sunset_time": "Stel de laatste virtuele zonsondergang in (UU:MM:SS), zodat eerdere zonsondergangen mogelijk zijn. 🌇",
-              "sunset_offset": "Verschuif de zonsondergang met een positieve of negatieve verschuiving in seconden. ⏰",
-              "brightness_mode": "Te gebruiken helderheidsmodus. Mogelijke waarden zijn `default`, `linear` en `tanh` (gebruikt `brightness_mode_time_dark` en `brightness_mode_time_light`). 📈",
-              "brightness_mode_time_dark": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid vóór zonsopkomst/na zonsondergang omhoog/omlaag loopt. 📈📉",
-              "brightness_mode_time_light": "(Genegeerd als `brightness_mode='default'`) De duur in seconden waarin de helderheid na zonsopkomst/vóór zonsondergang omhoog/omlaag loopt. 📈📉",
-              "color_temp_mode": "Te gebruiken kleurtemperatuurmodus. `default` volgt de stand van de zon (alleen op het zonnemiddaguur het koudst); `linear` en `tanh` lopen rond zonsopkomst/zonsondergang tussen `min_color_temp` en `max_color_temp` en benaderen `max_color_temp` tussen die overgangen in (gebruikt `color_temp_mode_time_dark` en `color_temp_mode_time_light`). 🌡️",
-              "color_temp_mode_time_dark": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur vóór zonsopkomst/na zonsondergang verloopt. 🌡️",
-              "color_temp_mode_time_light": "(Genegeerd als `color_temp_mode='default'`) De duur in seconden waarin de kleurtemperatuur na zonsopkomst/vóór zonsondergang verloopt. 🌡️",
+              "interval": "Hoe vaak de lampen worden aangepast, in seconden. 🔄",
               "take_over_control_mode": "De pauzeermodus voor het aanpassen wanneer andere bronnen de helderheid en/of kleur van lampen wijzigen. `pause_all` pauzeert altijd het aanpassen van zowel helderheid als kleur. `pause_changed` pauzeert alleen het aanpassen van de gewijzigde attributen en blijft de ongewijzigde attributen aanpassen, bijvoorbeeld de kleur blijft aangepast worden wanneer alleen de helderheid is gewijzigd.",
               "autoreset_control_seconds": "Reset de handmatige bediening automatisch na een aantal seconden. Stel in op 0 om dit uit te schakelen. ⏲️",
               "send_split_delay": "Vertraging (ms) tussen `separate_turn_on_commands` voor lampen die helderheid en kleur niet tegelijk kunnen instellen. ⏲️",
