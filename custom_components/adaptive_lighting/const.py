@@ -18,6 +18,28 @@ ICON_INTENSITY = "mdi:brightness-percent"
 
 DOMAIN = "adaptive_lighting"
 
+# Use stable light keys because the new enums are unavailable in HA 2026.1.
+ATTR_BRIGHTNESS = "brightness"
+ATTR_BRIGHTNESS_PCT = "brightness_pct"
+ATTR_BRIGHTNESS_STEP = "brightness_step"
+ATTR_BRIGHTNESS_STEP_PCT = "brightness_step_pct"
+ATTR_COLOR_MODE = "color_mode"
+ATTR_COLOR_NAME = "color_name"
+ATTR_COLOR_TEMP_KELVIN = "color_temp_kelvin"
+ATTR_EFFECT = "effect"
+ATTR_FLASH = "flash"
+ATTR_HS_COLOR = "hs_color"
+ATTR_MAX_COLOR_TEMP_KELVIN = "max_color_temp_kelvin"
+ATTR_MIN_COLOR_TEMP_KELVIN = "min_color_temp_kelvin"
+ATTR_PROFILE = "profile"
+ATTR_RGB_COLOR = "rgb_color"
+ATTR_RGBW_COLOR = "rgbw_color"
+ATTR_RGBWW_COLOR = "rgbww_color"
+ATTR_SUPPORTED_COLOR_MODES = "supported_color_modes"
+ATTR_TRANSITION = "transition"
+ATTR_WHITE = "white"
+ATTR_XY_COLOR = "xy_color"
+
 
 class TakeOverControlMode(Enum):
     """Modes for pausing adaptation when control of a light is taken over externally."""
