@@ -6394,6 +6394,63 @@ async def test_interval_adaptation_skips_light_still_turning_off(
     assert bool(_calls_for(calls, ENTITY_LIGHT_1)) is detect_non_ha_changes
 
 
+@pytest.mark.parametrize("detect_non_ha_changes", [False, True])
+async def test_interval_adaptation_skips_false_on_after_turn_off_fade(
+    hass,
+    freezer,
+    detect_non_ha_changes,
+):
+    """An interval update must not turn on a light that falsely reports 'on' again.
+
+    Some bridges report a light as 'off' when the fade starts, then as 'on' from a
+    status update during the fade, and correct it only minutes later.
+    """
+    switch, (light, *_) = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_DETECT_NON_HA_CHANGES: detect_non_ha_changes,
+            CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON: True,
+        },
+    )
+    freezer.tick(1)
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1, ATTR_TRANSITION: 3},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_OFF
+
+    freezer.tick(2)  # During the fade, so the state keeps the 'light.turn_off' context.
+    if hasattr(light, "_state"):
+        light._state = True
+    light._attr_is_on = True
+    light.async_write_ha_state()
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
+
+    calls = _track_adaptive_light_calls(hass)
+    freezer.tick(68)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert not _calls_for(calls, ENTITY_LIGHT_1)
+
+    # A real turn-on ends the protection, also while the light still reports 'on'.
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_LIGHT_1},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    calls.clear()
+    freezer.tick(90)
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+
+
 async def test_interval_adaptation_skips_turn_off_during_refresh(hass, freezer):
     """An off command during polling must stop the interval from turning it back on."""
     switch, (light, *_) = await setup_lights_and_switch(
