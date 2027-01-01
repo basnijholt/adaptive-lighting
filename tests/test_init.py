@@ -1,6 +1,7 @@
 """Tests for Adaptive Lighting integration."""
 
 import asyncio
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -11,7 +12,9 @@ from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
     CONF_INTERVAL,
     CONF_LIGHTS,
+    CONF_MAX_BRIGHTNESS,
     CONF_TURN_ON_LIGHTS,
+    CONF_USE_DEFAULTS,
     DEFAULT_INTERVAL,
     DEFAULT_NAME,
     SERVICE_APPLY,
@@ -423,3 +426,42 @@ async def test_change_switch_settings_rejects_turn_on_lights(hass):
             {ATTR_ENTITY_ID: switch.entity_id, CONF_TURN_ON_LIGHTS: True},
             blocking=True,
         )
+
+
+@pytest.mark.parametrize("bad_value", ["Current", "default", "reset", ""])
+async def test_change_switch_settings_rejects_unknown_use_defaults(hass, bad_value):
+    """A typo in use_defaults must fail instead of resetting to factory defaults."""
+    domain = adaptive_lighting.DOMAIN
+    entry = MockConfigEntry(domain=domain, data={CONF_NAME: DEFAULT_NAME})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    switch = hass.data[domain][entry.entry_id][SWITCH_DOMAIN]
+
+    # Move one setting away from its factory default so a silent reset is visible.
+    await hass.services.async_call(
+        domain,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {ATTR_ENTITY_ID: switch.entity_id, CONF_MAX_BRIGHTNESS: 50},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.max_brightness == 50
+    settings_before = deepcopy(switch._current_settings)
+
+    with pytest.raises(INVALID_ERRORS, match=CONF_USE_DEFAULTS):
+        await hass.services.async_call(
+            domain,
+            SERVICE_CHANGE_SWITCH_SETTINGS,
+            {
+                ATTR_ENTITY_ID: switch.entity_id,
+                CONF_USE_DEFAULTS: bad_value,
+                CONF_MAX_BRIGHTNESS: 80,
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    # Nothing was applied: neither the new value nor a reset to factory defaults.
+    assert switch._current_settings == settings_before
+    assert switch._sun_light_settings.max_brightness == 50

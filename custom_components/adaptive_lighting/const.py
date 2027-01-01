@@ -408,6 +408,7 @@ CONF_TURN_ON_LIGHTS = "turn_on_lights"
 DOCS[CONF_TURN_ON_LIGHTS] = "Whether to turn on lights that are currently off. 🔆"
 SERVICE_CHANGE_SWITCH_SETTINGS = "change_switch_settings"
 CONF_USE_DEFAULTS = "use_defaults"
+USE_DEFAULTS_OPTIONS = ("current", "factory", "configuration")
 DOCS[CONF_USE_DEFAULTS] = (
     "Sets the default values not specified in this service call. Options: "
     '"current" (default, retains current values), "factory" (resets to '
@@ -750,7 +751,9 @@ def apply_service_schema() -> vol.Schema:
 def change_switch_settings_schema() -> dict[vol.Marker, Any]:
     """Return the schema for the change_switch_settings service."""
     args: dict[vol.Marker, Any] = {
-        vol.Optional(CONF_USE_DEFAULTS, default="current"): cv.string,
+        vol.Optional(CONF_USE_DEFAULTS, default="current"): vol.In(
+            USE_DEFAULTS_OPTIONS,
+        ),
     }
     args.update(
         (vol.Optional(key), validator)
