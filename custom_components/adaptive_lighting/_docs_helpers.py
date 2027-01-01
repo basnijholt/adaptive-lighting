@@ -9,9 +9,12 @@ from .const import (
     DOCS,
     DOCS_APPLY,
     DOCS_MANUAL_CONTROL,
+    PROFILE_SLIDERS,
     SET_MANUAL_CONTROL_SCHEMA,
+    VALID_WEATHER_ENTITY,
     VALIDATION_TUPLES,
     apply_service_schema,
+    validate_facade_spec,
 )
 
 
@@ -41,6 +44,10 @@ def _format_voluptuous_instance(instance: vol.All) -> str:
 
 def _type_to_str(type_: Any) -> str:  # noqa: PLR0911
     """Convert a (voluptuous) type to a string."""
+    if type_ is VALID_WEATHER_ENTITY:
+        return "weather `entity_id`"
+    if type_ is validate_facade_spec:
+        return "`str`"
     if type_ == cv.entity_ids:
         return "list of `entity_id`s"
     if type_ in (bool, int, float, str):
@@ -65,11 +72,17 @@ def generate_config_markdown_table() -> str:
     rows: list[dict[str, str]] = []
     for k, default, type_ in VALIDATION_TUPLES:
         description = DOCS[k]
+        if k in PROFILE_SLIDERS:
+            low, high, step = PROFILE_SLIDERS[k]
+            kind = "int" if step == 1 else "float"
+            display_type = f"`{kind}` {low}-{high}"
+        else:
+            display_type = _type_to_str(type_)
         row = {
             "Variable name": f"`{k}`",
             "Description": description,
             "Default": f"`{default}`",
-            "Type": _type_to_str(type_),
+            "Type": display_type,
         }
         rows.append(row)
 

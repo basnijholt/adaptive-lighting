@@ -56,6 +56,9 @@ async def test_get_configuration_saved_values_round_trip(hass, source):
     data = {
         "name": "test",
         "min_brightness": 12,
+        "daylight_calibration": -0.08,
+        "daylight_window_north": 0,
+        "ambient_cloud_weight": 0,
         "sunset_offset": 62.5,
         "sunset_time": "19:30:00",
         "brightness_mode_time_light": 1800,
@@ -96,6 +99,10 @@ async def test_get_configuration_saved_values_round_trip(hass, source):
     assert settings.keys() == adjustable
     assert settings["min_brightness"] == (12 if source == SOURCE_IMPORT else 24)
     assert settings["max_brightness"] == 100
+    assert settings["daylight_calibration"] == -0.08
+    assert settings["daylight_window_north"] == 0
+    assert settings["ambient_cloud_weight"] == 0
+    assert settings["ambient_base_color_temp"] is None
     assert settings["sunrise_time"] is None
     assert settings["sunset_offset"] == 62.5
     settings["sleep_rgb_color"][0] = 99
@@ -105,10 +112,16 @@ async def test_get_configuration_saved_values_round_trip(hass, source):
     await _change(
         hass,
         entity_id,
+        daylight_calibration=0.03,
+        daylight_window_north=0.5,
+        ambient_cloud_weight=0.5,
         brightness_mode_time_light=600,
         sleep_rgb_color=[10, 20, 30],
     )
     fields = (
+        "daylight_calibration",
+        "daylight_window_north",
+        "ambient_cloud_weight",
         "brightness_mode_time_light",
         "sleep_rgb_color",
         "sunset_time",
@@ -122,11 +135,16 @@ async def test_get_configuration_saved_values_round_trip(hass, source):
         **{key: settings[key] for key in fields},
     )
     attrs = hass.states.get(entity_id).attributes["configuration"]
+    assert attrs["daylight_calibration"] == -0.08
+    assert attrs["daylight_window_north"] == 0
+    assert attrs["ambient_cloud_weight"] == 0
     assert attrs["brightness_mode_time_light"] == 1800
     assert attrs["sleep_rgb_color"] == [3, 5, 7]
     assert attrs["sunset_time"] == time(19, 30)
     assert attrs["initial_transition"] == 1.25
     assert attrs["prefer_rgb_color"] is True
+    with pytest.raises(INVALID_ERRORS, match="daylight_window_north"):
+        await _change(hass, entity_id, daylight_window_north=15)
     with pytest.raises(INVALID_ERRORS, match="sunset_offset"):
         await _change(hass, entity_id, sunset_offset=settings["sunset_offset"])
 
