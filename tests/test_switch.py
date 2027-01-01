@@ -10496,6 +10496,62 @@ async def test_unloaded_polling_profile_preserves_other_split_adaptation(
     assert ATTR_COLOR_TEMP_KELVIN in calls[-1]
 
 
+async def test_interval_cancel_cancels_split_tasks_already_sleeping(hass, monkeypatch):
+    """Cancelling an interval pass also cancels the child split tasks it already spawned."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 1234,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    switch._remove_interval_listener()
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    poll_entered, poll_release = asyncio.Event(), asyncio.Event()
+    split_entered, split_cancelled = asyncio.Event(), asyncio.Event()
+    original_update = switch.manager.update_manually_controlled_from_untracked_change
+    original_sleep = asyncio.sleep
+
+    async def delayed_update(profile, light, *args, **kwargs):
+        if light == ENTITY_LIGHT_2:
+            poll_entered.set()
+            await poll_release.wait()
+        await original_update(profile, light, *args, **kwargs)
+
+    async def controlled_sleep(delay, *args, **kwargs):
+        if delay == 1.234:
+            split_entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                split_cancelled.set()
+                raise
+        else:
+            await original_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(
+        switch.manager,
+        "update_manually_controlled_from_untracked_change",
+        delayed_update,
+    )
+    monkeypatch.setattr(asyncio, "sleep", controlled_sleep)
+    tick = asyncio.create_task(switch._async_update_at_interval_action())
+    await asyncio.wait_for(split_entered.wait(), 2)
+    await asyncio.wait_for(poll_entered.wait(), 2)
+    assert len(calls) == 1
+
+    switch.manager._stop_pending_updates()
+    (result,) = await asyncio.gather(tick, return_exceptions=True)
+    assert isinstance(result, asyncio.CancelledError)
+    assert split_cancelled.is_set()
+    assert len(calls) == 1
+    poll_release.set()
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("brightness_mode", ["linear", "tanh"])
 @pytest.mark.parametrize(("dark", "light"), [(0, 0), (-60, 60), (-61, 60)])
 async def test_nonpositive_brightness_ramp_switches_instantly(

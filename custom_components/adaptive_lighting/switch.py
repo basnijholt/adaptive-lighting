@@ -1086,6 +1086,8 @@ class _IntervalUpdate:
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     gap: float = 0
     next_send: float = 0
+    # Child adaptation tasks spawned by this pass, cancelled when the pass exits.
+    tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 class AdaptiveSwitch(SwitchEntity, RestoreEntity):
@@ -1616,7 +1618,14 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 transition=self._transition,
             )
         finally:
+            update = self._interval_update
             self._interval_update = None
+            if update is not None:
+                pending = [child for child in update.tasks if not child.done()]
+                for child in pending:
+                    child.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
 
     async def prepare_adaptation_data(
         self,
@@ -2235,7 +2244,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 # Keep reconnect work (including split delays) in its background task.
                 await coro
             else:
-                tasks.append(self.hass.async_create_task(coro))
+                child = self.hass.async_create_task(coro)
+                tasks.append(child)
+                if batch is not None:
+                    batch.tasks.add(child)
+                    child.add_done_callback(batch.tasks.discard)
         if tasks:
             await asyncio.gather(*tasks)
 
