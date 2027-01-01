@@ -33,6 +33,16 @@ from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPT_BRIGHTNESS,
     ATTR_ADAPT_COLOR,
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    ATTR_BRIGHTNESS,
+    ATTR_BRIGHTNESS_PCT,
+    ATTR_COLOR_MODE,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_HS_COLOR,
+    ATTR_RGB_COLOR,
+    ATTR_RGBW_COLOR,
+    ATTR_SUPPORTED_COLOR_MODES,
+    ATTR_TRANSITION,
+    ATTR_XY_COLOR,
     CONF_ADAPT_DELAY,
     CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
     CONF_ADAPT_UNTIL_SLEEP,
@@ -109,25 +119,14 @@ from homeassistant.components.adaptive_lighting.switch import (
     short_hash,
     validate,
 )
+from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
-    SERVICE_TURN_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
     preprocess_turn_on_alternatives,
 )
-from homeassistant.components.light import DATA_COMPONENT as LIGHT_COMPONENT
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.template import light as template_light
@@ -147,6 +146,7 @@ from homeassistant.const import (
     EVENT_CALL_SERVICE,
     EVENT_STATE_CHANGED,
     SERVICE_TOGGLE,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,

@@ -12,6 +12,10 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
 )
 from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
+    ATTR_TRANSITION,
     CONF_AUTORESET_CONTROL,
     CONF_INTERCEPT,
     CONF_MANUAL_CONTROL,
@@ -20,13 +24,6 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.components.adaptive_lighting.diagnostics import (
     async_get_config_entry_diagnostics,
-)
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_TRANSITION,
-    SERVICE_TURN_ON,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -38,6 +35,7 @@ from homeassistant.const import (
     CONF_NAME,
     EVENT_CALL_SERVICE,
     EVENT_STATE_CHANGED,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_UNAVAILABLE,
 )

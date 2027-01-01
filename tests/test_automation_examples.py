@@ -17,6 +17,9 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     LightControlAttributes,
 )
 from homeassistant.components.adaptive_lighting.const import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
     CONF_AUTORESET_CONTROL,
     CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_MODE_TIME_DARK,
@@ -40,11 +43,6 @@ from homeassistant.components.adaptive_lighting.const import (
     SERVICE_CHANGE_SWITCH_SETTINGS,
 )
 from homeassistant.components.blueprint.models import Blueprint
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-)
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
 )
