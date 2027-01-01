@@ -1662,6 +1662,7 @@ async def test_interval_adaptation_preserves_manual_control_timeout(
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_AUTORESET_CONTROL: 7200,
             CONF_TAKE_OVER_CONTROL_MODE: mode,
             CONF_DETECT_NON_HA_CHANGES: False,
@@ -1732,6 +1733,7 @@ async def test_tracked_change_seeds_non_ha_baseline(
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_AUTORESET_CONTROL: 7200,
             CONF_TAKE_OVER_CONTROL_MODE: mode,
             CONF_DETECT_NON_HA_CHANGES: True,
@@ -1826,6 +1828,7 @@ async def test_unchanged_non_ha_change_preserves_manual_control_timeout(
     switch, lights = await setup_lights_and_switch(
         hass,
         {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_AUTORESET_CONTROL: 7200,
             CONF_TAKE_OVER_CONTROL_MODE: mode,
             CONF_DETECT_NON_HA_CHANGES: True,
@@ -1987,6 +1990,7 @@ async def test_apply_updates_non_ha_change_baseline(
     switch, lights = await setup_lights_and_switch(
         hass,
         {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_AUTORESET_CONTROL: 7200,
             CONF_TAKE_OVER_CONTROL_MODE: mode,
             CONF_DETECT_NON_HA_CHANGES: True,
@@ -2521,6 +2525,7 @@ async def test_ignored_brightness_neither_pauses_nor_renews(hass, freezer, clean
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
         {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
             CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_ALL,
             CONF_AUTORESET_CONTROL: 3600,
             CONF_DETECT_NON_HA_CHANGES: False,
@@ -4200,6 +4205,304 @@ async def test_split_transition_keeps_interval_cadence(hass, cleanup, starting_c
             assert sent.await_count == 4
 
 
+@pytest.mark.parametrize("poll_seconds", [0, 0.45, 0.8])
+async def test_interval_pacing_one_pass(hass, freezer, poll_seconds):
+    """Observe first dispatch, pacing paid by polling, and tail progress across ticks."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {CONF_INTERVAL: 1, CONF_SKIP_REDUNDANT_COMMANDS: False},
+    )
+    switch._remove_interval_listener()
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    entered, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay, *args, **kwargs):
+        if 0 < delay <= 0.5:
+            assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+            freezer.tick(delay)
+        else:
+            await real_sleep(delay, *args, **kwargs)
+
+    async def refresh(_hass, light):
+        await hass.async_block_till_done()
+        freezer.tick(poll_seconds)
+        if poll_seconds == 0.8 and light == ENTITY_LIGHT_2 and not entered.is_set():
+            entered.set()
+            await release.wait()
+
+    with patch(UPDATE_ENTITY, new=refresh), patch.object(asyncio, "sleep", new=sleep):
+        for _ in range(3):
+            entered.clear()
+            release.clear()
+            calls.clear()
+            started = hass.loop.time()
+            tick = asyncio.create_task(switch._async_update_at_interval_action())
+            try:
+                if poll_seconds == 0.8:
+                    await asyncio.wait_for(entered.wait(), 1)
+                    await switch._async_update_at_interval_action()
+                    assert [call[ATTR_ENTITY_ID] for call in calls] == [ENTITY_LIGHT_1]
+            finally:
+                release.set()
+                await tick
+            assert [call[ATTR_ENTITY_ID] for call in calls] == [
+                ENTITY_LIGHT_1,
+                ENTITY_LIGHT_2,
+            ]
+            elapsed = max(2 * poll_seconds, 0.25)
+            assert hass.loop.time() - started == pytest.approx(elapsed)
+            freezer.tick(max(0, 1.5 - elapsed))
+
+
+@pytest.mark.parametrize("change", ["instant", "fade", "physical", "manual"])
+async def test_interval_pacing_yields_to_newer_control(hass, change):
+    """Control changes during the gap supersede the delayed periodic command."""
+    transition = 5 if change == "fade" else 0
+    target = ENTITY_LIGHT_3 if transition else ENTITY_LIGHT_2
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {CONF_SKIP_REDUNDANT_COMMANDS: False},
+        all_lights=True,
+    )
+    _, other = await setup_switch(
+        hass,
+        {
+            CONF_NAME: "other",
+            CONF_LIGHTS: [target],
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 30,
+            CONF_MAX_BRIGHTNESS: 30,
+        },
+    )
+    await _call_light(hass, SERVICE_TURN_ON, ENTITY_LIGHT_3)
+    await hass.async_block_till_done()
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    apply_calls = _track_adaptive_light_calls(hass, which="service")
+    manual_events = []
+    manual = asyncio.Event()
+
+    @callback
+    def record_manual(event):
+        manual_events.append(event)
+        manual.set()
+
+    hass.bus.async_listen("adaptive_lighting.manual_control", record_manual)
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        if 0 < delay <= 0.5:
+            waiting.set()
+            await release.wait()
+        else:
+            await real_sleep(delay)
+
+    async def refresh(_hass, entity_id):
+        if transition and entity_id == target:
+            await release.wait()
+
+    # Keep the device's last report unchanged after the explicit command.
+    light = next(light for light in lights if light.entity_id == target)
+    with (
+        patch.object(light, "async_turn_on", new_callable=AsyncMock),
+        patch(UPDATE_ENTITY, new=refresh),
+        patch.object(asyncio, "sleep", new=sleep),
+    ):
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            if change in ("fade", "physical"):
+                set_light_brightness(light, 5)
+                light.async_write_ha_state()
+            if change == "manual":
+                await _call_light(hass, SERVICE_TURN_ON, target, brightness=20)
+                await asyncio.wait_for(manual.wait(), 1)
+            elif change != "physical":
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_APPLY,
+                    {
+                        ATTR_ENTITY_ID: other.entity_id,
+                        ATTR_TRANSITION: transition,
+                        "adapt_color": False,
+                    },
+                    blocking=True,
+                )
+                (applied,) = apply_calls
+                assert applied[ATTR_ENTITY_ID] == target
+                assert ATTR_BRIGHTNESS in applied
+                assert switch.manager.is_transition_timer_running(target) is bool(
+                    transition,
+                )
+        finally:
+            release.set()
+            await tick
+    await hass.async_block_till_done()
+    assert bool(manual_events) is (change == "manual")
+    assert bool(switch.manager.get_manual_control_attributes(target)) is (
+        change == "manual"
+    )
+    assert _calls_for(calls, ENTITY_LIGHT_1)
+    assert not _calls_for(calls, target)
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("mode", list(TakeOverControlMode))
+async def test_interval_pacing_preserves_physical_color(hass, mode, split):
+    """A physical color change pauses the right axes in combined and split calls."""
+    switch, lights = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_SEPARATE_TURN_ON_COMMANDS: split,
+            CONF_SEND_SPLIT_DELAY: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            CONF_TAKE_OVER_CONTROL_MODE: mode,
+        },
+    )
+    light = next(light for light in lights if light.entity_id == ENTITY_LIGHT_2)
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        if 0 < delay <= 0.5:
+            waiting.set()
+            await release.wait()
+        else:
+            await real_sleep(delay)
+
+    with patch.object(asyncio, "sleep", new=sleep):
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            old_color = light.color_temp_kelvin
+            assert old_color is not None
+            new_color = old_color - 500 if old_color >= 2500 else old_color + 500
+            light._attr_color_temp_kelvin = new_color
+            if hasattr(light, "_temperature"):
+                light._temperature = color_temperature_kelvin_to_mired(new_color)
+            light.async_write_ha_state()
+        finally:
+            release.set()
+            await tick
+
+    assert len(_calls_for(calls, ENTITY_LIGHT_1)) == (2 if split else 1)
+    target_calls = _calls_for(calls, light.entity_id)
+    assert not any(ATTR_COLOR_TEMP_KELVIN in call for call in target_calls)
+    if mode == TakeOverControlMode.PAUSE_CHANGED:
+        (brightness,) = target_calls
+        assert ATTR_BRIGHTNESS in brightness
+    else:
+        assert not target_calls
+    assert not switch.manager.get_manual_control_attributes(light.entity_id)
+
+
+async def test_interval_pacing_keeps_disjoint_axes_with_sibling_work(hass):
+    """A still-running color adaptation cannot starve or cancel brightness."""
+    settings = {
+        CONF_MIN_BRIGHTNESS: 50,
+        CONF_MAX_BRIGHTNESS: 50,
+        CONF_INITIAL_TRANSITION: 0,
+        CONF_TRANSITION: 0,
+        CONF_SKIP_REDUNDANT_COMMANDS: False,
+    }
+    switch, _ = await setup_lights_and_switch(hass, settings)
+    _, color = await setup_switch(
+        hass,
+        {**settings, CONF_NAME: "color", CONF_LIGHTS: [ENTITY_LIGHT_2]},
+    )
+    await switch.adapt_color_switch.async_turn_off()
+    await color.adapt_brightness_switch.async_turn_off()
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    sent, release = asyncio.Event(), asyncio.Event()
+    run_color = color._execute_adaptation_calls
+    sibling = None
+
+    async def hold_color(data):
+        await run_color(data)
+        sent.set()
+        await release.wait()
+
+    async def refresh(_hass, light):
+        nonlocal sibling
+        if light == ENTITY_LIGHT_2:
+            sibling = asyncio.create_task(color._async_update_at_interval_action())
+            await asyncio.wait_for(sent.wait(), 1)
+
+    with (
+        patch(UPDATE_ENTITY, new=refresh),
+        patch.object(color, "_execute_adaptation_calls", hold_color),
+    ):
+        try:
+            await switch._async_update_at_interval_action()
+            color_call, brightness_call = _calls_for(calls, ENTITY_LIGHT_2)
+            assert ATTR_COLOR_TEMP_KELVIN in color_call
+            assert ATTR_BRIGHTNESS not in color_call
+            assert ATTR_BRIGHTNESS in brightness_call
+            assert ATTR_COLOR_TEMP_KELVIN not in brightness_call
+            assert sibling is not None
+            assert not sibling.done()
+        finally:
+            release.set()
+            if sibling is not None:
+                await sibling
+
+
+@pytest.mark.parametrize("change", ["retire-member", "manual-color"])
+async def test_interval_split_rechecks_target(hass, change):
+    """A split follow-up must still target a member and an allowed axis."""
+    await setup_lights(hass)
+    group = "light.interval_group"
+    hass.states.async_set(group, STATE_ON, {ATTR_ENTITY_ID: [ENTITY_LIGHT_1]})
+    settings = {CONF_INITIAL_TRANSITION: 0, CONF_TRANSITION: 0}
+    _, switch = await setup_switch(
+        hass,
+        {
+            **settings,
+            CONF_LIGHTS: [group],
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 125,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+            CONF_TAKE_OVER_CONTROL_MODE: TakeOverControlMode.PAUSE_CHANGED,
+        },
+    )
+    await setup_switch(
+        hass,
+        {**settings, CONF_NAME: "sibling", CONF_LIGHTS: [ENTITY_LIGHT_1]},
+    )
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    waiting, release = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay):
+        if delay == 0.125:
+            waiting.set()
+            await release.wait()
+        else:
+            await real_sleep(delay)
+
+    with patch.object(asyncio, "sleep", new=sleep):
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            if change == "retire-member":
+                hass.states.async_set(group, STATE_ON, {ATTR_ENTITY_ID: []})
+                assert ENTITY_LIGHT_1 in switch.manager.lights
+            else:
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_SET_MANUAL_CONTROL,
+                    {ATTR_ENTITY_ID: switch.entity_id, CONF_MANUAL_CONTROL: "color"},
+                    blocking=True,
+                )
+        finally:
+            release.set()
+            await tick
+    (brightness,) = calls
+    assert ATTR_BRIGHTNESS in brightness
+
+
 @pytest.mark.parametrize("state", [STATE_ON, STATE_OFF, None])
 async def test_restore_off_state(hass, state):
     """Test that the 'off' and 'on' states are propoperly restored."""
@@ -5761,7 +6064,7 @@ async def test_light_group(
         assert len(events) == 3
 
 
-def _track_adaptive_light_calls(hass, *, ours_only=True):
+def _track_adaptive_light_calls(hass, *, ours_only=True, which=None):
     """Capture commands emitted by Adaptive Lighting at the HA service boundary."""
     calls = []
 
@@ -5771,7 +6074,7 @@ def _track_adaptive_light_calls(hass, *, ours_only=True):
         if (
             event.data["domain"] == LIGHT_DOMAIN
             and event.data["service"] == SERVICE_TURN_ON
-            and (not ours_only or is_our_context(event.context))
+            and (not ours_only or is_our_context(event.context, which))
         ):
             calls.append(event.data["service_data"])
 
@@ -6374,7 +6677,10 @@ async def test_interval_adaptation_skips_light_still_turning_off(
     """An interval update must not turn on a light that is turning off (#1759)."""
     switch, lights = await setup_lights_and_switch(
         hass,
-        {CONF_DETECT_NON_HA_CHANGES: detect_non_ha_changes},
+        {
+            CONF_LIGHTS: [ENTITY_LIGHT_1],
+            CONF_DETECT_NON_HA_CHANGES: detect_non_ha_changes,
+        },
     )
     assert hass.states.get(ENTITY_LIGHT_1).state == STATE_ON
     freezer.tick(1)  # the 'on' state must be older than the 'light.turn_off'
@@ -6394,41 +6700,72 @@ async def test_interval_adaptation_skips_light_still_turning_off(
     assert bool(_calls_for(calls, ENTITY_LIGHT_1)) is detect_non_ha_changes
 
 
-async def test_interval_adaptation_skips_turn_off_during_refresh(hass, freezer):
-    """An off command during polling must stop the interval from turning it back on."""
+@pytest.mark.parametrize(
+    "change",
+    ["off", "late-off", "newer-on", "disable", "reload", "settings", "shutdown"],
+)
+async def test_interval_adaptation_rechecks_after_refresh(hass, freezer, change):
+    """A paused refresh cannot outlive new intent or its switch's lifecycle."""
     switch, (light, *_) = await setup_lights_and_switch(
         hass,
-        {
-            CONF_LIGHTS: [ENTITY_LIGHT_1],
-            CONF_DETECT_NON_HA_CHANGES: True,
-            CONF_SKIP_REDUNDANT_COMMANDS: False,
-        },
+        {CONF_LIGHTS: [ENTITY_LIGHT_1], CONF_SKIP_REDUNDANT_COMMANDS: False},
     )
-    calls = _track_adaptive_light_calls(hass)
+    calls = _track_adaptive_light_calls(hass, which="interval")
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def refresh(_hass, entity_id):
-        assert entity_id == light.entity_id
+    async def refresh(_hass, _light):
         entered.set()
         await release.wait()
 
-    freezer.tick(1)  # The stale 'on' report predates the off command.
+    stopping = None
     with patch(UPDATE_ENTITY, new=refresh):
-        interval = asyncio.create_task(switch._async_update_at_interval_action())
+        tick = asyncio.create_task(switch._async_update_at_interval_action())
         try:
-            await asyncio.wait_for(entered.wait(), 2)
-            await _turn_off_but_still_report_on(hass, light)
+            await asyncio.wait_for(entered.wait(), 1)
+            if change in ("off", "late-off", "newer-on"):
+                freezer.tick(1)
+                await _turn_off_but_still_report_on(hass, light)
+                if change == "newer-on":
+                    freezer.tick(1)
+                    await _call_light(hass, SERVICE_TURN_ON, ENTITY_LIGHT_1)
+                elif change == "late-off":
+                    freezer.tick(TURNING_OFF_DELAY + 1)
+            elif change == "disable":
+                await switch.async_turn_off()
+                await switch.async_turn_on(adapt_lights=False)
+            elif change == "reload":
+                await hass.config_entries.async_reload(switch._config_entry.entry_id)
+            elif change == "settings":
+                await _force_adapt(hass, switch, "change_switch_settings")
+            else:
+                stopping_started = asyncio.Event()
+
+                async def hold_shutdown():
+                    stopping_started.set()
+                    await release.wait()
+
+                hass.async_add_shutdown_job(core.HassJob(hold_shutdown))
+                stopping = asyncio.create_task(hass.async_stop())
+                await stopping_started.wait()
+                await asyncio.sleep(0)
+                assert not hass.is_stopping
+                assert tick.cancelled()
         finally:
             release.set()
-            await interval
-    await hass.async_block_till_done()
-    assert not calls
+            (result,) = await asyncio.gather(tick, return_exceptions=True)
+            if stopping is not None:
+                await stopping
 
-    # A missed off command should not block adaptation after the fade window.
-    freezer.tick(TURNING_OFF_DELAY + 1)
-    await switch._async_update_at_interval_action()
-    await hass.async_block_till_done()
-    assert _calls_for(calls, light.entity_id)
+    if change in ("off", "late-off", "newer-on"):
+        assert result is None
+        assert bool(calls) is (change == "newer-on")
+        freezer.tick(TURNING_OFF_DELAY + 1)
+        calls.clear()
+        await switch._async_update_at_interval_action()
+        assert _calls_for(calls, light.entity_id)
+    else:
+        assert isinstance(result, asyncio.CancelledError)
+        assert not calls
 
 
 async def test_profile_reload_keeps_an_exclusive_light_fading_off(hass, freezer):
@@ -8194,7 +8531,7 @@ async def test_detect_non_ha_changes_with_separate_turn_on_commands(
         },
     )
 
-    context = switch.create_context("interval")
+    context = switch.create_context("test")
 
     async def update(force: bool = False):
         await switch._update_attrs_and_maybe_adapt_lights(
@@ -10159,6 +10496,62 @@ async def test_unloaded_polling_profile_preserves_other_split_adaptation(
     assert ATTR_COLOR_TEMP_KELVIN in calls[-1]
 
 
+async def test_interval_cancel_cancels_split_tasks_already_sleeping(hass, monkeypatch):
+    """Cancelling an interval pass also cancels the child split tasks it already spawned."""
+    switch, _ = await setup_lights_and_switch(
+        hass,
+        {
+            CONF_SEPARATE_TURN_ON_COMMANDS: True,
+            CONF_SEND_SPLIT_DELAY: 1234,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_SKIP_REDUNDANT_COMMANDS: False,
+        },
+    )
+    switch._remove_interval_listener()
+    calls = _track_adaptive_light_calls(hass, which="interval")
+    poll_entered, poll_release = asyncio.Event(), asyncio.Event()
+    split_entered, split_cancelled = asyncio.Event(), asyncio.Event()
+    original_update = switch.manager.update_manually_controlled_from_untracked_change
+    original_sleep = asyncio.sleep
+
+    async def delayed_update(profile, light, *args, **kwargs):
+        if light == ENTITY_LIGHT_2:
+            poll_entered.set()
+            await poll_release.wait()
+        await original_update(profile, light, *args, **kwargs)
+
+    async def controlled_sleep(delay, *args, **kwargs):
+        if delay == 1.234:
+            split_entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                split_cancelled.set()
+                raise
+        else:
+            await original_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(
+        switch.manager,
+        "update_manually_controlled_from_untracked_change",
+        delayed_update,
+    )
+    monkeypatch.setattr(asyncio, "sleep", controlled_sleep)
+    tick = asyncio.create_task(switch._async_update_at_interval_action())
+    await asyncio.wait_for(split_entered.wait(), 2)
+    await asyncio.wait_for(poll_entered.wait(), 2)
+    assert len(calls) == 1
+
+    switch.manager._stop_pending_updates()
+    (result,) = await asyncio.gather(tick, return_exceptions=True)
+    assert isinstance(result, asyncio.CancelledError)
+    assert split_cancelled.is_set()
+    assert len(calls) == 1
+    poll_release.set()
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("brightness_mode", ["linear", "tanh"])
 @pytest.mark.parametrize(("dark", "light"), [(0, 0), (-60, 60), (-61, 60)])
 async def test_nonpositive_brightness_ramp_switches_instantly(
@@ -10597,6 +10990,7 @@ async def test_recovery_preserves_manual_control(hass, freezer, cleanup, mask):
     """Existing overrides and reset deadlines survive; other axes still adapt."""
     switch, lights = await _setup_recovery(
         hass,
+        lights=[ENTITY_LIGHT_1],
         take_over_control_mode=TakeOverControlMode.PAUSE_CHANGED.value,
         autoreset_control_seconds=7200,
     )
@@ -11039,7 +11433,7 @@ async def test_skip_redundant_commands_sleep_rgb_color(hass):
         calls: list[Event] = []
         remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
         await switch._update_attrs_and_maybe_adapt_lights(
-            context=switch.create_context("interval"),
+            context=switch.create_context("test"),
         )
         await asyncio.gather(*switch.manager.adaptation_tasks)
         await hass.async_block_till_done()

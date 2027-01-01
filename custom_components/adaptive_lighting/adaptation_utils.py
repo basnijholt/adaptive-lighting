@@ -366,6 +366,19 @@ def _has_relevant_service_data_attributes(service_data: ServiceData) -> bool:
     return any(attr not in common_attrs for attr in service_data)
 
 
+def exclude_adaptation_axes(
+    service_data: ServiceData,
+    excluded: LightControlAttributes,
+) -> ServiceData | None:
+    """Remove excluded axes and omit commands with no adaptation left."""
+    if excluded:
+        attrs = (
+            BRIGHTNESS_ATTRS if LightControlAttributes.BRIGHTNESS in excluded else set()
+        ) | (COLOR_ATTRS if LightControlAttributes.COLOR in excluded else set())
+        service_data = {k: v for k, v in service_data.items() if k not in attrs}
+    return service_data if _has_relevant_service_data_attributes(service_data) else None
+
+
 async def _create_service_call_data_iterator(
     hass: HomeAssistant,
     service_datas: list[ServiceData],
@@ -501,20 +514,11 @@ def prepare_adaptation_data(
     # Keep the original split timing, but omit attributes carried by an
     # intercepted turn-on shared with other lights. Do this before state
     # filtering: members can have different brightness/color already satisfied.
-    applied_attrs = (
-        BRIGHTNESS_ATTRS
-        if LightControlAttributes.BRIGHTNESS in already_applied
-        else set()
-    ) | (COLOR_ATTRS if LightControlAttributes.COLOR in already_applied else set())
-    if applied_attrs:
+    if already_applied:
         service_datas = [
-            {key: value for key, value in data.items() if key not in applied_attrs}
+            remaining
             for data in service_datas
-        ]
-        service_datas = [
-            data
-            for data in service_datas
-            if _has_relevant_service_data_attributes(data)
+            if (remaining := exclude_adaptation_axes(data, already_applied))
         ]
 
     service_data_iterator = _create_service_call_data_iterator(
