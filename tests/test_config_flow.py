@@ -25,6 +25,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     CONF_TRANSITION,
+    CONF_ZWAVE_MULTICAST,
     DEFAULT_INTERVAL,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
@@ -135,6 +136,7 @@ async def test_options(hass):
         },
         "misc": {
             CONF_INTERVAL: 120,
+            CONF_ZWAVE_MULTICAST: True,
             CONF_EXPAND_LIGHT_GROUPS: False,
             CONF_DETECT_COLOR_MODE_CHANGES: False,
         },
@@ -209,6 +211,7 @@ async def test_options_schema_has_each_setting_once(hass):
         "use_xy_for_color_temp",
     }
     assert by_section["misc"][CONF_INTERVAL]["default"] == 120
+    assert by_section["misc"][CONF_ZWAVE_MULTICAST]["default"] is False
     assert (
         by_section["misc"][CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON]["default"]
         is DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
