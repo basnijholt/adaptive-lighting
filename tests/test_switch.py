@@ -25,6 +25,7 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
 )
 from homeassistant.components.adaptive_lighting.color_and_brightness import (
     color_temperature_to_planckian_xy,
+    color_xy_to_cct,
     lerp_color_hsv,
 )
 from homeassistant.components.adaptive_lighting.const import (
@@ -11565,3 +11566,102 @@ async def test_unloading_one_profile_retires_only_its_exclusive_lights(hass):
     assert ENTITY_LIGHT_2 in manager.lights
     assert manager.is_proactively_adapting(context.id, ENTITY_LIGHT_2)
     assert other.extra_state_attributes["manual_control"] == [ENTITY_LIGHT_2]
+
+
+async def test_adapt_until_sleep_matches_ct_only_lights_to_rgb_blend(hass):
+    """CT-only lights track the RGB sleep blend's CCT and respect hardware limits."""
+    rgb_ct = _InterceptColorLight("rgb_ct", ColorMode.RGB)
+    ct_wide = _InterceptColorLight("ct_wide", ColorMode.COLOR_TEMP)
+    ct_wide._attr_min_color_temp_kelvin = 1000
+    ct_narrow = _InterceptColorLight("ct_narrow", ColorMode.COLOR_TEMP)
+    ct_narrow._attr_min_color_temp_kelvin = 2200
+
+    assert await async_setup_component(hass, LIGHT_DOMAIN, {})
+    await hass.data[LIGHT_COMPONENT].async_add_entities([rgb_ct, ct_wide, ct_narrow])
+    for light in (rgb_ct, ct_wide, ct_narrow):
+        await light.async_turn_on(brightness=255, color_temp_kelvin=3000)
+
+    sunset = datetime.datetime(
+        2026,
+        3,
+        21,
+        18,
+        0,
+        tzinfo=ZoneInfo(hass.config.time_zone),
+    ).astimezone(datetime.UTC)
+    early_evening = sunset + datetime.timedelta(hours=1)
+    late_evening = sunset + datetime.timedelta(hours=3)
+
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [rgb_ct.entity_id, ct_wide.entity_id, ct_narrow.entity_id],
+            CONF_SUNRISE_TIME: datetime.time(6, 0),
+            CONF_SUNSET_TIME: datetime.time(18, 0),
+            CONF_MIN_COLOR_TEMP: 3000,
+            CONF_MAX_COLOR_TEMP: 5500,
+            CONF_SLEEP_COLOR_TEMP: 1000,
+            CONF_SLEEP_RGB_COLOR: (255, 56, 0),
+            CONF_SLEEP_RGB_OR_COLOR_TEMP: "rgb_color",
+            CONF_ADAPT_UNTIL_SLEEP: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+        },
+    )
+    context = switch.create_context("test")
+
+    async def adapt_at(when):
+        with patch(
+            "homeassistant.components.adaptive_lighting.color_and_brightness.utcnow",
+            return_value=when,
+        ):
+            await switch._update_attrs_and_maybe_adapt_lights(
+                context=context,
+                force=True,
+            )
+            await hass.async_block_till_done()
+
+    # At sunset, all lights receive min_color_temp (3000 K).
+    await adapt_at(sunset)
+    assert not switch._settings["force_rgb_color"]
+    assert rgb_ct.color_temp_kelvin == 3000
+    assert ct_wide.color_temp_kelvin == 3000
+    assert ct_narrow.color_temp_kelvin == 3000
+
+    # Early evening: RGB bulb blends toward orange; both CT-only bulbs get the
+    # matched CCT (warmer than linear kelvin), still above ct_narrow's 2200 K floor.
+    await adapt_at(early_evening)
+    assert switch._settings["force_rgb_color"]
+    linear_early = switch._sun_light_settings.color_temp_kelvin(
+        switch._settings["sun_position"],
+    )
+    expected_early = color_xy_to_cct(*switch._settings["xy_color"])
+    assert rgb_ct.color_mode == ColorMode.RGB
+    assert rgb_ct.rgb_color == switch._settings["rgb_color"]
+    assert ct_wide.color_mode == ColorMode.COLOR_TEMP
+    assert ct_narrow.color_mode == ColorMode.COLOR_TEMP
+    assert 2200 < ct_wide.color_temp_kelvin < linear_early
+    assert abs(ct_wide.color_temp_kelvin - expected_early) <= 30
+    assert ct_narrow.color_temp_kelvin == ct_wide.color_temp_kelvin
+
+    # Late evening: matched CCT drops below 2200 K; ct_wide keeps matching the
+    # RGB blend while ct_narrow is clamped to its 2200 K hardware minimum.
+    await adapt_at(late_evening)
+    linear_late = switch._sun_light_settings.color_temp_kelvin(
+        switch._settings["sun_position"],
+    )
+    expected_late = color_xy_to_cct(*switch._settings["xy_color"])
+    assert rgb_ct.color_mode == ColorMode.RGB
+    assert rgb_ct.rgb_color == switch._settings["rgb_color"]
+    assert 1000 <= ct_wide.color_temp_kelvin < 2200
+    assert ct_wide.color_temp_kelvin < linear_late
+    assert abs(ct_wide.color_temp_kelvin - expected_late) <= 30
+    assert ct_narrow.color_temp_kelvin == 2200
+
+    # In sleep mode, RGB uses sleep_rgb_color and CT-only lights use sleep_color_temp
+    # clamped to each bulb's hardware floor.
+    await switch.sleep_mode_switch.async_turn_on()
+    await adapt_at(late_evening)
+    assert rgb_ct.rgb_color == (255, 56, 0)
+    assert ct_wide.color_temp_kelvin == 1000
+    assert ct_narrow.color_temp_kelvin == 2200

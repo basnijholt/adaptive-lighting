@@ -11,11 +11,14 @@ from homeassistant.components.adaptive_lighting.color_and_brightness import (
     SunEvent,
     SunEvents,
     SunLightSettings,
+    _rgb_to_uv,
+    _xy_to_uv,
     clamp,
     color_temperature_to_planckian_xy,
+    color_xy_to_cct,
     lerp_color_hsv,
 )
-from homeassistant.util.color import color_temperature_to_rgb
+from homeassistant.util.color import color_RGB_to_xy, color_temperature_to_rgb
 
 # Create a mock astral location object (its `.observer` is passed to `SunEvents`)
 location = Location(LocationInfo())
@@ -1074,3 +1077,264 @@ def test_overlapping_color_ramps_join_on_asymmetric_polar_days(mode, date):
     assert abs(after["color_temp_kelvin"] - before["color_temp_kelvin"]) <= 5
     assert not before["force_rgb_color"]
     assert not after["force_rgb_color"]
+
+
+@pytest.mark.parametrize(
+    "kelvin",
+    [1000, 1200, 1500, 2000, 2500, 2700, 3000, 4000, 5000, 6500, 8000, 10000],
+)
+def test_color_xy_to_cct_roundtrip(kelvin):
+    """`color_xy_to_cct` inverts `color_temperature_to_rgb` across the range."""
+    r, g, b = color_temperature_to_rgb(kelvin)
+    xy = color_RGB_to_xy(round(r), round(g), round(b))
+    cct = color_xy_to_cct(*xy)
+    assert abs(cct - kelvin) / kelvin <= 0.02
+
+
+def test_color_xy_to_cct_saturated_and_degenerate_inputs():
+    """Handles saturated off-locus colors (including #1755's example) and zero inputs."""
+    # Example from #1755: [255, 111, 44] has CCT ~1570 K (McCamy breaks down here).
+    mid_orange_cct = color_xy_to_cct(*color_RGB_to_xy(255, 111, 44))
+    assert 1540 <= mid_orange_cct <= 1600
+
+    # Deep orange/red saturate at the warm end of the locus.
+    assert color_xy_to_cct(*color_RGB_to_xy(255, 56, 0)) <= 1010
+    assert color_xy_to_cct(*color_RGB_to_xy(255, 0, 0)) <= 1010
+
+    # Saturated purple must find the global high-CCT minimum, not a local minimum.
+    assert color_xy_to_cct(*color_RGB_to_xy(64, 0, 96)) > 10000
+    assert color_xy_to_cct(*color_RGB_to_xy(0, 0, 255)) > 10000
+
+    # Degenerate zero-denominator inputs return (0, 0) safely without ZeroDivisionError.
+    assert _rgb_to_uv(0, 0, 0) == (0.0, 0.0)
+    assert _xy_to_uv(1.5, 0.0) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+def test_adapt_until_sleep_ct_matches_rgb_blend(mode):
+    """During `transition_until_sleep` with RGB sleep, CT tracks the RGB blend's CCT.
+
+    CT-only lights stay warmer and visually aligned with RGB lights across the
+    evening instead of lagging behind on the linear Kelvin curve (#1755).
+    """
+    dark = 900 if mode != "default" else 0
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, dark, 3600, rgb=True),
+        min_color_temp=3000,
+        sleep_color_temp=1000,
+        sleep_rgb_color=(255, 56, 0),
+    )
+    linear_settings = dataclasses.replace(
+        settings,
+        sleep_rgb_or_color_temp="color_temp",
+    )
+    start = _DAY.replace(hour=18) + dt.timedelta(seconds=dark)
+    midnight = _DAY + dt.timedelta(days=1)
+    base_ct = settings.brightness_and_color(start, is_sleep=False)["color_temp_kelvin"]
+
+    previous = base_ct
+    warmer_points = 0
+    for fraction in (0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 1.0):
+        moment = start + (midnight - start) * fraction
+        result = settings.brightness_and_color(moment, is_sleep=False)
+        linear = linear_settings.brightness_and_color(moment, is_sleep=False)
+        assert result["force_rgb_color"]
+        assert not linear["force_rgb_color"]
+
+        expected_cct = clamp(
+            color_xy_to_cct(*result["xy_color"]),
+            settings.sleep_color_temp,
+            base_ct,
+        )
+        assert abs(result["color_temp_kelvin"] - expected_cct) <= 30
+        assert settings.sleep_color_temp <= result["color_temp_kelvin"] <= base_ct
+        assert result["color_temp_kelvin"] <= previous
+        if 0.1 <= fraction <= 0.85:
+            assert result["color_temp_kelvin"] < linear["color_temp_kelvin"]
+            warmer_points += 1
+        previous = result["color_temp_kelvin"]
+
+    assert warmer_points >= 4
+    assert previous == settings.sleep_color_temp
+
+
+@pytest.mark.parametrize("mode", ["default", "linear", "tanh"])
+@pytest.mark.parametrize("min_color_temp", [2000, 2700, 2701, 3000, 4000])
+def test_adapt_until_sleep_rgb_no_step_at_boundary(mode, min_color_temp):
+    """Anchoring prevents any CT jump right as the RGB sleep blend starts."""
+    dark = 900 if mode != "default" else 0
+    settings = dataclasses.replace(
+        _fixed_day_settings(mode, dark, 3600, rgb=True),
+        min_color_temp=min_color_temp,
+    )
+    boundary = _DAY.replace(hour=18) + dt.timedelta(seconds=dark)
+    at_boundary = settings.brightness_and_color(boundary, is_sleep=False)
+    just_after = settings.brightness_and_color(
+        boundary + dt.timedelta(seconds=1),
+        is_sleep=False,
+    )
+    assert not at_boundary["force_rgb_color"]
+    assert just_after["force_rgb_color"]
+    assert just_after["color_temp_kelvin"] == at_boundary["color_temp_kelvin"]
+
+
+def test_adapt_until_sleep_rgb_black_falls_back_to_linear():
+    """Black `sleep_rgb_color` has no chromaticity, so CT falls back to linear."""
+    settings = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=2700,
+        sleep_color_temp=1000,
+        sleep_rgb_color=(0, 0, 0),
+    )
+    linear_settings = dataclasses.replace(
+        settings,
+        sleep_rgb_or_color_temp="color_temp",
+    )
+    sunset = _DAY.replace(hour=18)
+    midnight = _DAY + dt.timedelta(days=1)
+
+    previous = 2700
+    for fraction in (0.01, 0.25, 0.5, 0.75, 0.99, 1.0):
+        moment = sunset + (midnight - sunset) * fraction
+        result = settings.brightness_and_color(moment, is_sleep=False)
+        linear = linear_settings.brightness_and_color(moment, is_sleep=False)
+        assert result["force_rgb_color"]
+        assert result["color_temp_kelvin"] == linear["color_temp_kelvin"]
+        assert result["color_temp_kelvin"] <= previous
+        previous = result["color_temp_kelvin"]
+    assert result["rgb_color"] == (0, 0, 0)
+    assert result["color_temp_kelvin"] == settings.sleep_color_temp
+
+
+@pytest.mark.parametrize(
+    ("sleep_color_temp", "sleep_rgb_color"),
+    [
+        (1000, (51, 84, 203)),  # cool blue sleep RGB with warm CT target
+        (1000, (127, 127, 127)),  # neutral gray sleep RGB with warm CT target
+        (1000, (0, 255, 0)),  # green sleep RGB with warm CT target
+        (3200, (255, 56, 0)),  # warm orange sleep RGB with cool CT target
+    ],
+)
+def test_adapt_until_sleep_rgb_opposite_direction_falls_back_to_linear(
+    sleep_color_temp,
+    sleep_rgb_color,
+):
+    """When RGB sleep shifts opposite to `sleep_color_temp`, fall back to linear."""
+    settings = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=2700,
+        sleep_color_temp=sleep_color_temp,
+        sleep_rgb_color=sleep_rgb_color,
+    )
+    linear_settings = dataclasses.replace(
+        settings,
+        sleep_rgb_or_color_temp="color_temp",
+    )
+    sunset = _DAY.replace(hour=18)
+    midnight = _DAY + dt.timedelta(days=1)
+    for fraction in (0.1, 0.5, 0.9, 1.0):
+        moment = sunset + (midnight - sunset) * fraction
+        result = settings.brightness_and_color(moment, is_sleep=False)
+        linear = linear_settings.brightness_and_color(moment, is_sleep=False)
+        assert result["force_rgb_color"]
+        assert result["color_temp_kelvin"] == linear["color_temp_kelvin"]
+
+
+def test_adapt_until_sleep_rgb_bounds_and_amber_target():
+    """CT matching respects `sleep_color_temp` floor and matches mid-warm RGB targets."""
+    sunset = _DAY.replace(hour=18)
+    midnight = _DAY + dt.timedelta(days=1)
+
+    # Pure red (CCT ~1000 K) with higher sleep_color_temp (2000 K) clamps at 2000 K.
+    clamped = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=3000,
+        sleep_color_temp=2000,
+        sleep_rgb_color=(255, 0, 0),
+    )
+    for fraction in (0.1, 0.3, 0.6, 1.0):
+        result = clamped.brightness_and_color(
+            sunset + (midnight - sunset) * fraction,
+            is_sleep=False,
+        )
+        assert 2000 <= result["color_temp_kelvin"] <= 3000
+    assert (
+        clamped.brightness_and_color(midnight, is_sleep=False)["color_temp_kelvin"]
+        == 2000
+    )
+
+    # Warm amber (~2080 K) with sleep_color_temp=1000 K stays matched to ~2080 K.
+    amber = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=3000,
+        sleep_color_temp=1000,
+        sleep_rgb_color=(255, 140, 40),
+    )
+    at_midnight = amber.brightness_and_color(midnight, is_sleep=False)
+    expected_amber_cct = color_xy_to_cct(*color_RGB_to_xy(255, 140, 40))
+    assert abs(at_midnight["color_temp_kelvin"] - expected_amber_cct) <= 25
+
+
+def test_adapt_until_sleep_rgb_edge_configurations():
+    """Equal, narrow, sleep-mode, and disabled configs stay well-behaved."""
+    sunset = _DAY.replace(hour=18)
+    evening = sunset + dt.timedelta(hours=3)
+    noon = _DAY.replace(hour=12)
+
+    # Equal min_color_temp and sleep_color_temp stays fixed.
+    equal = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=2700,
+        sleep_color_temp=2700,
+    )
+    assert (
+        equal.brightness_and_color(evening, is_sleep=False)["color_temp_kelvin"] == 2700
+    )
+
+    # Very narrow inverted interval (start quantization straddles sleep_color_temp).
+    narrow = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=2701,
+        sleep_color_temp=2704,
+        sleep_rgb_color=(51, 84, 203),
+    )
+    narrow_res = narrow.brightness_and_color(evening, is_sleep=False)
+    assert 2701 <= narrow_res["color_temp_kelvin"] <= 2704
+
+    # Disabled transition_until_sleep, daytime, and sleep mode are unaffected.
+    disabled = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        adapt_until_sleep=False,
+        min_color_temp=3000,
+        sleep_color_temp=1000,
+    )
+    assert (
+        disabled.brightness_and_color(evening, is_sleep=False)["color_temp_kelvin"]
+        == 3000
+    )
+    assert not disabled.brightness_and_color(evening, is_sleep=False)["force_rgb_color"]
+
+    enabled = dataclasses.replace(disabled, adapt_until_sleep=True)
+    assert (
+        enabled.brightness_and_color(noon, is_sleep=False)["color_temp_kelvin"] == 6500
+    )
+    asleep = enabled.brightness_and_color(evening, is_sleep=True)
+    assert asleep["color_temp_kelvin"] == 1000
+    assert asleep["rgb_color"] == enabled.sleep_rgb_color
+
+
+def test_cct_search_finds_global_minimum_near_6600k_breakpoint():
+    """CCT search finds the global minimum near ~6558 K rather than ~9755 K."""
+    cct = color_xy_to_cct(*color_RGB_to_xy(45, 120, 0))
+    assert 6500 <= cct <= 6600
+
+    settings = dataclasses.replace(
+        _fixed_day_settings("default", 0, 3600, rgb=True),
+        min_color_temp=8000,
+        max_color_temp=9000,
+        sleep_color_temp=1000,
+        sleep_rgb_color=(45, 120, 0),
+    )
+    midnight = _DAY + dt.timedelta(days=1)
+    at_midnight = settings.brightness_and_color(midnight, is_sleep=False)
+    assert 6500 <= at_midnight["color_temp_kelvin"] <= 6600

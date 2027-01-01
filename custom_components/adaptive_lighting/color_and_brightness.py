@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 from enum import Enum
-from functools import cached_property, partial
+from functools import cached_property, lru_cache, partial
 from typing import Any, Literal, cast
 
 import astral.sun
@@ -644,6 +644,11 @@ class SunLightSettings:
                     self.sleep_rgb_color,
                     progress,
                 )
+                color_temp_kelvin = self._color_temp_kelvin_matching_rgb(
+                    base_ct,
+                    rgb_color,
+                    color_temp_kelvin,
+                )
                 force_rgb_color = True
             else:
                 r, g, b = (
@@ -679,6 +684,57 @@ class SunLightSettings:
             return color_xy_to_RGB(*color_temperature_to_planckian_xy(kelvin))
         return color_temperature_to_rgb(kelvin)
 
+    def _color_temp_kelvin_matching_rgb(
+        self,
+        base_ct: int,
+        rgb_color: tuple[int, int, int],
+        linear_color_temp_kelvin: int,
+    ) -> int:
+        """Derive a color temperature matching the nighttime RGB sleep blend.
+
+        Keeps color-temp-only lights visually aligned with RGB lights during
+        `transition_until_sleep` when `sleep_rgb_or_color_temp == "rgb_color"`,
+        instead of interpolating linearly in Kelvin space, which stays
+        noticeably cooler than the HSV RGB blend (see #1755).
+        """
+        if (
+            base_ct == self.sleep_color_temp
+            or not any(self.sleep_rgb_color)
+            or not any(rgb_color)
+        ):
+            return linear_color_temp_kelvin
+        r, g, b = self._sleep_blend_white_rgb(base_ct)
+        cct_start = _rgb_to_cct(round(r), round(g), round(b))
+        cct_sleep = _rgb_to_cct(*self.sleep_rgb_color)
+        if (cct_sleep - cct_start) * (self.sleep_color_temp - base_ct) <= 0:
+            # The RGB sleep color moves opposite to (or does not shift relative
+            # to) the configured CT transition (e.g. a cool/blue or neutral
+            # gray sleep RGB with a warm `sleep_color_temp`). Fall back to the
+            # linear CT transition so CT-only lights still reach
+            # `sleep_color_temp`.
+            return linear_color_temp_kelvin
+        mired_base = 1e6 / base_ct
+        mired_sleep = 1e6 / self.sleep_color_temp
+        mired_start = 1e6 / cct_start
+        mired_now = 1e6 / _rgb_to_cct(*rgb_color)
+        # Anchor the trajectory at `base_ct` for the rounded white RGB shown at
+        # sunset / ramp handover so CT-only lights do not step when the RGB
+        # blend starts.
+        if (mired_sleep - mired_start) * (mired_sleep - mired_base) > 0:
+            t = clamp(
+                (mired_now - mired_start) / (mired_sleep - mired_start),
+                0.0,
+                1.0,
+            )
+            if t == 0.0:
+                return base_ct
+            if t == 1.0:
+                return self.sleep_color_temp
+            mired_out = mired_base + t * (mired_sleep - mired_base)
+        else:
+            mired_out = max(mired_now + (mired_base - mired_start), 1.0)
+        return _round_kelvin(1e6 / mired_out, base_ct, self.sleep_color_temp)
+
     def get_settings(
         self,
         is_sleep: bool,
@@ -704,6 +760,156 @@ def color_temperature_to_planckian_xy(color_temp_kelvin: float) -> tuple[float, 
     # Convert from CIE 1960 UCS to CIE 1931 xy.
     d = 2.0 * u - 8.0 * v + 4.0
     return round(3.0 * u / d, 4), round(2.0 * v / d, 4)
+
+
+_GOLDEN_RATIO_CONJUGATE = (math.sqrt(5.0) - 1.0) / 2.0
+_CCT_SEARCH_MIN_MIRED = 70  # ~14286 K, above max configurable 10000 K
+_CCT_SEARCH_MAX_MIRED = 1000  # 1000 K, min configurable color temp
+_CCT_SEARCH_STEP_MIRED = 10
+# Exact piecewise breakpoints of Home Assistant's Tanner Helland
+# `color_temperature_to_rgb`: formula switch at 6600 K, red clamping to 255
+# above 6600 K (~6696.8 K), green clamping to 255 below 6600 K (~6558.8 K),
+# and blue clamping to 0 at 1900 K.
+_CCT_BREAK_6600_MIRED = 1e6 / 6600.0
+_CCT_BREAK_6600_EPS = 1e-6
+_CCT_RED_CLAMP_MIRED = 1e6 / (
+    100.0 * (60.0 + (255.0 / 329.698727446) ** (-1.0 / 0.1332047592))
+)
+_CCT_GREEN_CLAMP_MIRED = 1e6 / (
+    100.0 * math.exp((255.0 + 161.1195681661) / 99.4708025861)
+)
+_CCT_BLUE_CLAMP_MIRED = 1e6 / 1900.0
+
+
+def _xy_to_uv(x: float, y: float) -> tuple[float, float]:
+    """Convert CIE 1931 xy chromaticity to CIE 1960 UCS uv."""
+    denom = -2.0 * x + 12.0 * y + 3.0
+    if denom == 0.0:
+        return 0.0, 0.0
+    return 4.0 * x / denom, 6.0 * y / denom
+
+
+def _rgb_to_uv(r: float, g: float, b: float) -> tuple[float, float]:
+    """Convert RGB (0-255) directly to unrounded CIE 1960 UCS uv.
+
+    Uses the same Wide RGB D65 matrix and sRGB gamma curve as Home Assistant's
+    `color_RGB_to_xy`, without 3-decimal xy quantization so locus search stays
+    smooth.
+    """
+    rl = r / 255.0
+    gl = g / 255.0
+    bl = b / 255.0
+    rl = ((rl + 0.055) / 1.055) ** 2.4 if rl > 0.04045 else rl / 12.92
+    gl = ((gl + 0.055) / 1.055) ** 2.4 if gl > 0.04045 else gl / 12.92
+    bl = ((bl + 0.055) / 1.055) ** 2.4 if bl > 0.04045 else bl / 12.92
+    x = rl * 0.664511 + gl * 0.154324 + bl * 0.162028
+    y = rl * 0.283881 + gl * 0.668433 + bl * 0.047685
+    z = rl * 0.000088 + gl * 0.072310 + bl * 0.986039
+    denom = x + 15.0 * y + 3.0 * z
+    if denom == 0.0:
+        return 0.0, 0.0
+    return 4.0 * x / denom, 6.0 * y / denom
+
+
+def _build_cct_locus_segments() -> tuple[tuple[tuple[float, float, float], ...], ...]:
+    """Precompute coarse locus samples split at the 6600 K discontinuity."""
+    grid = [
+        float(mired)
+        for mired in range(
+            _CCT_SEARCH_MIN_MIRED,
+            _CCT_SEARCH_MAX_MIRED + 1,
+            _CCT_SEARCH_STEP_MIRED,
+        )
+    ]
+    cool_mireds = sorted(
+        {
+            *(m for m in grid if m < _CCT_BREAK_6600_MIRED - _CCT_BREAK_6600_EPS),
+            _CCT_RED_CLAMP_MIRED,
+            _CCT_BREAK_6600_MIRED - _CCT_BREAK_6600_EPS,
+        },
+    )
+    warm_mireds = sorted(
+        {
+            _CCT_BREAK_6600_MIRED + _CCT_BREAK_6600_EPS,
+            _CCT_GREEN_CLAMP_MIRED,
+            _CCT_BLUE_CLAMP_MIRED,
+            *(m for m in grid if m > _CCT_BREAK_6600_MIRED + _CCT_BREAK_6600_EPS),
+        },
+    )
+    return tuple(
+        tuple((m, *_rgb_to_uv(*color_temperature_to_rgb(1e6 / m))) for m in mireds)
+        for mireds in (cool_mireds, (_CCT_BREAK_6600_MIRED,), warm_mireds)
+    )
+
+
+_CCT_LOCUS_SEGMENTS = _build_cct_locus_segments()
+
+
+def _uv_to_cct(u0: float, v0: float) -> float:
+    """Find the color temperature (K) closest to CIE 1960 UCS `(u0, v0)`.
+
+    Searches each continuous segment of `color_temperature_to_rgb` in mired
+    space, refining every local minimum with golden-section search so
+    competing minima near the 6600 K breakpoint cannot hide the global optimum.
+    """
+    best_mired = float(_CCT_SEARCH_MIN_MIRED)
+    best_dist = math.inf
+    for segment in _CCT_LOCUS_SEGMENTS:
+        dists = [(u0 - uk) ** 2 + (v0 - vk) ** 2 for _, uk, vk in segment]
+        n = len(segment)
+        for idx, dist in enumerate(dists):
+            if dist < best_dist:
+                best_dist = dist
+                best_mired = segment[idx][0]
+            if n == 1:
+                continue
+            if (idx == 0 or dist <= dists[idx - 1]) and (
+                idx == n - 1 or dist <= dists[idx + 1]
+            ):
+                lo = segment[max(0, idx - 1)][0]
+                hi = segment[min(n - 1, idx + 1)][0]
+                m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
+                f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
+                u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
+                f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
+                for _ in range(18):
+                    if f1 < f2:
+                        hi, m2, f2 = m2, m1, f1
+                        m1 = hi - _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                        u1, v1 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m1))
+                        f1 = (u0 - u1) ** 2 + (v0 - v1) ** 2
+                    else:
+                        lo, m1, f1 = m1, m2, f2
+                        m2 = lo + _GOLDEN_RATIO_CONJUGATE * (hi - lo)
+                        u2, v2 = _rgb_to_uv(*color_temperature_to_rgb(1e6 / m2))
+                        f2 = (u0 - u2) ** 2 + (v0 - v2) ** 2
+                mid = (lo + hi) / 2.0
+                um, vm = _rgb_to_uv(*color_temperature_to_rgb(1e6 / mid))
+                dm = (u0 - um) ** 2 + (v0 - vm) ** 2
+                if dm < best_dist:
+                    best_dist = dm
+                    best_mired = mid
+    return 1e6 / best_mired
+
+
+@lru_cache(maxsize=256)
+def _rgb_to_cct(r: int, g: int, b: int) -> float:
+    """Return the correlated color temperature (K) of an integer RGB triplet."""
+    return _uv_to_cct(*_rgb_to_uv(r, g, b))
+
+
+def color_xy_to_cct(x: float, y: float) -> float:
+    """Return the correlated color temperature (CCT) in Kelvin of a CIE 1931 xy.
+
+    Finds the color temperature whose RGB representation (via
+    `color_temperature_to_rgb`, matching how this component converts Kelvin to
+    RGB) is closest to `(x, y)` in the CIE 1960 UCS uv plane. This stays
+    accurate for saturated colors far from the Planckian locus, where
+    polynomial approximations like McCamy's break down.
+    """
+    return _uv_to_cct(*_xy_to_uv(x, y))
 
 
 def find_a_b(x1: float, x2: float, y1: float, y2: float) -> tuple[float, float]:

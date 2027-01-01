@@ -245,6 +245,136 @@ function roundKelvin(value, a, b) {
 
 const rgbAtKelvin = (kelvin) => colorTemperatureToRgb(kelvin).map(roundEven);
 
+const GOLDEN_RATIO_CONJUGATE = (Math.sqrt(5) - 1) / 2;
+
+function rgbToUv(rgb) {
+  const [r, g, b] = rgb.map((channel) => {
+    const v = channel / 255;
+    return v > 0.04045 ? ((v + 0.055) / (1 + 0.055)) ** 2.4 : v / 12.92;
+  });
+  const x = r * 0.664511 + g * 0.154324 + b * 0.162028;
+  const y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+  const z = r * 0.000088 + g * 0.072310 + b * 0.986039;
+  const denom = x + 15 * y + 3 * z;
+  if (denom === 0) return [0, 0];
+  return [(4 * x) / denom, (6 * y) / denom];
+}
+
+const CCT_BREAK_6600_MIRED = 1e6 / 6600;
+const CCT_BREAK_6600_EPS = 1e-6;
+const CCT_RED_CLAMP_MIRED = 1e6 / (100 * (60 + (255 / 329.698727446) ** (-1 / 0.1332047592)));
+const CCT_GREEN_CLAMP_MIRED = 1e6 / (100 * Math.exp((255 + 161.1195681661) / 99.4708025861));
+const CCT_BLUE_CLAMP_MIRED = 1e6 / 1900;
+
+const CCT_LOCUS_SEGMENTS = (() => {
+  const grid = Array.from({ length: 94 }, (_, idx) => 70 + idx * 10);
+  const sortUnique = (values) => [...new Set(values)].sort((a, b) => a - b);
+  const cool = sortUnique([
+    ...grid.filter((m) => m < CCT_BREAK_6600_MIRED - CCT_BREAK_6600_EPS),
+    CCT_RED_CLAMP_MIRED,
+    CCT_BREAK_6600_MIRED - CCT_BREAK_6600_EPS,
+  ]);
+  const warm = sortUnique([
+    CCT_BREAK_6600_MIRED + CCT_BREAK_6600_EPS,
+    CCT_GREEN_CLAMP_MIRED,
+    CCT_BLUE_CLAMP_MIRED,
+    ...grid.filter((m) => m > CCT_BREAK_6600_MIRED + CCT_BREAK_6600_EPS),
+  ]);
+  return [cool, [CCT_BREAK_6600_MIRED], warm].map((mireds) => mireds.map(
+    (mired) => [mired, ...rgbToUv(colorTemperatureToRgb(1e6 / mired))],
+  ));
+})();
+
+const RGB_TO_CCT_CACHE = new Map();
+const RGB_TO_CCT_CACHE_LIMIT = 256;
+
+function rgbToCct(rgb) {
+  const key = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+  const cached = RGB_TO_CCT_CACHE.get(key);
+  if (cached !== undefined) {
+    RGB_TO_CCT_CACHE.delete(key);
+    RGB_TO_CCT_CACHE.set(key, cached);
+    return cached;
+  }
+  const [u0, v0] = rgbToUv(rgb);
+  const distSq = (mired) => {
+    const [uk, vk] = rgbToUv(colorTemperatureToRgb(1e6 / mired));
+    return (u0 - uk) ** 2 + (v0 - vk) ** 2;
+  };
+  let bestMired = 70;
+  let bestDist = Infinity;
+  for (const segment of CCT_LOCUS_SEGMENTS) {
+    const dists = segment.map(([, uk, vk]) => (u0 - uk) ** 2 + (v0 - vk) ** 2);
+    const n = segment.length;
+    for (let i = 0; i < n; i += 1) {
+      const dist = dists[i];
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestMired = segment[i][0];
+      }
+      if (n === 1) continue;
+      if ((i === 0 || dist <= dists[i - 1]) && (i === n - 1 || dist <= dists[i + 1])) {
+        let lo = segment[Math.max(0, i - 1)][0];
+        let hi = segment[Math.min(n - 1, i + 1)][0];
+        let m1 = hi - GOLDEN_RATIO_CONJUGATE * (hi - lo);
+        let m2 = lo + GOLDEN_RATIO_CONJUGATE * (hi - lo);
+        let f1 = distSq(m1);
+        let f2 = distSq(m2);
+        for (let iter = 0; iter < 18; iter += 1) {
+          if (f1 < f2) {
+            hi = m2;
+            m2 = m1;
+            f2 = f1;
+            m1 = hi - GOLDEN_RATIO_CONJUGATE * (hi - lo);
+            f1 = distSq(m1);
+          } else {
+            lo = m1;
+            m1 = m2;
+            f1 = f2;
+            m2 = lo + GOLDEN_RATIO_CONJUGATE * (hi - lo);
+            f2 = distSq(m2);
+          }
+        }
+        const mid = (lo + hi) / 2;
+        const dm = distSq(mid);
+        if (dm < bestDist) {
+          bestDist = dm;
+          bestMired = mid;
+        }
+      }
+    }
+  }
+  const result = 1e6 / bestMired;
+  if (RGB_TO_CCT_CACHE.size >= RGB_TO_CCT_CACHE_LIMIT) {
+    RGB_TO_CCT_CACHE.delete(RGB_TO_CCT_CACHE.keys().next().value);
+  }
+  RGB_TO_CCT_CACHE.set(key, result);
+  return result;
+}
+
+function colorTempKelvinMatchingRgb(baseCt, sleepCt, sleepRgb, rgb, linearKelvin) {
+  if (baseCt === sleepCt || sleepRgb.every((c) => c === 0) || rgb.every((c) => c === 0)) {
+    return linearKelvin;
+  }
+  const cctStart = rgbToCct(rgbAtKelvin(baseCt));
+  const cctSleep = rgbToCct(sleepRgb);
+  if ((cctSleep - cctStart) * (sleepCt - baseCt) <= 0) return linearKelvin;
+  const miredBase = 1e6 / baseCt;
+  const miredSleep = 1e6 / sleepCt;
+  const miredStart = 1e6 / cctStart;
+  const miredNow = 1e6 / rgbToCct(rgb);
+  let miredOut;
+  if ((miredSleep - miredStart) * (miredSleep - miredBase) > 0) {
+    const t = clamp((miredNow - miredStart) / (miredSleep - miredStart), 0, 1);
+    if (t === 0) return baseCt;
+    if (t === 1) return sleepCt;
+    miredOut = miredBase + t * (miredSleep - miredBase);
+  } else {
+    miredOut = Math.max(miredNow + (miredBase - miredStart), 1);
+  }
+  return roundKelvin(1e6 / miredOut, baseCt, sleepCt);
+}
+
 function adaptiveColor(config, sun, now, position) {
   const {
     min_color_temp: min, max_color_temp: max, color_temp_mode: mode,
@@ -283,7 +413,12 @@ function adaptiveColor(config, sun, now, position) {
   }
   if (nightRgb && config.sleep_rgb_or_color_temp === 'rgb_color') {
     const [base, progress] = nightRgb;
-    return [kelvin, lerpColorHsv(colorTemperatureToRgb(base), config.sleep_rgb_color, progress), true];
+    const rgb = lerpColorHsv(colorTemperatureToRgb(base), config.sleep_rgb_color, progress);
+    return [
+      colorTempKelvinMatchingRgb(base, sleep, config.sleep_rgb_color, rgb, kelvin),
+      rgb,
+      true,
+    ];
   }
   return [kelvin, rgbAtKelvin(kelvin), false];
 }

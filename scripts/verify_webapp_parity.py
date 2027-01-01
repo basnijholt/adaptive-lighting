@@ -147,9 +147,14 @@ def _cases():
             yield f"inverted {bm}", curves | inverted
             if bm != "default":
                 yield f"instant {bm}", curves | dict.fromkeys(ASYMMETRIC, 0)
-    for mode, rgb in product(MODES, ("color_temp", "rgb_color", "gray")):
+    for mode, rgb in product(MODES, ("color_temp", "rgb_color", "warm_rgb", "gray")):
         sleep = SLEEP | {"sleep_rgb_or_color_temp": rgb}
-        if rgb == "gray":
+        if rgb == "warm_rgb":
+            sleep.update(
+                sleep_rgb_or_color_temp="rgb_color",
+                sleep_rgb_color=[255, 56, 0],
+            )
+        elif rgb == "gray":
             sleep.update(
                 sleep_rgb_or_color_temp="rgb_color",
                 sleep_rgb_color=[127, 127, 127],
@@ -177,11 +182,25 @@ def _cases():
             yield f"overridden floor {rgb} {intensity}", config | BLEND
         if floor == "sleep" and intensity == 35:
             yield f"sleep mode {rgb}", config | {"sleep_mode": True}
-    yield "black sleep", {
-        "sleep_mode": True,
-        "sleep_rgb_or_color_temp": "rgb_color",
-        "sleep_rgb_color": [0, 0, 0],
-    }
+    yield (
+        "black sleep",
+        {
+            "sleep_mode": True,
+            "sleep_rgb_or_color_temp": "rgb_color",
+            "sleep_rgb_color": [0, 0, 0],
+        },
+    )
+    yield (
+        "breakpoint competing minima",
+        {
+            "min_color_temp": 8000,
+            "max_color_temp": 9000,
+            "sleep_color_temp": 1000,
+            "sleep_rgb_or_color_temp": "rgb_color",
+            "sleep_rgb_color": [45, 120, 0],
+            "transition_until_sleep": True,
+        },
+    )
 
     schedule_base = (
         CURVES | ASYMMETRIC | SLEEP | BLEND | {"sleep_rgb_or_color_temp": "rgb_color"}
