@@ -2050,6 +2050,20 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                         light,
                         context.id,
                     )
+                elif (
+                    # With this option an unmatched turn-on is left alone, so a
+                    # false 'on' report during a turn-off must not be adapted either.
+                    self._manual_control_on_external_turn_on
+                    and is_our_context(context, "interval")
+                    and self.manager.on_report_is_from_turn_off(light)
+                ):
+                    _LOGGER.debug(
+                        "%s: Light '%s' only reports 'on' because of its last"
+                        " 'light.turn_off', skip adaptation, context.id='%s'",
+                        self._name,
+                        light,
+                        context.id,
+                    )
                 else:
                     filtered_lights.append(light)
 
@@ -4227,6 +4241,39 @@ class AdaptiveLightingManager:
             state is not None
             and state.state == STATE_ON
             and state.last_changed < turn_off_event.time_fired
+        )
+
+    def on_report_is_from_turn_off(self, entity_id: str) -> bool:
+        """Check if the current 'on' state was reported by the last 'light.turn_off'.
+
+        Some bridges report 'off' when a fade starts, 'on' from a status update
+        during the fade, and the final 'off' only minutes later. Until then, or
+        until a new 'light.turn_on', the light is probably off.
+        """
+        turn_off_event = self.turn_off_event.get(entity_id)
+        off_to_on_event = self.off_to_on_event.get(entity_id)
+        state = self.hass.states.get(entity_id)
+        if turn_off_event is None or off_to_on_event is None or state is None:
+            return False
+
+        turn_on_event = self.turn_on_event.get(entity_id)
+        if (
+            turn_on_event is not None
+            and turn_on_event.time_fired >= turn_off_event.time_fired
+        ):
+            return False
+
+        reported = off_to_on_event.data["new_state"]
+        return (
+            reported is not None
+            and off_to_on_event.context.id == turn_off_event.context.id
+            # The light did not go through 'off' or 'unavailable' since that report.
+            and state.last_changed == reported.last_changed
+            and not self._member_turn_on_explains_group_turn_on(
+                entity_id,
+                turn_off_event,
+                off_to_on_event,
+            )
         )
 
     def recovery_is_during_turn_off(self, entity_id: str) -> bool:
