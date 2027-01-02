@@ -91,6 +91,7 @@ from homeassistant.util.color import (
 from .adaptation_utils import (
     BRIGHTNESS_ATTRS,
     COLOR_ATTRS,
+    OBSERVED_FULL_BRIGHTNESS,
     AdaptationData,
     LightControlAttributes,
     ServiceData,
@@ -1690,6 +1691,7 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             filter_by_state=self._skip_redundant_commands,
             force=force,
             already_applied=already_applied,
+            previous=self.manager.last_service_data.get(light, {}),
             on_satisfied=(
                 partial(self.manager.seed_skipped_baseline, self, context, caller_axes)
                 if self._skip_redundant_commands and observe_skips
@@ -1878,11 +1880,15 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                 data.context.id,
             )
             light = service_data[ATTR_ENTITY_ID]
+            baselines = self.manager.last_service_data
+            previous = baselines.get(light, {})
             started_timer_task = self.manager.record_adaptation_command(
                 service_data,
                 data.context.id,
                 transition_grace=SEND_TRANSITION_GRACE if is_first_call else 0,
+                previous=previous if self._skip_redundant_commands else None,
             )
+            baseline = baselines[light]
             try:
                 await self.hass.services.async_call(
                     LIGHT_DOMAIN,
@@ -1892,6 +1898,21 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
                     context=data.context,
                 )
             except BaseException:
+                # A rejected full-brightness request must remain eligible to retry.
+                if (
+                    service_data.get(ATTR_BRIGHTNESS) == 255
+                    and baselines.get(light) is baseline
+                    and baseline.get(ATTR_BRIGHTNESS) == 255
+                    and OBSERVED_FULL_BRIGHTNESS not in baseline
+                ):
+                    baseline.pop(ATTR_BRIGHTNESS)
+                    baseline.update(
+                        {
+                            key: previous[key]
+                            for key in (ATTR_BRIGHTNESS, OBSERVED_FULL_BRIGHTNESS)
+                            if key in previous
+                        },
+                    )
                 if (
                     started_timer_task is not None
                     and (timer := self.manager.transition_timers.get(light)) is not None
@@ -3127,6 +3148,7 @@ class AdaptiveLightingManager:
         context_id: str,
         *,
         transition_grace: float,
+        previous: ServiceData | None = None,
     ) -> asyncio.Task[None] | None:
         """Store comparison targets and start any transition before dispatch."""
         light = service_data[ATTR_ENTITY_ID]
@@ -3134,6 +3156,8 @@ class AdaptiveLightingManager:
         attributes = get_light_control_attributes(service_data)
         self.invalidate_manual_control_state(light, attributes)
         baseline = self.last_service_data.get(light, {}).copy()
+        if ATTR_BRIGHTNESS in service_data:
+            baseline.pop(OBSERVED_FULL_BRIGHTNESS, None)
         if LightControlAttributes.COLOR in attributes:
             if state is not None and state.state == STATE_ON:
                 self.state_before_color_command[light] = state
@@ -3153,7 +3177,7 @@ class AdaptiveLightingManager:
             state is None
             or state.state == STATE_OFF
             or get_light_control_attributes(
-                _remove_redundant_attributes(service_data, state),
+                _remove_redundant_attributes(service_data, state, previous=previous),
             ).has_any()
         ):
             return self.start_transition_timer(
@@ -3463,6 +3487,8 @@ class AdaptiveLightingManager:
             mode = state.attributes.get(ATTR_COLOR_MODE)
             if reported.keys() & COLOR_ATTRS and mode not in (None, ColorMode.UNKNOWN):
                 reported[_SKIPPED_COLOR_MODE] = mode
+            if reported.get(ATTR_BRIGHTNESS) == 255:
+                reported[OBSERVED_FULL_BRIGHTNESS] = True
             self.last_service_data[light] = baseline | reported
 
     def rebase_adaptation_baseline(
@@ -3494,6 +3520,8 @@ class AdaptiveLightingManager:
             if (baseline := self.last_service_data.get(light)) is not None:
                 if axis == LightControlAttributes.COLOR:
                     baseline.pop(_SKIPPED_COLOR_MODE, None)
+                else:
+                    baseline.pop(OBSERVED_FULL_BRIGHTNESS, None)
                 for key in keys:
                     baseline.pop(key, None)
                     if (
@@ -3501,6 +3529,8 @@ class AdaptiveLightingManager:
                         and (value := state.attributes.get(key)) is not None
                     ):
                         baseline[key] = value
+                        if key == ATTR_BRIGHTNESS and value == 255:
+                            baseline[OBSERVED_FULL_BRIGHTNESS] = True
             if axis == LightControlAttributes.COLOR:
                 self.state_before_color_command.pop(light, None)
 

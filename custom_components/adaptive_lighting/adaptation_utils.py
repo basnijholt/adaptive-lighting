@@ -69,6 +69,9 @@ BRIGHTNESS_ATTRS = {
 # it cannot mask a genuine user change.
 BRIGHTNESS_TOLERANCE = 2
 
+# Comparison metadata distinguishing a report from an issued command.
+OBSERVED_FULL_BRIGHTNESS = "_observed_full_brightness"
+
 # Home Assistant converts RGB targets to native XY with color_RGB_to_xy, rounded
 # to 3 decimals. The RGB derived from XY can drift by a few units per channel (e.g.,
 # (255, 38, 0) -> xy (0.691, 0.307) -> (255, 42, 3)). This tolerance per xy
@@ -336,6 +339,8 @@ def _is_attribute_satisfied(key: str, value: Any, attributes: dict[str, Any]) ->
 def _remove_redundant_attributes(
     service_data: ServiceData,
     state: State,
+    *,
+    previous: ServiceData | None = None,
 ) -> ServiceData:
     """Filter service data by removing attributes already satisfied by the state.
 
@@ -348,10 +353,20 @@ def _remove_redundant_attributes(
     where needed for other modes.
     """
     attributes: dict[str, Any] = dict(state.attributes)
+    # Compare exactly at full brightness until that target has been requested.
+    first_full_brightness = (
+        previous is not None
+        and (
+            previous.get(ATTR_BRIGHTNESS) != 255 or OBSERVED_FULL_BRIGHTNESS in previous
+        )
+        and service_data.get(ATTR_BRIGHTNESS) == 255
+        and attributes.get(ATTR_BRIGHTNESS) != 255
+    )
     return {
         k: v
         for k, v in service_data.items()
-        if not _is_attribute_satisfied(k, v, attributes)
+        if (first_full_brightness and k == ATTR_BRIGHTNESS)
+        or not _is_attribute_satisfied(k, v, attributes)
     }
 
 
@@ -371,6 +386,7 @@ async def _create_service_call_data_iterator(
     service_datas: list[ServiceData],
     filter_by_state: bool,
     *,
+    previous: ServiceData | None = None,
     on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AsyncGenerator[ServiceData]:
     """Enumerates and filters a list of service datas on the fly.
@@ -392,6 +408,7 @@ async def _create_service_call_data_iterator(
                 filtered = _remove_redundant_attributes(
                     service_data,
                     current_entity_state,
+                    previous=previous,
                 )
                 if on_satisfied is not None and current_entity_state.state == STATE_ON:
                     skipped = service_data.keys() - filtered.keys()
@@ -480,6 +497,7 @@ def prepare_adaptation_data(
     force: bool,
     already_applied: LightControlAttributes = LightControlAttributes.NONE,
     *,
+    previous: ServiceData | None = None,
     on_satisfied: Callable[[State, LightControlAttributes], None] | None = None,
 ) -> AdaptationData:
     """Prepares a data object carrying all data required to execute an adaptation."""
@@ -521,6 +539,7 @@ def prepare_adaptation_data(
         hass,
         service_datas,
         filter_by_state,
+        previous=previous,
         on_satisfied=on_satisfied,
     )
 
