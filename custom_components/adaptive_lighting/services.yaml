@@ -62,6 +62,17 @@ set_manual_control:
       default: true
       selector:
         boolean: null
+get_configuration:
+  description: Returns the saved runtime-adjustable settings of one Adaptive Lighting profile.
+  fields:
+    entity_id:
+      description: Entity ID of the switch. 📝
+      required: true
+      selector:
+        entity:
+          integration: adaptive_lighting
+          domain: switch
+          multiple: false
 change_switch_settings:
   description: Change any settings you'd like in the switch. All options here are the same as in the config flow.
   target:
@@ -192,7 +203,11 @@ change_switch_settings:
       required: false
       example: 0
       selector:
-        boolean: null
+        number:
+          min: 0
+          max: 10000
+          mode: box
+          unit_of_measurement: ms
     sleep_brightness:
       description: Brightness percentage of lights in sleep mode. 😴
       required: false

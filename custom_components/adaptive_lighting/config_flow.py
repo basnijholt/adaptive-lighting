@@ -10,13 +10,14 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .const import (  # pylint: disable=unused-import
-    BASIC_OPTIONS,
     CONF_INTERVAL,
     CONF_LIGHTS,
     DOMAIN,
     EXTRA_VALIDATION,
     NONE_STR,
+    OPTION_SECTIONS,
     VALIDATION_TUPLES,
+    partition_options,
     validate_interval,
 )
 from .switch import validate
@@ -27,7 +28,6 @@ OPTIONS_FLOW_DESCRIPTION_PLACEHOLDERS = {
     "webapp_url": "https://adaptive-lighting.nijho.lt/simulator/",
     "docs_url": "https://github.com/basnijholt/adaptive-lighting#readme",
 }
-ADVANCED_OPTIONS_SECTION = "advanced"
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -137,10 +137,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     """Handle a option flow for Adaptive Lighting."""
 
     def _flatten_section_input(self, user_input: dict[str, Any]) -> dict[str, Any]:
-        """Flatten section input by merging nested 'advanced' dict into top level."""
+        """Flatten form sections into the persisted options."""
         flat_input: dict[str, Any] = {}
         for key, value in user_input.items():
-            if key == ADVANCED_OPTIONS_SECTION and isinstance(value, dict):
+            if key in OPTION_SECTIONS and isinstance(value, dict):
                 flat_input.update(value)
             else:
                 flat_input[key] = value
@@ -198,8 +198,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             ),
         }
 
-        basic_schema: dict[vol.Marker, Any] = {}
-        advanced_schema: dict[vol.Marker, Any] = {}
+        fields: dict[str, tuple[vol.Marker, Any]] = {}
         for name, default, validation in VALIDATION_TUPLES:
             current = form_data.get(name, default)
             if name == CONF_LIGHTS or name in optional_times:
@@ -212,16 +211,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 key = vol.Optional(name, description=description)
             else:
                 key = vol.Required(name, default=current)
-            schema = basic_schema if name in BASIC_OPTIONS else advanced_schema
-            schema[key] = to_replace.get(name, validation)
+            fields[name] = (key, to_replace.get(name, validation))
 
-        full_schema = {
-            **basic_schema,
-            vol.Required(ADVANCED_OPTIONS_SECTION): data_entry_flow.section(
-                vol.Schema(advanced_schema),
+        top, sections = partition_options(fields)
+        full_schema: dict[vol.Marker, Any] = dict(top.values())
+        for section, section_fields in sections.items():
+            full_schema[vol.Required(section)] = data_entry_flow.section(
+                vol.Schema(dict(section_fields.values())),
                 data_entry_flow.SectionConfig(collapsed=True),
-            ),
-        }
+            )
 
         return self.async_show_form(
             step_id="init",

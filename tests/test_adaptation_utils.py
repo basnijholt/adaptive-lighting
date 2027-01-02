@@ -18,7 +18,7 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     prepare_adaptation_data,
     rgb_comparison_target,
 )
-from homeassistant.components.light import (
+from homeassistant.components.adaptive_lighting.const import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
     ATTR_COLOR_MODE,
@@ -34,8 +34,8 @@ from homeassistant.components.light import (
     ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
-    ColorMode,
 )
+from homeassistant.components.light import ColorMode
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, State
 from homeassistant.util.color import (
@@ -296,6 +296,30 @@ async def test_remove_redundant_attributes(
 ):
     """Test filtering of service data."""
     assert _remove_redundant_attributes(service_data, state) == service_data_expected
+
+
+@pytest.mark.parametrize(
+    "target",
+    [{ATTR_XY_COLOR: (0.691, 0.307)}, {ATTR_RGB_COLOR: (255, 38, 0)}],
+)
+@pytest.mark.parametrize(
+    ("reported", "keep_target"),
+    [((0.693, 0.305), False), ((0.69301, 0.305), True)],
+)
+async def test_xy_tolerance_boundary(target, reported, keep_target):
+    """Skip commands at the inclusive XY tolerance but keep larger changes."""
+    state = State(
+        "light.test",
+        STATE_ON,
+        {
+            ATTR_COLOR_MODE: ColorMode.XY,
+            ATTR_XY_COLOR: reported,
+            ATTR_RGB_COLOR: color_xy_to_RGB(*reported),
+        },
+    )
+    assert _remove_redundant_attributes(target, state) == (
+        target if keep_target else {}
+    )
 
 
 @pytest.mark.parametrize("target", [[255, 166, 87], [255, 167, 87]])

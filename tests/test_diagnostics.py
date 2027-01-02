@@ -12,6 +12,10 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
 )
 from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPTIVE_LIGHTING_MANAGER,
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
+    ATTR_TRANSITION,
     CONF_AUTORESET_CONTROL,
     CONF_INTERCEPT,
     CONF_MANUAL_CONTROL,
@@ -20,13 +24,6 @@ from homeassistant.components.adaptive_lighting.const import (
 )
 from homeassistant.components.adaptive_lighting.diagnostics import (
     async_get_config_entry_diagnostics,
-)
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_TRANSITION,
-    SERVICE_TURN_ON,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -38,10 +35,11 @@ from homeassistant.const import (
     CONF_NAME,
     EVENT_CALL_SERVICE,
     EVENT_STATE_CHANGED,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import State
+from homeassistant.core import Event, State, callback
 
 # HA 2026.11 moved the test helpers from `tests` into the `pytest_homeassistant` package.
 try:
@@ -228,7 +226,13 @@ async def test_diagnostics_reports_latest_partial_adaptation_values(
         {ATTR_ENTITY_ID: ENTITY_LIGHT_1, ATTR_COLOR_TEMP_KELVIN: 3500},
     ]
     call_events = []
-    remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, call_events.append)
+
+    # Record inline so executor scheduling cannot reorder the service events.
+    @callback
+    def record_call(event: Event) -> None:
+        call_events.append(event)
+
+    remove_listener = hass.bus.async_listen(EVENT_CALL_SERVICE, record_call)
 
     await switch._execute_adaptation_calls(
         AdaptationData(

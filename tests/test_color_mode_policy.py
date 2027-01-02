@@ -8,6 +8,13 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
 )
 from homeassistant.components.adaptive_lighting.const import (
     ATTR_ADAPT_BRIGHTNESS,
+    ATTR_BRIGHTNESS,
+    ATTR_BRIGHTNESS_PCT,
+    ATTR_COLOR_MODE,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_HS_COLOR,
+    ATTR_RGB_COLOR,
+    ATTR_XY_COLOR,
     CONF_DETECT_COLOR_MODE_CHANGES,
     CONF_PREFER_RGB_COLOR,
     CONF_SEPARATE_TURN_ON_COMMANDS,
@@ -19,16 +26,7 @@ from homeassistant.components.adaptive_lighting.switch import (
     _attributes_have_changed,
     validate,
 )
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_XY_COLOR,
-    ColorMode,
-)
+from homeassistant.components.light import ColorMode
 from homeassistant.const import ATTR_ENTITY_ID, CONF_LIGHTS, STATE_ON
 from homeassistant.core import Context
 from homeassistant.util.color import (

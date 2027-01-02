@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/Documentation-Read%20the%20docs-blue?style=for-the-badge)](https://adaptive-lighting.nijho.lt/)
 [![Simulator](https://img.shields.io/badge/Simulator-Try%20it-yellow?style=for-the-badge)](https://adaptive-lighting.nijho.lt/simulator/)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-204-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-209-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 # 🌞 Adaptive Lighting
@@ -46,6 +46,7 @@ https://github.com/basnijholt/adaptive-lighting/assets/6897215/68908f7d-fbf1-499
   - [`adaptive_lighting.apply`](#adaptive_lightingapply)
   - [`adaptive_lighting.set_manual_control`](#adaptive_lightingset_manual_control)
   - [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings)
+  - [`adaptive_lighting.get_configuration`](#adaptive_lightingget_configuration)
 - [:robot: Automation Examples](#robot-automation-examples)
 - [:sos: Troubleshooting](#sos-troubleshooting)
   - [:exclamation: Common Problems & Solutions](#exclamation-common-problems--solutions)
@@ -513,6 +514,42 @@ The following keys are disallowed:
 | `name`                      | You can rename your switch's display name in Home Assistant's UI.                               |
 | `interval`                  | The interval is used only once when the config loads. A config change and restart are required. |
 <!-- SECTION:change-switch-settings:END -->
+
+<!-- SECTION:get-configuration:START -->
+### `adaptive_lighting.get_configuration`
+
+Reads the saved runtime-adjustable settings of one loaded Adaptive Lighting profile without changing it.
+Set `data.entity_id` to one main or child switch (not a list).
+Capture the response with `response_variable` to get the canonical main-switch `entity_id` and its saved `settings`, including defaults but not runtime overrides.
+The action works when the switch is off or `include_config_in_attributes` is disabled.
+Offsets and ramp durations are returned in seconds; `send_split_delay` is returned in milliseconds, and unset clock times are returned as `null`.
+
+Pass only the settings you want to restore to [`adaptive_lighting.change_switch_settings`](#adaptive_lightingchange_switch_settings) with `use_defaults: current` to keep other runtime overrides.
+Fractional offsets and ramp durations from YAML are preserved in the response, but `change_switch_settings` accepts only whole seconds for those fields.
+To clear a clock time with that action, pass the string `"None"` rather than `null`.
+
+<details markdown="1">
+<summary>Restore selected settings without resetting other overrides.</summary>
+
+```yaml
+script:
+  restore_living_room_settings:
+    sequence:
+      - action: adaptive_lighting.get_configuration
+        data:
+          entity_id: switch.adaptive_lighting_living_room
+        response_variable: saved
+      - action: adaptive_lighting.change_switch_settings
+        target:
+          entity_id: "{{ saved.entity_id }}"
+        data:
+          use_defaults: current
+          min_brightness: "{{ saved.settings.min_brightness }}"
+          sunrise_offset: "{{ saved.settings.sunrise_offset }}"
+```
+
+</details>
+<!-- SECTION:get-configuration:END -->
 
 <!-- SECTION:automation-examples:START -->
 ## :robot: Automation Examples
@@ -1374,7 +1411,7 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="http://calibrated.one"><img src="https://avatars.githubusercontent.com/u/7447500?v=4&size=100" width="100px" height="100px" alt="Callum Walker"/><br /><sub><b>Callum Walker</b></sub></a><br /><a href="#ideas-calwalker1" title="Ideas, Planning, & Feedback">🤔</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/the-cyberspace"><img src="https://avatars.githubusercontent.com/u/46862733?v=4&size=100" width="100px" height="100px" alt="Roy"/><br /><sub><b>Roy</b></sub></a><br /><a href="#translation-the-cyberspace" title="Translation">🌍</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/the-cyberspace"><img src="https://avatars.githubusercontent.com/u/46862733?v=4&size=100" width="100px" height="100px" alt="Roy"/><br /><sub><b>Roy</b></sub></a><br /><a href="#translation-the-cyberspace" title="Translation">🌍</a> <a href="#ideas-the-cyberspace" title="Ideas, Planning, & Feedback">🤔</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/PraxiGEN"><img src="https://avatars.githubusercontent.com/u/147622825?v=4&size=100" width="100px" height="100px" alt="z"/><br /><sub><b>z</b></sub></a><br /><a href="#translation-PraxiGEN" title="Translation">🌍</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/stanthewizzard"><img src="https://avatars.githubusercontent.com/u/1823450?v=4&size=100" width="100px" height="100px" alt="Stanislas"/><br /><sub><b>Stanislas</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=stanthewizzard" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://blog.horner.io/"><img src="https://avatars.githubusercontent.com/u/208283186?v=4&size=100" width="100px" height="100px" alt="Florian"/><br /><sub><b>Florian</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=florianhorner" title="Code">💻</a></td>
@@ -1392,6 +1429,11 @@ Help translate Adaptive Lighting on [Hosted Weblate](https://hosted.weblate.org/
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/gpend"><img src="https://avatars.githubusercontent.com/u/2769832?v=4&size=100" width="100px" height="100px" alt="Greg Pendleton"/><br /><sub><b>Greg Pendleton</b></sub></a><br /><a href="#ideas-gpend" title="Ideas, Planning, & Feedback">🤔</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/megabitus98"><img src="https://avatars.githubusercontent.com/u/8408927?v=4&size=100" width="100px" height="100px" alt="Nitu Bogdan"/><br /><sub><b>Nitu Bogdan</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=megabitus98" title="Code">💻</a> <a href="https://github.com/basnijholt/adaptive-lighting/issues?q=author%3Amegabitus98" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/tshow"><img src="https://avatars.githubusercontent.com/u/6439829?v=4&size=100" width="100px" height="100px" alt="tshow"/><br /><sub><b>tshow</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=tshow" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://monlex13.github.io/repofilm/"><img src="https://avatars.githubusercontent.com/u/136154954?v=4&size=100" width="100px" height="100px" alt="Monlex"/><br /><sub><b>Monlex</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=monlex13" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://arcnode.com.au"><img src="https://avatars.githubusercontent.com/u/72330925?v=4&size=100" width="100px" height="100px" alt="Oliver Maller"/><br /><sub><b>Oliver Maller</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=olliemaller" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/rolbr"><img src="https://avatars.githubusercontent.com/u/5709376?v=4&size=100" width="100px" height="100px" alt="Rolf Brocke"/><br /><sub><b>Rolf Brocke</b></sub></a><br /><a href="https://github.com/basnijholt/adaptive-lighting/commits?author=rolbr" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>

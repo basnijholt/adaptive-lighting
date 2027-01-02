@@ -3,15 +3,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Επιλογές Adaptive Lighting",
-        "sections": {
-          "advanced": {
-            "data": {},
-            "data_description": {}
-          }
-        },
-        "data": {},
-        "data_description": {}
+        "title": "Επιλογές Adaptive Lighting"
       }
     }
   },

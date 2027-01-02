@@ -17,6 +17,9 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     LightControlAttributes,
 )
 from homeassistant.components.adaptive_lighting.const import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_RGB_COLOR,
     CONF_AUTORESET_CONTROL,
     CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_MODE_TIME_DARK,
@@ -31,18 +34,15 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_SLEEP_BRIGHTNESS,
     CONF_SLEEP_COLOR_TEMP,
     CONF_SLEEP_RGB_OR_COLOR_TEMP,
+    CONF_SUNRISE_OFFSET,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     CONF_TAKE_OVER_CONTROL_MODE,
     CONF_TRANSITION,
     DOMAIN,
+    SERVICE_CHANGE_SWITCH_SETTINGS,
 )
 from homeassistant.components.blueprint.models import Blueprint
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-)
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
 )
@@ -909,6 +909,38 @@ async def test_daylight_blueprint_custom_inputs(
         assert adaptive_switch._sun_light_settings.max_brightness == (
             expected if valid_thresholds else 80
         )
+
+
+async def test_get_configuration_selective_restore_script(hass: HomeAssistant) -> None:
+    """Restore a brightness and a signed offset while preserving another override."""
+    (script_config,) = _yaml_documents(
+        "Restore selected settings without resetting other overrides.",
+    )
+    _, switch = await setup_switch(
+        hass,
+        {CONF_NAME: "Living Room", CONF_MIN_BRIGHTNESS: 12, CONF_SUNRISE_OFFSET: -30},
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_CHANGE_SWITCH_SETTINGS,
+        {
+            ATTR_ENTITY_ID: switch.entity_id,
+            CONF_MIN_BRIGHTNESS: 30,
+            CONF_MAX_BRIGHTNESS: 65,
+            CONF_SUNRISE_OFFSET: 60,
+        },
+        blocking=True,
+    )
+    await _setup_script(hass, script_config)
+    await hass.services.async_call(
+        script.DOMAIN,
+        "restore_living_room_settings",
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert switch._sun_light_settings.min_brightness == 12
+    assert switch._sun_light_settings.max_brightness == 65
+    assert switch._sun_light_settings.sunrise_offset == timedelta(seconds=-30)
 
 
 async def test_hue_script_applies_current_values_to_fresh_profile_targets(
