@@ -118,6 +118,7 @@
               "take_over_control_mode": "take_over_control_mode",
               "detect_non_ha_changes": "detect_non_ha_changes: Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
               "detect_color_mode_changes": "detect_color_mode_changes: Treat a reported color-mode change alone as manual control when `detect_non_ha_changes` is enabled. Disable for lights that report requested color temperatures as RGB/HS; brightness and meaningful color changes are still detected. Equivalent-color mode-only changes will then be ignored.",
+              "manual_brightness_threshold": "manual_brightness_threshold",
               "autoreset_control_seconds": "autoreset_control_seconds",
               "only_once": "only_once: Adapt lights only when they are turned on (`true`) or keep adapting them (`false`). 🔄",
               "adapt_only_on_bare_turn_on": "adapt_only_on_bare_turn_on: When `true`, brightness or color specified in `light.turn_on` is marked as manually controlled only if that adaptation is enabled on the profile. This preserves values set by scenes; with `pause_changed`, other enabled attributes can still adapt. When `false`, explicit values do not pause adaptation on turn-on. Requires `take_over_control`. 🕵️",
@@ -135,6 +136,7 @@
             "data_description": {
               "interval": "Frequency to adapt the lights, in seconds. 🔄",
               "take_over_control_mode": "The adaptation pausing mode when other sources change brightness and/or color of lights. `pause_all` always pauses both brightness and color adaptation. `pause_changed` pauses the adaptation of only the changed attributes and continues adapting unchanged attributes, e.g., continues color adaptation when only brightness was changed.",
+              "manual_brightness_threshold": "How far brightness may drift from the last Adaptive Lighting value before it counts as manual control, in percent of the 0-255 scale. 10% is 25 steps, matching the original threshold. A change must be greater than this value. Needs `detect_non_ha_changes` enabled. 🎚️",
               "autoreset_control_seconds": "Automatically reset the manual control after a number of seconds. Set to 0 to disable. ⏲️",
               "send_split_delay": "Delay (ms) between `separate_turn_on_commands` for lights that don't support simultaneous brightness and color setting. ⏲️",
               "adapt_delay": "Wait time (seconds) between light turn on and Adaptive Lighting applying changes. Might help to avoid flickering. ⏲️"
@@ -338,6 +340,10 @@
         "detect_color_mode_changes": {
           "description": "Treat a reported color-mode change alone as manual control when `detect_non_ha_changes` is enabled. Disable for lights that report requested color temperatures as RGB/HS; brightness and meaningful color changes are still detected. Equivalent-color mode-only changes will then be ignored.",
           "name": "detect_color_mode_changes"
+        },
+        "manual_brightness_threshold": {
+          "description": "How far brightness may drift from the last Adaptive Lighting value before it counts as manual control, in percent of the 0-255 scale. 10% is 25 steps, matching the original threshold. A change must be greater than this value. Needs `detect_non_ha_changes` enabled. 🎚️",
+          "name": "manual_brightness_threshold"
         },
         "detect_non_ha_changes": {
           "description": "Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",

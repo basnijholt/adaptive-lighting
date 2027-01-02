@@ -58,6 +58,7 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_EXPAND_LIGHT_GROUPS,
     CONF_INITIAL_TRANSITION,
     CONF_INTERVAL,
+    CONF_MANUAL_BRIGHTNESS_THRESHOLD,
     CONF_MANUAL_CONTROL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_MAX_BRIGHTNESS,
@@ -3272,6 +3273,76 @@ def test_missing_brightness_is_not_a_manual_change(attrs):
     measured = {ATTR_BRIGHTNESS: 128}
     assert not _attributes_have_changed("light.test", measured, attrs, context)
     assert not _attributes_have_changed("light.test", attrs, measured, context)
+
+
+def test_attributes_have_changed_respects_brightness_threshold():
+    """A custom step threshold decides whether a brightness drift is manual."""
+    context = Context()
+    old = {ATTR_BRIGHTNESS: 100}
+    drifted = {ATTR_BRIGHTNESS: 120}
+    assert not _attributes_have_changed(
+        "light.test",
+        old,
+        drifted,
+        context,
+        brightness_change=25,
+    )
+    assert _attributes_have_changed(
+        "light.test",
+        old,
+        drifted,
+        context,
+        brightness_change=12,
+    )
+
+
+@pytest.mark.parametrize(
+    ("threshold", "delta", "expect_manual"),
+    [
+        (10, 20, False),
+        (10, 26, True),
+        (5, 13, True),
+        (5, 12, False),
+    ],
+)
+async def test_manual_brightness_threshold(
+    hass,
+    threshold,
+    delta,
+    expect_manual,
+):
+    """detect_non_ha_changes uses the configured brightness threshold."""
+    light, *_ = await setup_lights(hass)
+    _, switch = await setup_switch(
+        hass,
+        {
+            CONF_LIGHTS: [light.entity_id],
+            CONF_DETECT_NON_HA_CHANGES: True,
+            CONF_INITIAL_TRANSITION: 0,
+            CONF_TRANSITION: 0,
+            CONF_MIN_BRIGHTNESS: 50,
+            CONF_MAX_BRIGHTNESS: 50,
+            CONF_MANUAL_BRIGHTNESS_THRESHOLD: threshold,
+        },
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: light.entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    adapted = hass.states.get(light.entity_id).attributes[ATTR_BRIGHTNESS]
+    set_light_brightness(light, min(255, adapted + delta))
+    light.async_write_ha_state()
+    await switch._async_update_at_interval_action()
+    await hass.async_block_till_done()
+    marked = light.entity_id in (
+        switch.extra_state_attributes.get("manual_control_brightness") or []
+    )
+    assert marked is expect_manual
 
 
 async def test_state_change_handlers(hass):
