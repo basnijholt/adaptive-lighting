@@ -18,7 +18,7 @@ from homeassistant.components.adaptive_lighting.adaptation_utils import (
     prepare_adaptation_data,
     rgb_comparison_target,
 )
-from homeassistant.components.light import (
+from homeassistant.components.adaptive_lighting.const import (
     ATTR_BRIGHTNESS,
     ATTR_BRIGHTNESS_PCT,
     ATTR_COLOR_MODE,
@@ -34,8 +34,8 @@ from homeassistant.components.light import (
     ATTR_SUPPORTED_COLOR_MODES,
     ATTR_TRANSITION,
     ATTR_XY_COLOR,
-    ColorMode,
 )
+from homeassistant.components.light import ColorMode
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import Context, State
 from homeassistant.util.color import (
