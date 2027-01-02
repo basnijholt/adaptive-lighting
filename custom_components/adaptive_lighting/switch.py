@@ -144,6 +144,7 @@ from .const import (
     CONF_INTERCEPT,
     CONF_INTERVAL,
     CONF_LIGHTS,
+    CONF_MANUAL_BRIGHTNESS_THRESHOLD,
     CONF_MANUAL_CONTROL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_MAX_BRIGHTNESS,
@@ -178,6 +179,7 @@ from .const import (
     CONF_USE_XY_FOR_COLOR_TEMP,
     DEFAULT_DETECT_COLOR_MODE_CHANGES,
     DEFAULT_INTENSITY,
+    DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
     DOMAIN,
     EXTRA_VALIDATION,
     ICON_BRIGHTNESS,
@@ -191,6 +193,7 @@ from .const import (
     TURNING_OFF_DELAY,
     VALIDATION_TUPLES,
     TakeOverControlMode,
+    brightness_change_steps,
     change_switch_settings_schema,
     replace_none_str,
     validate_interval,
@@ -983,6 +986,7 @@ def _attributes_have_changed(
     *,
     attributes: LightControlAttributes = LightControlAttributes.ALL,
     detect_color_mode_changes: bool = DEFAULT_DETECT_COLOR_MODE_CHANGES,
+    brightness_change: int = BRIGHTNESS_CHANGE,
 ) -> LightControlAttributes:
     # 2023-11-19: HA core no longer removes light domain attributes when off
     # so we must protect for `None` here
@@ -994,7 +998,7 @@ def _attributes_have_changed(
         LightControlAttributes.BRIGHTNESS in attributes
         and (last_brightness := old_attributes.get(ATTR_BRIGHTNESS)) is not None
         and (current_brightness := new_attributes.get(ATTR_BRIGHTNESS)) is not None
-        and abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE
+        and abs(current_brightness - last_brightness) > brightness_change
     ):
         _LOGGER.debug(
             "Brightness of '%s' significantly changed from %s to %s with"
@@ -1219,6 +1223,12 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         )
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
         self._detect_color_mode_changes = data[CONF_DETECT_COLOR_MODE_CHANGES]
+        self._manual_brightness_change = brightness_change_steps(
+            data.get(
+                CONF_MANUAL_BRIGHTNESS_THRESHOLD,
+                DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
+            ),
+        )
         self._adapt_only_on_bare_turn_on = data[CONF_ADAPT_ONLY_ON_BARE_TURN_ON]
         self._manual_control_on_external_turn_on = data[
             CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
@@ -4098,6 +4108,7 @@ class AdaptiveLightingManager:
                 context=context,
                 attributes=attribute,
                 detect_color_mode_changes=switch._detect_color_mode_changes,
+                brightness_change=switch._manual_brightness_change,
             )
         if changed_attributes:
             self.update_manual_control_state(

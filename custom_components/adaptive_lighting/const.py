@@ -87,6 +87,17 @@ DOCS[CONF_DETECT_COLOR_MODE_CHANGES] = (
     "still detected. Equivalent-color mode-only changes will then be ignored."
 )
 
+CONF_MANUAL_BRIGHTNESS_THRESHOLD, DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD = (
+    "manual_brightness_threshold",
+    10,
+)
+DOCS[CONF_MANUAL_BRIGHTNESS_THRESHOLD] = (
+    "How far brightness may drift from the last Adaptive Lighting value before "
+    "it counts as manual control, in percent of the 0-255 scale. "
+    "10% is 25 steps, matching the original threshold. A change must be greater "
+    "than this value. Needs `detect_non_ha_changes` enabled. 🎚️"
+)
+
 CONF_INCLUDE_CONFIG_IN_ATTRIBUTES, DEFAULT_INCLUDE_CONFIG_IN_ATTRIBUTES = (
     "include_config_in_attributes",
     False,
@@ -491,6 +502,7 @@ OPTION_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
             CONF_TAKE_OVER_CONTROL_MODE,
             CONF_DETECT_NON_HA_CHANGES,
             CONF_DETECT_COLOR_MODE_CHANGES,
+            CONF_MANUAL_BRIGHTNESS_THRESHOLD,
             CONF_AUTORESET_CONTROL,
             CONF_ONLY_ONCE,
             CONF_ADAPT_ONLY_ON_BARE_TURN_ON,
@@ -525,6 +537,15 @@ def partition_options[T](
 def int_between(min_int: int, max_int: int) -> vol.All:
     """Return an integer between 'min_int' and 'max_int'."""
     return vol.All(vol.Coerce(int), vol.Range(min=min_int, max=max_int))
+
+
+def brightness_change_steps(percent: int) -> int:
+    """Convert a percent of the 0-255 scale into a step threshold.
+
+    10% is 25 steps, matching the original hardcoded brightness threshold.
+    A change must be greater than this value to count as manual control.
+    """
+    return int(255 * int(percent) / 100)
 
 
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
@@ -624,6 +645,11 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     ),
     (CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES, bool),
     (CONF_DETECT_COLOR_MODE_CHANGES, DEFAULT_DETECT_COLOR_MODE_CHANGES, bool),
+    (
+        CONF_MANUAL_BRIGHTNESS_THRESHOLD,
+        DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
+        int_between(1, 50),
+    ),
     (
         CONF_AUTORESET_CONTROL,
         DEFAULT_AUTORESET_CONTROL,

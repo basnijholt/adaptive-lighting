@@ -80,6 +80,22 @@ adaptive_lighting:
     take_over_control_mode: pause_changed  # Only pause changed attributes
 ```
 
+### manual_brightness_threshold
+
+When `detect_non_ha_changes` is enabled, Adaptive Lighting treats a brightness change as manual control only if it is greater than this percentage of the 0-255 scale. The default `10` is 25 steps, matching the original hardcoded threshold. A change must be greater than the converted step value.
+
+Lower the value if small physical or scene changes should pause adaptation. The sun curve typically moves about one step per minute, so `5` (12 steps) still ignores that drift.
+
+```yaml
+adaptive_lighting:
+  - name: "Catch smaller brightness changes"
+    lights:
+      - light.living_room
+    take_over_control: true
+    detect_non_ha_changes: true
+    manual_brightness_threshold: 5
+```
+
 ### detect_non_ha_changes
 
 Enable `detect_non_ha_changes` with `take_over_control` when your lights report their state reliably. It handles two different cases:

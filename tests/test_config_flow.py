@@ -21,11 +21,13 @@ from homeassistant.components.adaptive_lighting.const import (
     CONF_INITIAL_TRANSITION,
     CONF_INTERVAL,
     CONF_LIGHTS,
+    CONF_MANUAL_BRIGHTNESS_THRESHOLD,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_SUNRISE_TIME,
     CONF_SUNSET_TIME,
     CONF_TRANSITION,
     DEFAULT_INTERVAL,
+    DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD,
     DEFAULT_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     DEFAULT_NAME,
     DOMAIN,
@@ -206,8 +208,13 @@ async def test_options_schema_has_each_setting_once(hass):
     assert set(by_section["transition"]) >= {CONF_TRANSITION, CONF_COLOR_TEMP_MODE}
     assert by_section["misc"].keys() >= {
         CONF_DETECT_COLOR_MODE_CHANGES,
+        CONF_MANUAL_BRIGHTNESS_THRESHOLD,
         "use_xy_for_color_temp",
     }
+    assert (
+        by_section["misc"][CONF_MANUAL_BRIGHTNESS_THRESHOLD]["default"]
+        == DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD
+    )
     assert by_section["misc"][CONF_INTERVAL]["default"] == 120
     assert (
         by_section["misc"][CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON]["default"]

@@ -294,6 +294,12 @@ change_switch_settings:
       required: false
       selector:
         boolean: null
+    manual_brightness_threshold:
+      description: How far brightness may drift from the last Adaptive Lighting value before it counts as manual control, in percent of the 0-255 scale. 10% is 25 steps, matching the original threshold. A change must be greater than this value. Needs `detect_non_ha_changes` enabled. 🎚️
+      required: false
+      example: 10
+      selector:
+        text: null
     detect_non_ha_changes:
       description: 'Adapts lights that go from `off` to `on` without a matching Home Assistant turn-on (`light.turn_on` or `light.toggle` from `off`), unless `manual_control_on_external_turn_on` is enabled. This can happen with a physical switch, vendor app, Siri, or Google Assistant. Reconnecting from `unavailable` is handled separately. Pauses adaptation and marks manual control when it detects external changes to an already-on light. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an ''on'' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.'
       required: false
