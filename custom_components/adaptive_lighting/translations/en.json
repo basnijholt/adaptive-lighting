@@ -220,6 +220,10 @@
           "description": "Sets the default values not specified in this service call. Options: \"current\" (default, retains current values), \"factory\" (resets to documented defaults), or \"configuration\" (reverts to switch config defaults). ⚙️",
           "name": "use_defaults"
         },
+        "duration": {
+          "description": "Optional duration after which the settings changed by this call automatically revert to their previous values. ⏲️",
+          "name": "duration"
+        },
         "include_config_in_attributes": {
           "description": "Show all options as attributes on the switch in Home Assistant when set to `true`. 📝",
           "name": "include_config_in_attributes"

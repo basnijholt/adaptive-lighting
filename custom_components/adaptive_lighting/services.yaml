@@ -91,6 +91,12 @@ change_switch_settings:
           - current
           - configuration
           - factory
+    duration:
+      description: Optional duration after which the settings changed by this call automatically revert to their previous values. ⏲️
+      example: 00:30:00
+      required: false
+      selector:
+        duration: null
     include_config_in_attributes:
       description: Show all options as attributes on the switch in Home Assistant when set to `true`. 📝
       required: false

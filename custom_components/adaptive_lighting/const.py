@@ -413,6 +413,12 @@ DOCS[CONF_USE_DEFAULTS] = (
     '"current" (default, retains current values), "factory" (resets to '
     'documented defaults), or "configuration" (reverts to switch config defaults). ⚙️'
 )
+CONF_DURATION = "duration"
+DOCS[CONF_DURATION] = (
+    "Optional duration after which the settings changed by this call "
+    "automatically revert to their previous values. ⏲️"
+)
+ATTR_SETTINGS_OVERRIDE_UNTIL = "settings_override_until"
 
 TURNING_OFF_DELAY = 5
 
@@ -682,6 +688,17 @@ def validate_interval(value: Any, *, fallback_to_default: bool = False) -> timed
     raise vol.Invalid(INTERVAL_MIN_ERROR)
 
 
+DURATION_MIN_ERROR = "duration must be greater than 0"
+
+
+def validate_duration(value: Any) -> timedelta:
+    """Require a strictly positive duration."""
+    duration: timedelta = cv.positive_time_period(value)
+    if duration <= timedelta(0):
+        raise vol.Invalid(DURATION_MIN_ERROR)
+    return duration
+
+
 # conf_option: (validator, coerce) tuples
 # these validators cannot be serialized but can be serialized when coerced by coerce.
 EXTRA_VALIDATION: dict[str, tuple[Any, Any]] = {
@@ -751,6 +768,7 @@ def change_switch_settings_schema() -> dict[vol.Marker, Any]:
     """Return the schema for the change_switch_settings service."""
     args: dict[vol.Marker, Any] = {
         vol.Optional(CONF_USE_DEFAULTS, default="current"): cv.string,
+        vol.Optional(CONF_DURATION): validate_duration,
     }
     args.update(
         (vol.Optional(key), validator)
